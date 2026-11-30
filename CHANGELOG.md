@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.4.8] - 2026-12-01
+
+### Added
+- Markdown preview (`⌘⇧V`) with JetBrains-style Edit/Preview icon switcher in the editor path bar and themed GFM rendering.
+- Open HTML files directly in the default web browser from the editor path bar.
+- Global scratch files (`⌘⇧N`, `File → Scratch Files`, ToolRail `+`, and tab bar `+`) stored in `~/Library/Application Support/Phasm/scratches/` with automatic empty-file cleanup on tab close and 30-day TTL pruning on startup.
+- Homebrew Cask installation (`brew install --cask yushman/tap/phasm`) and automated Homebrew Tap updates on release.
+- App description and clickable GitHub/Website links in the About dialog.
+
 ## [0.4.7] - 2026-11-30
 
 ### Added
