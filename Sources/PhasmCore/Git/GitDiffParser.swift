@@ -110,6 +110,87 @@ public struct GitDiffHunk: Sendable, Equatable {
 
         return rows
     }
+
+    public func syntaxStreams() -> GitDiffHunkStreams {
+        var oldLines: [String] = []
+        var newLines: [String] = []
+        oldLines.reserveCapacity(lines.count)
+        newLines.reserveCapacity(lines.count)
+
+        for line in lines {
+            switch line.kind {
+            case .context:
+                oldLines.append(line.content)
+                newLines.append(line.content)
+            case .deleted:
+                oldLines.append(line.content)
+            case .added:
+                newLines.append(line.content)
+            }
+        }
+
+        return GitDiffHunkStreams(oldLines: oldLines, newLines: newLines)
+    }
+
+    public func mapUnifiedStreamValues<T>(old: [T], new: [T], fallback: T) -> [T] {
+        var result: [T] = []
+        result.reserveCapacity(lines.count)
+        var oldIndex = 0
+        var newIndex = 0
+
+        for line in lines {
+            switch line.kind {
+            case .context:
+                let value = newIndex < new.count ? new[newIndex] : fallback
+                oldIndex += 1
+                newIndex += 1
+                result.append(value)
+            case .deleted:
+                let value = oldIndex < old.count ? old[oldIndex] : fallback
+                oldIndex += 1
+                result.append(value)
+            case .added:
+                let value = newIndex < new.count ? new[newIndex] : fallback
+                newIndex += 1
+                result.append(value)
+            }
+        }
+
+        return result
+    }
+
+    public static func mapSideColumnStreamValues<T>(
+        rows: [GitSideBySideRow],
+        isLeft: Bool,
+        stream: [T],
+        fallback: T
+    ) -> [T?] {
+        var result: [T?] = []
+        result.reserveCapacity(rows.count)
+        var index = 0
+
+        for row in rows {
+            let line = isLeft ? row.left : row.right
+            if line != nil {
+                result.append(index < stream.count ? stream[index] : fallback)
+                index += 1
+            } else {
+                result.append(nil)
+            }
+        }
+
+        return result
+    }
+}
+
+public struct GitDiffHunkStreams: Sendable, Equatable {
+    public let oldLines: [String]
+    public let newLines: [String]
+
+    public init(oldLines: [String], newLines: [String]) {
+        self.oldLines = oldLines
+        self.newLines = newLines
+    }
 }
 
 public struct GitFileDiff: Sendable, Equatable {
@@ -128,6 +209,20 @@ public struct GitFileDiff: Sendable, Equatable {
         self.newPath = newPath
         self.headerLines = headerLines
         self.hunks = hunks
+    }
+
+    public var firstLineContent: String? {
+        for hunk in hunks {
+            if let newFirst = hunk.lines.first(where: { $0.newLineNumber == 1 }) {
+                return newFirst.content
+            }
+        }
+        for hunk in hunks {
+            if let oldFirst = hunk.lines.first(where: { $0.oldLineNumber == 1 }) {
+                return oldFirst.content
+            }
+        }
+        return nil
     }
 
     public func buildPatch(for hunkIndex: Int) -> String? {

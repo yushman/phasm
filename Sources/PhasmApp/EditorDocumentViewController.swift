@@ -1,6 +1,5 @@
 import AppKit
 import PhasmCore
-import STPluginNeon
 import STTextView
 import STTextViewCommon
 
@@ -90,7 +89,7 @@ final class EditorDocumentViewController: NSViewController {
     private var hasExternalUpdate = false
     private var cursorPosition: (line: Int, column: Int) = (1, 1)
 
-    private let syntaxPluginID = STPluginIdentifier("phasm.neon.syntax")
+    private let syntaxPluginID = STPluginIdentifier("phasm.textmate.syntax")
     private var activeSyntaxLanguage: EditorSyntaxLanguage?
     private var activeThemeSignature: ThemeSignature?
     private var isSyntaxHighlightingActive = false
@@ -485,7 +484,8 @@ final class EditorDocumentViewController: NSViewController {
             return manualLanguageOverride
         }
         if let fileURL {
-            return EditorLanguageInfo.detect(for: fileURL)
+            let firstLine = EditorLanguageInfo.firstLine(of: textView.text ?? "")
+            return EditorLanguageInfo.detect(for: fileURL, firstLine: firstLine)
         }
         return .plainText
     }
@@ -792,7 +792,7 @@ final class EditorDocumentViewController: NSViewController {
             palette: signature.palette,
             baseFont: editorFont
         )
-        textView.addPlugin(targetLanguage.makeNeonPlugin(theme: theme), id: syntaxPluginID)
+        textView.addPlugin(TextMateSyntaxPlugin(language: targetLanguage, theme: theme), id: syntaxPluginID)
         activeSyntaxLanguage = targetLanguage
         activeThemeSignature = signature
         isSyntaxHighlightingActive = true
@@ -805,6 +805,10 @@ final class EditorDocumentViewController: NSViewController {
         if !textView.textLayoutManager.documentRange.isEmpty {
             textView.textLayoutManager.removeRenderingAttribute(
                 .foregroundColor,
+                for: textView.textLayoutManager.documentRange
+            )
+            textView.textLayoutManager.removeRenderingAttribute(
+                .font,
                 for: textView.textLayoutManager.documentRange
             )
         }

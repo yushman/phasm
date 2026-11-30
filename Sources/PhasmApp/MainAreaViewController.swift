@@ -130,6 +130,9 @@ final class MainAreaViewController: NSViewController {
         for editor in editorControllers.values {
             editor.refreshTheme(theme: theme, palette: palette)
         }
+        for diffView in diffViews.values where diffView.window == nil {
+            refreshPhasmThemeHierarchy(in: diffView)
+        }
         if isViewLoaded {
             refreshPhasmThemeHierarchy(in: view)
         }

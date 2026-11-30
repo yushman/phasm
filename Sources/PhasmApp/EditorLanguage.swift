@@ -1,161 +1,58 @@
 import AppKit
 import Foundation
 import PhasmCore
-import STPluginNeon
 
-enum EditorSyntaxLanguage: Equatable, CaseIterable {
-    case bash
-    case c
-    case cpp
-    case csharp
-    case css
-    case go
-    case html
-    case java
-    case javascript
-    case json
-    case markdown
-    case php
-    case python
-    case ruby
-    case rust
-    case swift
-    case sql
-    case toml
-    case typescript
-    case yaml
+@MainActor
+struct EditorSyntaxTheme {
+    let baseFont: NSFont
+    let boldFont: NSFont
 
-    var displayName: String {
-        switch self {
-        case .bash: "Bash"
-        case .c: "C"
-        case .cpp: "C++"
-        case .csharp: "C#"
-        case .css: "CSS"
-        case .go: "Go"
-        case .html: "HTML"
-        case .java: "Java"
-        case .javascript: "JavaScript"
-        case .json: "JSON"
-        case .markdown: "Markdown"
-        case .php: "PHP"
-        case .python: "Python"
-        case .ruby: "Ruby"
-        case .rust: "Rust"
-        case .swift: "Swift"
-        case .sql: "SQL"
-        case .toml: "TOML"
-        case .typescript: "TypeScript"
-        case .yaml: "YAML"
-        }
-    }
+    let plainColor: NSColor
+    let keywordColor: NSColor
+    let stringColor: NSColor
+    let commentColor: NSColor
+    let numberColor: NSColor
+    let typeColor: NSColor
+    let functionColor: NSColor
+    let propertyColor: NSColor
+    let constantColor: NSColor
+    let punctuationColor: NSColor
 
-    @MainActor
-    func makeNeonPlugin(theme: Theme) -> NeonPlugin {
-        switch self {
-        case .bash: NeonPlugin(theme: theme, language: .bash)
-        case .c: NeonPlugin(theme: theme, language: .c)
-        case .cpp: NeonPlugin(theme: theme, language: .cpp)
-        case .csharp: NeonPlugin(theme: theme, language: .csharp)
-        case .css: NeonPlugin(theme: theme, language: .css)
-        case .go: NeonPlugin(theme: theme, language: .go)
-        case .html: NeonPlugin(theme: theme, language: .html)
-        case .java: NeonPlugin(theme: theme, language: .java)
-        case .javascript: NeonPlugin(theme: theme, language: .javascript)
-        case .json: NeonPlugin(theme: theme, language: .json)
-        case .markdown: NeonPlugin(theme: theme, language: .markdown)
-        case .php: NeonPlugin(theme: theme, language: .php)
-        case .python: NeonPlugin(theme: theme, language: .python)
-        case .ruby: NeonPlugin(theme: theme, language: .ruby)
-        case .rust: NeonPlugin(theme: theme, language: .rust)
-        case .swift: NeonPlugin(theme: theme, language: .swift)
-        case .sql: NeonPlugin(theme: theme, language: .sql)
-        case .toml: NeonPlugin(theme: theme, language: .toml)
-        case .typescript: NeonPlugin(theme: theme, language: .typescript)
-        case .yaml: NeonPlugin(theme: theme, language: .yaml)
-        }
-    }
-}
-
-struct EditorLanguageInfo: Equatable {
-    let displayName: String
-    let syntax: EditorSyntaxLanguage?
-
-    static let plainText = EditorLanguageInfo(displayName: "Plain Text", syntax: nil)
-
-    init(displayName: String, syntax: EditorSyntaxLanguage?) {
-        self.displayName = displayName
-        self.syntax = syntax
-    }
-
-    init(syntax: EditorSyntaxLanguage) {
-        self.displayName = syntax.displayName
-        self.syntax = syntax
-    }
-
-    static func detect(for url: URL) -> EditorLanguageInfo {
-        let filename = url.lastPathComponent.lowercased()
-        switch filename {
-        case ".bashrc", ".bash_profile", ".zshrc", ".zprofile", ".zshenv":
-            return EditorLanguageInfo(displayName: "Bash", syntax: .bash)
-        case "gemfile", "rakefile", "podfile", "vagrantfile":
-            return EditorLanguageInfo(displayName: "Ruby", syntax: .ruby)
-        case "package.resolved":
-            return EditorLanguageInfo(displayName: "JSON", syntax: .json)
-        default:
-            break
-        }
-
-        switch url.pathExtension.lowercased() {
-        case "swift":
-            return EditorLanguageInfo(displayName: "Swift", syntax: .swift)
-        case "rs":
-            return EditorLanguageInfo(displayName: "Rust", syntax: .rust)
-        case "py", "pyw", "pyi":
-            return EditorLanguageInfo(displayName: "Python", syntax: .python)
-        case "ts", "tsx", "mts", "cts":
-            return EditorLanguageInfo(displayName: "TypeScript", syntax: .typescript)
-        case "js", "jsx", "mjs", "cjs":
-            return EditorLanguageInfo(displayName: "JavaScript", syntax: .javascript)
-        case "json", "jsonc":
-            return EditorLanguageInfo(displayName: "JSON", syntax: .json)
-        case "toml":
-            return EditorLanguageInfo(displayName: "TOML", syntax: .toml)
-        case "yaml", "yml":
-            return EditorLanguageInfo(displayName: "YAML", syntax: .yaml)
-        case "md", "markdown":
-            return EditorLanguageInfo(displayName: "Markdown", syntax: .markdown)
-        case "sh", "bash", "zsh", "ksh":
-            return EditorLanguageInfo(displayName: "Bash", syntax: .bash)
-        case "c", "h":
-            return EditorLanguageInfo(displayName: "C", syntax: .c)
-        case "cc", "cpp", "cxx", "hpp", "hh", "hxx", "mm":
-            return EditorLanguageInfo(displayName: "C++", syntax: .cpp)
-        case "cs":
-            return EditorLanguageInfo(displayName: "C#", syntax: .csharp)
-        case "css", "scss":
-            return EditorLanguageInfo(displayName: "CSS", syntax: .css)
-        case "html", "htm":
-            return EditorLanguageInfo(displayName: "HTML", syntax: .html)
-        case "go":
-            return EditorLanguageInfo(displayName: "Go", syntax: .go)
-        case "java":
-            return EditorLanguageInfo(displayName: "Java", syntax: .java)
-        case "php":
-            return EditorLanguageInfo(displayName: "PHP", syntax: .php)
-        case "rb", "rake", "gemspec":
-            return EditorLanguageInfo(displayName: "Ruby", syntax: .ruby)
-        case "sql":
-            return EditorLanguageInfo(displayName: "SQL", syntax: .sql)
-        default:
-            return EditorLanguageInfo(displayName: "Plain Text", syntax: nil)
+    func style(for kind: EditorSyntaxTokenKind) -> (color: NSColor, isBold: Bool) {
+        switch kind {
+        case .plain:
+            return (plainColor, false)
+        case .comment:
+            return (commentColor, false)
+        case .string:
+            return (stringColor, false)
+        case .number:
+            return (numberColor, false)
+        case .keyword:
+            return (keywordColor, true)
+        case .constant:
+            return (constantColor, false)
+        case .constantBuiltin:
+            return (keywordColor, true)
+        case .type:
+            return (typeColor, false)
+        case .function:
+            return (functionColor, false)
+        case .property:
+            return (propertyColor, false)
+        case .punctuation:
+            return (punctuationColor, false)
+        case .tag:
+            return (keywordColor, true)
+        case .heading:
+            return (keywordColor, true)
         }
     }
 }
 
 @MainActor
 enum EditorThemeBuilder {
-    static func makeTheme(isDark: Bool, palette: PhasmColorPalette? = nil, baseFont: NSFont) -> Theme {
+    static func makeTheme(isDark: Bool, palette: PhasmColorPalette? = nil, baseFont: NSFont) -> EditorSyntaxTheme {
         let boldFont = NSFontManager.shared.convert(baseFont, toHaveTrait: .boldFontMask)
 
         let plainColor = palette.flatMap { NSColor.phasmHex($0.foreground) } ?? NSColor.textColor
@@ -187,90 +84,19 @@ enum EditorThemeBuilder {
             ? NSColor(srgbRed: 0.72, green: 0.75, blue: 0.80, alpha: 1)
             : NSColor(srgbRed: 0.32, green: 0.35, blue: 0.40, alpha: 1))
 
-        let colors = Theme.Colors(colors: [
-            "plain": plainColor,
-            "boolean": keywordColor,
-            "comment": commentColor,
-            "conditional": keywordColor,
-            "constant": constantColor,
-            "constant.builtin": keywordColor,
-            "constructor": typeColor,
-            "function": functionColor,
-            "function.builtin": functionColor,
-            "function.call": functionColor,
-            "function.macro": keywordColor,
-            "include": keywordColor,
-            "keyword": keywordColor,
-            "keyword.function": keywordColor,
-            "keyword.operator": keywordColor,
-            "keyword.return": keywordColor,
-            "label": constantColor,
-            "method": functionColor,
-            "namespace": typeColor,
-            "number": numberColor,
-            "operator": punctuationColor,
-            "parameter": propertyColor,
-            "property": propertyColor,
-            "punctuation": punctuationColor,
-            "punctuation.bracket": punctuationColor,
-            "punctuation.delimiter": punctuationColor,
-            "punctuation.special": keywordColor,
-            "repeat": keywordColor,
-            "string": stringColor,
-            "string.escape": numberColor,
-            "tag": keywordColor,
-            "attribute": propertyColor,
-            "text.literal": stringColor,
-            "text.title": keywordColor,
-            "text.uri": functionColor,
-            "type": typeColor,
-            "type.builtin": typeColor,
-            "variable": plainColor,
-            "variable.builtin": keywordColor,
-        ])
-
-        let fonts = Theme.Fonts(fonts: [
-            "plain": baseFont,
-            "boolean": boldFont,
-            "comment": baseFont,
-            "conditional": boldFont,
-            "constant": baseFont,
-            "constant.builtin": boldFont,
-            "constructor": boldFont,
-            "function": baseFont,
-            "function.builtin": baseFont,
-            "function.call": baseFont,
-            "function.macro": boldFont,
-            "include": boldFont,
-            "keyword": boldFont,
-            "keyword.function": boldFont,
-            "keyword.operator": boldFont,
-            "keyword.return": boldFont,
-            "label": baseFont,
-            "method": baseFont,
-            "namespace": baseFont,
-            "number": baseFont,
-            "operator": baseFont,
-            "parameter": baseFont,
-            "property": baseFont,
-            "punctuation": baseFont,
-            "punctuation.bracket": baseFont,
-            "punctuation.delimiter": baseFont,
-            "punctuation.special": baseFont,
-            "repeat": boldFont,
-            "string": baseFont,
-            "string.escape": baseFont,
-            "tag": boldFont,
-            "attribute": baseFont,
-            "text.literal": baseFont,
-            "text.title": boldFont,
-            "text.uri": baseFont,
-            "type": baseFont,
-            "type.builtin": baseFont,
-            "variable": baseFont,
-            "variable.builtin": boldFont,
-        ])
-
-        return Theme(colors: colors, fonts: fonts)
+        return EditorSyntaxTheme(
+            baseFont: baseFont,
+            boldFont: boldFont,
+            plainColor: plainColor,
+            keywordColor: keywordColor,
+            stringColor: stringColor,
+            commentColor: commentColor,
+            numberColor: numberColor,
+            typeColor: typeColor,
+            functionColor: functionColor,
+            propertyColor: propertyColor,
+            constantColor: constantColor,
+            punctuationColor: punctuationColor
+        )
     }
 }

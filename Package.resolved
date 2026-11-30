@@ -1,5 +1,5 @@
 {
-  "originHash" : "8f026491828e8fa8b60f9e8f411feae7b56d4b8f90e3a0cd01debe62ea3ad833",
+  "originHash" : "9836ba8d1c02e6738148a66c771560699803660c97878a901a01723b1520ba52",
   "pins" : [
     {
       "identity" : "coretextswift",
@@ -20,21 +20,12 @@
       }
     },
     {
-      "identity" : "neon",
+      "identity" : "shiki-swift",
       "kind" : "remoteSourceControl",
-      "location" : "https://github.com/kylemacomber/Neon",
+      "location" : "https://github.com/fayazara/shiki-swift.git",
       "state" : {
-        "branch" : "ce8d252",
-        "revision" : "ce8d252c8fd53ea0b6960e02c423315eef11f141"
-      }
-    },
-    {
-      "identity" : "rearrange",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/ChimeHQ/Rearrange",
-      "state" : {
-        "revision" : "5ff7f3363f7a08f77e0d761e38e6add31c2136e1",
-        "version" : "1.8.1"
+        "revision" : "05563c884a83611bfb838a1c90550a1e8e576600",
+        "version" : "0.1.2"
       }
     },
     {
@@ -53,32 +44,6 @@
       "state" : {
         "revision" : "bbdcfd9d413ad3055dafd23a223be9bd39742f89",
         "version" : "2.4.1"
-      }
-    },
-    {
-      "identity" : "sttextview-plugin-neon",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/krzyzanowskim/STTextView-Plugin-Neon.git",
-      "state" : {
-        "revision" : "5a30db4ce7908a5414e7b499e2379bdc49991cd1"
-      }
-    },
-    {
-      "identity" : "swifttreesitter",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/ChimeHQ/SwiftTreeSitter",
-      "state" : {
-        "revision" : "08ef81eb8620617b55b08868126707ad72bf754f",
-        "version" : "0.25.0"
-      }
-    },
-    {
-      "identity" : "tree-sitter",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/tree-sitter/tree-sitter",
-      "state" : {
-        "revision" : "da6fe9beb4f7f67beb75914ca8e0d48ae48d6406",
-        "version" : "0.25.10"
       }
     }
   ],

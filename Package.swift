@@ -25,7 +25,7 @@ let package = Package(
     dependencies: [
         .package(path: "Vendor/libghostty-spm"),
         .package(url: "https://github.com/krzyzanowskim/STTextView.git", from: "2.4.1"),
-        .package(url: "https://github.com/krzyzanowskim/STTextView-Plugin-Neon.git", revision: "5a30db4ce7908a5414e7b499e2379bdc49991cd1"),
+        .package(url: "https://github.com/fayazara/shiki-swift.git", from: "0.1.2"),
     ],
     targets: [
         .target(
@@ -38,7 +38,7 @@ let package = Package(
                 "PhasmCore",
                 .product(name: "GhosttyTerminal", package: "libghostty-spm"),
                 .product(name: "STTextView", package: "STTextView"),
-                .product(name: "STTextView-Plugin-Neon", package: "STTextView-Plugin-Neon"),
+                .product(name: "ShikiCore", package: "shiki-swift"),
             ],
             exclude: ["AGENTS.md"],
             resources: [

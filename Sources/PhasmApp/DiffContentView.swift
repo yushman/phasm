@@ -416,6 +416,11 @@ final class DiffContentView: NSView, PhasmThemeRefreshable {
             style: .relativePath,
             rootURL: currentWorkspaceRootURL
         )
+        let syntaxLanguage = EditorLanguageInfo.detect(
+            for: fileURL,
+            firstLine: diff.firstLineContent
+        ).syntax
+        let themeSignature = DiffHunkCardView.resolveThemeSignature(for: self)
 
         for (index, hunk) in hunks.enumerated() {
             let card = DiffHunkCardView(
@@ -426,6 +431,8 @@ final class DiffContentView: NSView, PhasmThemeRefreshable {
                 isUntracked: currentIsUntracked,
                 viewMode: viewMode,
                 isSelected: index == selectedHunkIndex,
+                syntaxLanguage: syntaxLanguage,
+                themeSignature: themeSignature,
                 comments: commentsByHunk[index],
                 availableTerminalsProvider: { [weak self] in
                     self?.availableTerminals ?? []
@@ -722,6 +729,13 @@ private final class DiffHunkCardView: NSView, PhasmThemeRefreshable {
         let wasFocused: Bool
     }
 
+    struct SyntaxThemeSignature: Equatable {
+        let isDark: Bool
+        let palette: PhasmColorPalette?
+    }
+
+    private static let codeFont = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
+
     private let hunk: GitDiffHunk
     private let fileURL: URL
     private let workspaceRootURL: URL?
@@ -729,6 +743,8 @@ private final class DiffHunkCardView: NSView, PhasmThemeRefreshable {
     private let isUntracked: Bool
     private let viewMode: DiffViewMode
     private let sideBySideRows: [GitSideBySideRow]
+    private let tokenStreams: DiffHunkTokenStreams?
+    private var lastThemeSignature: SyntaxThemeSignature
     private let headerBar = NSView()
     private let hunkTitleLabel: NSTextField
     private let headerSeparator = PhasmHairlineView(orientation: .horizontal)
@@ -763,6 +779,8 @@ private final class DiffHunkCardView: NSView, PhasmThemeRefreshable {
         isUntracked: Bool,
         viewMode: DiffViewMode,
         isSelected: Bool,
+        syntaxLanguage: EditorSyntaxLanguage?,
+        themeSignature: SyntaxThemeSignature,
         comments: [InlineReviewComment],
         availableTerminalsProvider: @escaping () -> [DiffTerminalTarget],
         onSelect: @escaping () -> Void,
@@ -782,6 +800,8 @@ private final class DiffHunkCardView: NSView, PhasmThemeRefreshable {
         self.isUntracked = isUntracked
         self.viewMode = viewMode
         self.sideBySideRows = viewMode == .sideBySide ? hunk.sideBySideRows() : []
+        self.tokenStreams = syntaxLanguage.flatMap { TextMateGrammarStore.shared.tokenizeHunk(hunk, language: $0) }
+        self.lastThemeSignature = themeSignature
         self.isSelected = isSelected
         self.availableTerminalsProvider = availableTerminalsProvider
         self.onSelect = onSelect
@@ -949,19 +969,56 @@ private final class DiffHunkCardView: NSView, PhasmThemeRefreshable {
         super.mouseDown(with: event)
     }
 
+    static func resolveThemeSignature(for view: NSView) -> SyntaxThemeSignature {
+        let palette = PhasmColors.activePalette
+        let isDark: Bool
+        if let palette {
+            isDark = palette.appearance == .dark
+        } else {
+            let appearance = view.window != nil
+                ? view.effectiveAppearance
+                : (NSApp?.effectiveAppearance ?? view.effectiveAppearance)
+            isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        }
+        return SyntaxThemeSignature(isDark: isDark, palette: palette)
+    }
+
+    private static func makeSyntaxTheme(for signature: SyntaxThemeSignature) -> EditorSyntaxTheme {
+        EditorThemeBuilder.makeTheme(
+            isDark: signature.isDark,
+            palette: signature.palette,
+            baseFont: codeFont
+        )
+    }
+
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         applyCardAppearance()
+        let signature = Self.resolveThemeSignature(for: self)
+        if signature != lastThemeSignature {
+            lastThemeSignature = signature
+            rerenderCodeViews(preservingSelection: true)
+        }
     }
 
     func refreshTheme() {
         applyCardAppearance()
         hunkTitleLabel.textColor = PhasmColors.textSecondary
+        lastThemeSignature = Self.resolveThemeSignature(for: self)
+        rerenderCodeViews(preservingSelection: true)
+    }
+
+    private func rerenderCodeViews(preservingSelection: Bool) {
+        let syntaxTheme = tokenStreams != nil ? Self.makeSyntaxTheme(for: lastThemeSignature) : nil
         switch viewMode {
         case .unified:
             if let codeView = unifiedCodeView {
-                let savedSelection = codeView.selectedRange()
-                let content = Self.attributedUnifiedLines(for: hunk.lines)
+                let savedSelection = preservingSelection ? codeView.selectedRange() : NSRange(location: NSNotFound, length: 0)
+                let content = Self.attributedUnifiedLines(
+                    for: hunk,
+                    tokenStreams: tokenStreams,
+                    syntaxTheme: syntaxTheme
+                )
                 codeView.setDiffContent(text: content.text, rowBackgrounds: content.backgrounds)
                 let length = (codeView.string as NSString).length
                 if savedSelection.location != NSNotFound, NSMaxRange(savedSelection) <= length {
@@ -970,8 +1027,13 @@ private final class DiffHunkCardView: NSView, PhasmThemeRefreshable {
             }
         case .sideBySide:
             if let leftCodeView {
-                let savedSelection = leftCodeView.selectedRange()
-                let leftContent = Self.attributedSideColumn(rows: sideBySideRows, isLeft: true)
+                let savedSelection = preservingSelection ? leftCodeView.selectedRange() : NSRange(location: NSNotFound, length: 0)
+                let leftContent = Self.attributedSideColumn(
+                    rows: sideBySideRows,
+                    isLeft: true,
+                    tokenStreams: tokenStreams,
+                    syntaxTheme: syntaxTheme
+                )
                 leftCodeView.setDiffContent(text: leftContent.text, rowBackgrounds: leftContent.backgrounds)
                 let length = (leftCodeView.string as NSString).length
                 if savedSelection.location != NSNotFound, NSMaxRange(savedSelection) <= length {
@@ -979,8 +1041,13 @@ private final class DiffHunkCardView: NSView, PhasmThemeRefreshable {
                 }
             }
             if let rightCodeView {
-                let savedSelection = rightCodeView.selectedRange()
-                let rightContent = Self.attributedSideColumn(rows: sideBySideRows, isLeft: false)
+                let savedSelection = preservingSelection ? rightCodeView.selectedRange() : NSRange(location: NSNotFound, length: 0)
+                let rightContent = Self.attributedSideColumn(
+                    rows: sideBySideRows,
+                    isLeft: false,
+                    tokenStreams: tokenStreams,
+                    syntaxTheme: syntaxTheme
+                )
                 rightCodeView.setDiffContent(text: rightContent.text, rowBackgrounds: rightContent.backgrounds)
                 let length = (rightCodeView.string as NSString).length
                 if savedSelection.location != NSNotFound, NSMaxRange(savedSelection) <= length {
@@ -1005,25 +1072,38 @@ private final class DiffHunkCardView: NSView, PhasmThemeRefreshable {
     }
 
     private func makeBodyView() -> NSView {
+        let syntaxTheme = tokenStreams != nil ? Self.makeSyntaxTheme(for: lastThemeSignature) : nil
         switch viewMode {
         case .unified:
             let codeView = Self.makeCodeTextView(wrapLines: true)
-            let content = Self.attributedUnifiedLines(for: hunk.lines)
+            let content = Self.attributedUnifiedLines(
+                for: hunk,
+                tokenStreams: tokenStreams,
+                syntaxTheme: syntaxTheme
+            )
             codeView.setDiffContent(text: content.text, rowBackgrounds: content.backgrounds)
             configureContextMenu(for: codeView)
             unifiedCodeView = codeView
             return codeView
         case .sideBySide:
-            return makeSideBySideBodyView(rows: sideBySideRows)
+            return makeSideBySideBodyView(rows: sideBySideRows, syntaxTheme: syntaxTheme)
         }
     }
 
-    private func makeSideBySideBodyView(rows: [GitSideBySideRow]) -> NSView {
+    private func makeSideBySideBodyView(
+        rows: [GitSideBySideRow],
+        syntaxTheme: EditorSyntaxTheme?
+    ) -> NSView {
         let container = NSView()
         container.translatesAutoresizingMaskIntoConstraints = false
 
         let leftCodeView = Self.makeCodeTextView(wrapLines: false)
-        let leftContent = Self.attributedSideColumn(rows: rows, isLeft: true)
+        let leftContent = Self.attributedSideColumn(
+            rows: rows,
+            isLeft: true,
+            tokenStreams: tokenStreams,
+            syntaxTheme: syntaxTheme
+        )
         leftCodeView.setDiffContent(text: leftContent.text, rowBackgrounds: leftContent.backgrounds)
         configureContextMenu(for: leftCodeView)
         self.leftCodeView = leftCodeView
@@ -1031,7 +1111,12 @@ private final class DiffHunkCardView: NSView, PhasmThemeRefreshable {
         let divider = PhasmHairlineView(orientation: .vertical)
 
         let rightCodeView = Self.makeCodeTextView(wrapLines: false)
-        let rightContent = Self.attributedSideColumn(rows: rows, isLeft: false)
+        let rightContent = Self.attributedSideColumn(
+            rows: rows,
+            isLeft: false,
+            tokenStreams: tokenStreams,
+            syntaxTheme: syntaxTheme
+        )
         rightCodeView.setDiffContent(text: rightContent.text, rowBackgrounds: rightContent.backgrounds)
         configureContextMenu(for: rightCodeView)
         self.rightCodeView = rightCodeView
@@ -1282,38 +1367,107 @@ private final class DiffHunkCardView: NSView, PhasmThemeRefreshable {
         return codeView
     }
 
+    private static func attributedCodeContent(
+        _ content: String,
+        spans: [TextMateTokenSpan],
+        syntaxTheme: EditorSyntaxTheme?,
+        baseFont: NSFont,
+        paragraphStyle: NSParagraphStyle? = nil
+    ) -> NSAttributedString {
+        var baseAttrs: [NSAttributedString.Key: Any] = [
+            .font: baseFont,
+            .foregroundColor: PhasmColors.textPrimary,
+        ]
+        if let paragraphStyle {
+            baseAttrs[.paragraphStyle] = paragraphStyle
+        }
+        let attributed = NSMutableAttributedString(string: content, attributes: baseAttrs)
+        guard let syntaxTheme, !spans.isEmpty else { return attributed }
+
+        let contentLength = (content as NSString).length
+        for span in spans {
+            guard span.range.location >= 0,
+                  span.range.length > 0,
+                  NSMaxRange(span.range) <= contentLength
+            else {
+                continue
+            }
+            let style = syntaxTheme.style(for: span.kind)
+            attributed.addAttribute(.foregroundColor, value: style.color, range: span.range)
+            if style.isBold {
+                attributed.addAttribute(.font, value: syntaxTheme.boldFont, range: span.range)
+            }
+        }
+        return attributed
+    }
+
     private static func attributedUnifiedLines(
-        for lines: [GitDiffLine]
+        for hunk: GitDiffHunk,
+        tokenStreams: DiffHunkTokenStreams?,
+        syntaxTheme: EditorSyntaxTheme?
     ) -> (text: NSAttributedString, backgrounds: [NSColor]) {
+        let lines = hunk.lines
         let result = NSMutableAttributedString()
         var backgrounds: [NSColor] = []
-        let font = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
+        let font = syntaxTheme?.baseFont ?? codeFont
+        let lineSpans: [[TextMateTokenSpan]] = tokenStreams.map { streams in
+            hunk.mapUnifiedStreamValues(
+                old: streams.oldLineTokens,
+                new: streams.newLineTokens,
+                fallback: []
+            )
+        } ?? []
+
+        let gutterAttrs: [NSAttributedString.Key: Any] = [
+            .font: font,
+            .foregroundColor: PhasmColors.textSecondary,
+        ]
+        let newlineAttrs: [NSAttributedString.Key: Any] = [
+            .font: font,
+            .foregroundColor: PhasmColors.textPrimary,
+        ]
 
         for (index, line) in lines.enumerated() {
             let oldStr = line.oldLineNumber.map { String(format: "%4d", $0) } ?? "    "
             let newStr = line.newLineNumber.map { String(format: "%4d", $0) } ?? "    "
             let marker: String
+            let markerColor: NSColor
             let bgColor: NSColor
 
             switch line.kind {
             case .context:
                 marker = " "
+                markerColor = PhasmColors.textSecondary
                 bgColor = .clear
             case .added:
                 marker = "+"
+                markerColor = PhasmColors.gitAdded
                 bgColor = PhasmColors.gitAdded.withAlphaComponent(0.12)
             case .deleted:
                 marker = "-"
+                markerColor = PhasmColors.gitDeleted
                 bgColor = PhasmColors.gitDeleted.withAlphaComponent(0.12)
             }
 
-            let suffix = index + 1 < lines.count ? "\n" : ""
-            let formatted = "\(oldStr) \(newStr) \(marker)\(line.content)\(suffix)"
-            let attrs: [NSAttributedString.Key: Any] = [
+            result.append(NSAttributedString(string: "\(oldStr) \(newStr) ", attributes: gutterAttrs))
+            result.append(NSAttributedString(string: marker, attributes: [
                 .font: font,
-                .foregroundColor: PhasmColors.textPrimary,
-            ]
-            result.append(NSAttributedString(string: formatted, attributes: attrs))
+                .foregroundColor: markerColor,
+            ]))
+
+            let spans = index < lineSpans.count ? lineSpans[index] : []
+            result.append(
+                attributedCodeContent(
+                    line.content,
+                    spans: spans,
+                    syntaxTheme: syntaxTheme,
+                    baseFont: font
+                )
+            )
+
+            if index + 1 < lines.count {
+                result.append(NSAttributedString(string: "\n", attributes: newlineAttrs))
+            }
             backgrounds.append(bgColor)
         }
 
@@ -1322,45 +1476,86 @@ private final class DiffHunkCardView: NSView, PhasmThemeRefreshable {
 
     private static func attributedSideColumn(
         rows: [GitSideBySideRow],
-        isLeft: Bool
+        isLeft: Bool,
+        tokenStreams: DiffHunkTokenStreams?,
+        syntaxTheme: EditorSyntaxTheme?
     ) -> (text: NSAttributedString, backgrounds: [NSColor]) {
         let result = NSMutableAttributedString()
         var backgrounds: [NSColor] = []
-        let font = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
+        let font = syntaxTheme?.baseFont ?? codeFont
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineBreakMode = .byTruncatingTail
 
+        let rowSpans: [[TextMateTokenSpan]?] = tokenStreams.map { streams in
+            GitDiffHunk.mapSideColumnStreamValues(
+                rows: rows,
+                isLeft: isLeft,
+                stream: isLeft ? streams.oldLineTokens : streams.newLineTokens,
+                fallback: []
+            )
+        } ?? []
+
+        let gutterAttrs: [NSAttributedString.Key: Any] = [
+            .font: font,
+            .foregroundColor: PhasmColors.textSecondary,
+            .paragraphStyle: paragraph,
+        ]
+        let newlineAttrs: [NSAttributedString.Key: Any] = [
+            .font: font,
+            .foregroundColor: PhasmColors.textPrimary,
+            .paragraphStyle: paragraph,
+        ]
+
         for (index, row) in rows.enumerated() {
             let line = isLeft ? row.left : row.right
-            let suffix = index + 1 < rows.count ? "\n" : ""
+            let hasNext = index + 1 < rows.count
 
             if let line {
                 let lineNumber = isLeft ? line.oldLineNumber : line.newLineNumber
                 let numStr = lineNumber.map { String(format: "%4d", $0) } ?? "    "
                 let marker: String
+                let markerColor: NSColor
                 let bgColor: NSColor
 
                 switch line.kind {
                 case .context:
                     marker = " "
+                    markerColor = PhasmColors.textSecondary
                     bgColor = .clear
                 case .added:
                     marker = "+"
+                    markerColor = PhasmColors.gitAdded
                     bgColor = PhasmColors.gitAdded.withAlphaComponent(0.12)
                 case .deleted:
                     marker = "-"
+                    markerColor = PhasmColors.gitDeleted
                     bgColor = PhasmColors.gitDeleted.withAlphaComponent(0.12)
                 }
 
-                let formatted = "\(numStr) \(marker)\(line.content)\(suffix)"
-                let attrs: [NSAttributedString.Key: Any] = [
+                result.append(NSAttributedString(string: "\(numStr) ", attributes: gutterAttrs))
+                result.append(NSAttributedString(string: marker, attributes: [
                     .font: font,
-                    .foregroundColor: PhasmColors.textPrimary,
+                    .foregroundColor: markerColor,
                     .paragraphStyle: paragraph,
-                ]
-                result.append(NSAttributedString(string: formatted, attributes: attrs))
+                ]))
+
+                let spans = index < rowSpans.count ? (rowSpans[index] ?? []) : []
+                result.append(
+                    attributedCodeContent(
+                        line.content,
+                        spans: spans,
+                        syntaxTheme: syntaxTheme,
+                        baseFont: font,
+                        paragraphStyle: paragraph
+                    )
+                )
+
+                if hasNext {
+                    result.append(NSAttributedString(string: "\n", attributes: newlineAttrs))
+                }
                 backgrounds.append(bgColor)
             } else {
+                let suffix = hasNext ? "\n" : ""
                 let attrs: [NSAttributedString.Key: Any] = [
                     .font: font,
                     .foregroundColor: PhasmColors.textTertiary,
