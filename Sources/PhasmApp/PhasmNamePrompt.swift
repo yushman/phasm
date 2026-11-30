@@ -77,14 +77,24 @@ private final class NamePromptController: NSObject, NSWindowDelegate, NSTextFiel
     }
 
     func runModal(relativeTo parentWindow: NSWindow?) -> String? {
+        panel.layoutIfNeeded()
         positionPanel(relativeTo: parentWindow)
         panel.initialFirstResponder = textField
         panel.makeKeyAndOrderFront(nil)
         panel.makeFirstResponder(textField)
+        RunLoop.main.perform(inModes: [.modalPanel, .common]) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, NSApp.modalWindow === self.panel else { return }
+                self.panel.makeKeyAndOrderFront(nil)
+                self.panel.makeFirstResponder(self.textField)
+                self.textField.selectText(nil)
+            }
+        }
 
         let response = NSApp.runModal(for: panel)
         panel.delegate = nil
         panel.orderOut(nil)
+        parentWindow?.makeKeyAndOrderFront(nil)
 
         guard response == .OK else { return nil }
         let trimmed = trimmedValue
@@ -136,6 +146,7 @@ private final class NamePromptController: NSObject, NSWindowDelegate, NSTextFiel
 
     private func configurePanel() {
         panel.isFloatingPanel = true
+        panel.becomesKeyOnlyIfNeeded = false
         panel.level = .modalPanel
         panel.titleVisibility = .hidden
         panel.titlebarAppearsTransparent = true

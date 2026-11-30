@@ -2284,13 +2284,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             if !FileManager.default.fileExists(atPath: targetURL.path) {
                 try Data().write(to: targetURL)
             }
-            appState.updateActiveWorkspace { context in
-                context.openFile(targetURL)
-            }
-            syncUI()
-            if let tab = appState.activeWorkspace?.activeTab {
-                mainAreaController.focusEditor(for: tab.id)
-            }
+            openFileAndFocusEditor(targetURL)
             mainAreaController.refreshProjectTrees(in: workspace)
             refreshGitState(for: workspace.id)
         } catch {
@@ -2929,11 +2923,18 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         if appState.activeWorkspace == nil {
             _ = openOrSelectWorkspace(standardized.deletingLastPathComponent(), openDefaultTreeIfEmpty: false)
         }
+        window?.makeKeyAndOrderFront(nil)
+        openFileAndFocusEditor(standardized)
+    }
+
+    private func openFileAndFocusEditor(_ url: URL) {
         appState.updateActiveWorkspace { context in
-            context.openFile(standardized)
+            context.openFile(url)
         }
         syncUI()
-        window?.makeKeyAndOrderFront(nil)
+        if let tab = appState.activeWorkspace?.activeTab, case .file = tab.kind {
+            mainAreaController.focusEditor(for: tab.id)
+        }
     }
 
     private func applyTheme(_ theme: PhasmTheme) {
@@ -3301,10 +3302,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             }
         }
         leftController.onOpenFile = { [weak self] url in
-            self?.appState.updateActiveWorkspace { context in
-                context.openFile(url)
-            }
-            self?.syncUI()
+            self?.openFileAndFocusEditor(url)
         }
         leftController.openTerminalTargetsProvider = { [weak self] in
             guard let workspace = self?.appState.activeWorkspace else { return [] }
@@ -3430,10 +3428,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             self?.showQuickOpen()
         }
         mainAreaController.onOpenFile = { [weak self] url in
-            self?.appState.updateActiveWorkspace { context in
-                context.openFile(url)
-            }
-            self?.syncUI()
+            self?.openFileAndFocusEditor(url)
         }
         mainAreaController.onOpenInTerminal = { [weak self] directoryURL in
             self?.addTerminalSession(workingDirectory: directoryURL)

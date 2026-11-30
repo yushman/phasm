@@ -466,6 +466,7 @@ public enum EditorSyntaxTokenKind: Equatable, Hashable, Sendable {
     case string
     case number
     case keyword
+    case storage
     case constant
     case constantBuiltin
     case type
@@ -515,8 +516,11 @@ public enum EditorSyntaxScopeMatcher {
             }
             return .punctuation
         }
-        if hasPrefix(scope, "keyword") || hasPrefix(scope, "storage") {
+        if hasPrefix(scope, "keyword") {
             return .keyword
+        }
+        if hasPrefix(scope, "storage") {
+            return .storage
         }
         if hasPrefix(scope, "entity.name.tag") {
             return .tag
