@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Phasm — Native macOS Agentic IDE for CLI AI Agents</title>
-  <meta name="description" content="Lightweight native macOS 15+ AppKit IDE built around CLI AI agents with embedded Ghostty terminal, Tree-sitter editing, multi-workspace support, and live agent hooks.">
+  <title>Phasm — ~28 MB Native macOS IDE for CLI AI Agents</title>
+  <meta name="description" content="~28 MB native macOS 15+ AppKit &amp; Swift IDE with zero Electron, embedded Ghostty terminal, CLI AI agent hooks, built-in Git, 45-format TextMate highlighting, and unified tabs.">
   <link rel="icon" type="image/svg+xml" href="./assets/app-icon.svg">
   <link rel="apple-touch-icon" href="./assets/app-icon.png">
   <link rel="canonical" href="https://yushman.github.io/phasm/">
@@ -12,8 +12,8 @@
   <link rel="alternate" hreflang="ru" href="https://yushman.github.io/phasm/ru/">
   <link rel="alternate" hreflang="x-default" href="https://yushman.github.io/phasm/">
   <meta property="og:type" content="website">
-  <meta property="og:title" content="Phasm — Native macOS Agentic IDE">
-  <meta property="og:description" content="Pure AppKit &amp; Swift speed with embedded Ghostty terminals, multi-workspace management, and native hooks for Claude Code, Codex, and Antigravity.">
+  <meta property="og:title" content="Phasm — ~28 MB Native macOS IDE for CLI AI Agents">
+  <meta property="og:description" content="Pure AppKit &amp; Swift speed (~28 MB, zero Electron) with embedded Ghostty, native hooks for Claude Code, Codex, and Antigravity, built-in Git, and unified tabs.">
   <meta property="og:url" content="https://yushman.github.io/phasm/">
   <meta property="og:image" content="https://yushman.github.io/phasm/assets/screenshot.png">
   <meta name="twitter:card" content="summary_large_image">
@@ -39,9 +39,11 @@
 
       <nav class="nav-links" aria-label="Primary">
         <a href="#features">Features</a>
-        <a href="#navigation">Navigation</a>
         <a href="#agents">Agents</a>
+        <a href="#vcs">Git &amp; Code</a>
+        <a href="#tabs">Tabs</a>
         <a href="#install">Install</a>
+        <a href="./cookbook/">Cookbook</a>
       </nav>
 
       <div class="header-actions">
@@ -74,12 +76,12 @@
       <div class="container">
         <div class="hero-badge">
           <span class="dot" aria-hidden="true"></span>
-          <span>Native macOS 15+ · Apple Silicon · AppKit + Ghostty</span>
+          <span>Native macOS 15+ · ~28 MB · Zero Electron · AppKit + Ghostty</span>
         </div>
 
-        <h1>The native macOS workspace built for CLI AI agents.</h1>
+        <h1>The ~28 MB native macOS IDE built for CLI AI agents.</h1>
         <p class="hero-subtitle">
-          Pure AppKit and Swift speed with zero Electron overhead. Run multiple repositories side by side, drive Claude Code, Codex, and Antigravity inside GPU-accelerated Ghostty terminals, and navigate every file, diff, and prompt from the keyboard.
+          Pure AppKit and Swift — virtually free on disk, RAM, and CPU. Drive Claude Code, Codex, and Antigravity inside GPU-accelerated Ghostty terminals, review Git diffs inline, and keep code, diffs, and terminals in one unified tab space.
         </p>
 
         <div class="hero-cta">
@@ -105,7 +107,7 @@
             <div class="window-spacer" aria-hidden="true"></div>
           </div>
           <div class="window-body">
-            <img src="./assets/screenshot.png" alt="Phasm main window showing workspaces sidebar, Tree-sitter editor, Git diff, and embedded Ghostty terminal" width="2768" height="1536">
+            <img src="./assets/screenshot.png" alt="Phasm main window showing workspaces sidebar, syntax-highlighted code editor, Git diff, and embedded Ghostty terminal" width="2768" height="1536">
           </div>
         </div>
       </div>
@@ -114,9 +116,9 @@
     <section class="section" id="features">
       <div class="container">
         <div class="section-header">
-          <span class="section-eyebrow">Core Pillars</span>
-          <h2>Fast by architecture, focused on your workflow.</h2>
-          <p>Everything in Phasm is engineered around four fundamentals: native performance, instant keyboard navigation, multi-repo workspaces, and first-class CLI agent integration.</p>
+          <span class="section-eyebrow">Why Phasm</span>
+          <h2>Four things Phasm does differently.</h2>
+          <p>A resource-free native macOS IDE designed from scratch for CLI AI workflows — no Electron bloat, no legacy panel clutter.</p>
         </div>
 
         <div class="pillars-grid">
@@ -126,19 +128,32 @@
                 <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
               </svg>
             </div>
-            <h3>Lightweight &amp; Native</h3>
-            <p>Pure macOS 15+ AppKit and Swift. No Electron, no Chromium, no WebView tax. Embedded GPU-accelerated Ghostty terminal, STTextView with Tree-sitter syntax highlighting, instant startup, and automatic LRU cleanup of old unmodified tabs.</p>
+            <h3>~28 MB, 100% Native</h3>
+            <p>Pure macOS 15+ AppKit &amp; Swift with an embedded GPU-accelerated Ghostty terminal. Zero Electron, zero Chromium, zero WebView tax — instant startup and virtually free on resources.</p>
           </article>
 
           <article class="pillar-card">
             <div class="pillar-icon" aria-hidden="true">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                <circle cx="11" cy="11" r="8"></circle>
-                <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+                <polyline points="4 17 10 11 4 5"></polyline>
+                <line x1="12" y1="19" x2="20" y2="19"></line>
               </svg>
             </div>
-            <h3>Effortless Navigation</h3>
-            <p>Stay on the keyboard with Quick Open (<kbd>⌘⇧O</kbd>), Recent &amp; Agent Files (<kbd>⌘E</kbd>), ripgrep Find in Files (<kbd>⌘⇧F</kbd>), Command Palette (<kbd>⌘⇧P</kbd>), flexible split panes (<kbd>⌘\</kbd>, <kbd>⌘⇧\</kbd>), and <kbd>⌘J</kbd> to jump straight to the next terminal waiting for input.</p>
+            <h3>CLI AI Agents via Hooks</h3>
+            <p>Native hooks for <strong>Claude Code</strong>, <strong>Codex</strong>, and <strong>Antigravity</strong>, plus a built-in preset for <strong>OpenCode</strong> and custom CLI agents. Live states, <kbd>⌘J</kbd> attention jump, <kbd>⌘⇧L</kbd> context send, and badges on agent-edited files.</p>
+          </article>
+
+          <article class="pillar-card">
+            <div class="pillar-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="6" cy="6" r="3"></circle>
+                <circle cx="18" cy="6" r="3"></circle>
+                <circle cx="6" cy="18" r="3"></circle>
+                <path d="M6 9v6M18 9a9 9 0 0 1-9 9"></path>
+              </svg>
+            </div>
+            <h3>Built-in VCS &amp; 45+ Formats</h3>
+            <p>Built-in Git (<kbd>⌘9</kbd>) with unified &amp; side-by-side diffs, hunk stage/revert, stash, branches, and inline review comments sent to agents. TextMate (<code class="inline-code">ShikiCore</code>) highlighting across 45 languages with filename &amp; shebang detection.</p>
           </article>
 
           <article class="pillar-card">
@@ -150,74 +165,57 @@
                 <rect x="14" y="14" width="7" height="7" rx="1.5"></rect>
               </svg>
             </div>
-            <h3>Multiple Workspaces</h3>
-            <p>Keep multiple repositories open side by side in a single window. Each workspace maintains its own file tree, Git state, terminals, and <code class="inline-code">.phasm.toml</code> overrides, while one unified sidebar tracks every running agent.</p>
+            <h3>Everything in Unified Tabs</h3>
+            <p>No legacy bottom terminal dock vs. editor split. Code files, Git diffs, Ghostty terminals, and AI agents share one tab space with splits (<kbd>⌘\</kbd>, <kbd>⌘⇧\</kbd>), drag-and-drop across panes, LRU cleanup, and multi-workspace support.</p>
           </article>
+        </div>
 
-          <article class="pillar-card">
-            <div class="pillar-icon" aria-hidden="true">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                <polyline points="4 17 10 11 4 5"></polyline>
-                <line x1="12" y1="19" x2="20" y2="19"></line>
-              </svg>
+        <div class="footprint-card" aria-label="macOS app size comparison">
+          <div class="footprint-header">
+            <h3>App Footprint Comparison</h3>
+            <span class="footprint-note">Installed macOS .app bundle size</span>
+          </div>
+          <div class="footprint-list">
+            <div class="footprint-row is-phasm">
+              <span class="footprint-label">Phasm</span>
+              <div class="footprint-track" aria-hidden="true">
+                <div class="footprint-bar" style="width: 1.8%;"></div>
+              </div>
+              <span class="footprint-value">~28 MB</span>
             </div>
-            <h3>CLI AI Agent Integration</h3>
-            <p>Native hooks for <strong>Claude Code</strong>, <strong>Codex</strong>, and <strong>Antigravity</strong>, plus a built-in preset for <strong>OpenCode</strong> and custom CLI agents. Live status badges, <kbd>⌘⇧L</kbd> Send to Terminal, inline diff review comments, and badges on agent-edited files.</p>
-          </article>
+            <div class="footprint-row">
+              <span class="footprint-label">Sublime Text</span>
+              <div class="footprint-track" aria-hidden="true">
+                <div class="footprint-bar" style="width: 7.8%;"></div>
+              </div>
+              <span class="footprint-value">~120 MB</span>
+            </div>
+            <div class="footprint-row">
+              <span class="footprint-label">Warp</span>
+              <div class="footprint-track" aria-hidden="true">
+                <div class="footprint-bar" style="width: 58.6%;"></div>
+              </div>
+              <span class="footprint-value">~900 MB</span>
+            </div>
+            <div class="footprint-row">
+              <span class="footprint-label">VS Code</span>
+              <div class="footprint-track" aria-hidden="true">
+                <div class="footprint-bar" style="width: 100%;"></div>
+              </div>
+              <span class="footprint-value">~1.5 GB</span>
+            </div>
+          </div>
         </div>
       </div>
     </section>
 
     <section class="section">
       <div class="container deep-dive">
-        <div class="feature-split" id="workspaces">
-          <div class="feature-copy">
-            <span class="section-eyebrow">Multi-Workspace</span>
-            <h3>Multiple Workspaces &amp; Live Terminal Sidebar</h3>
-            <p>Switch between repositories without juggling windows. Phasm groups every project's files, Git status, and terminal sessions in one place so you can supervise parallel agent runs at a glance.</p>
-            <ul class="feature-list">
-              <li><strong>Isolated per-repo state</strong> — dedicated file tree, Git branch/diff status, terminals, and <code class="inline-code">.phasm.toml</code> settings.</li>
-              <li><strong>Unified live sidebar</strong> — monitor every running terminal and agent task across all open workspaces.</li>
-              <li><strong>Instant attention jump</strong> — press <kbd>⌘J</kbd> from anywhere to focus the next terminal waiting for approval or input.</li>
-            </ul>
-          </div>
-          <div class="feature-media">
-            <div class="media-card compact">
-              <img src="./assets/workspaces-terminal-works.png" alt="Phasm sidebar displaying multiple workspaces and live terminal agent statuses" width="612" height="601" loading="lazy">
-            </div>
-          </div>
-        </div>
-
-        <div class="feature-wide" id="navigation">
-          <div class="feature-wide-grid">
-            <div class="feature-copy">
-              <span class="section-eyebrow">Navigation &amp; Layout</span>
-              <h3>Unified Tab Space &amp; Fast Navigation</h3>
-              <p>Code editors, Git diffs, and Ghostty terminals live in one unified tab bar. Split panes vertically or horizontally, drag tabs across panes, and let automatic LRU cleanup keep memory and tab clutter low.</p>
-            </div>
-
-            <div class="shortcuts-grid" aria-label="Key keyboard shortcuts">
-              <div class="shortcut-item"><span>Quick Open</span><kbd>⌘⇧O</kbd></div>
-              <div class="shortcut-item"><span>Recent &amp; Agent Files</span><kbd>⌘E</kbd></div>
-              <div class="shortcut-item"><span>Find in Files (rg)</span><kbd>⌘⇧F</kbd></div>
-              <div class="shortcut-item"><span>Command Palette</span><kbd>⌘⇧P</kbd></div>
-              <div class="shortcut-item"><span>Next Input Terminal</span><kbd>⌘J</kbd></div>
-              <div class="shortcut-item"><span>Send to Terminal</span><kbd>⌘⇧L</kbd></div>
-              <div class="shortcut-item"><span>Split Panes</span><span><kbd>⌘\</kbd> <kbd>⌘⇧\</kbd></span></div>
-              <div class="shortcut-item"><span>Toggle Sidebars</span><span><kbd>⌘1</kbd> <kbd>⌘2</kbd> <kbd>⌘9</kbd></span></div>
-            </div>
-          </div>
-
-          <div class="media-card wide">
-            <img src="./assets/unified-tabs.png" alt="Phasm unified tab bar mixing code editors, diffs, and terminals" width="2111" height="230" loading="lazy">
-          </div>
-        </div>
-
-        <div class="feature-split reverse" id="agents">
+        <div class="feature-split" id="agents">
           <div class="feature-copy">
             <span class="section-eyebrow">CLI Agents</span>
-            <h3>CLI Agent Hooks &amp; Context Sharing</h3>
-            <p>Phasm hooks directly into your CLI agents to surface real-time task state and highlight files modified by an agent—no proprietary cloud wrapper required.</p>
+            <h3>Native CLI Agent Hooks &amp; Live Context</h3>
+            <p>Phasm hooks directly into your CLI agents to surface live task state across all workspaces — no proprietary cloud wrapper required.</p>
 
             <div class="status-pills" aria-label="Live agent statuses">
               <span class="pill pill-working">Working</span>
@@ -228,8 +226,9 @@
             </div>
 
             <ul class="feature-list">
+              <li><strong>Instant attention jump (<kbd>⌘J</kbd>)</strong> — focus the next terminal waiting for approval or input from anywhere.</li>
               <li><strong>Send to Terminal (<kbd>⌘⇧L</kbd>)</strong> — pass any selection, diff, file, or Git entry directly as <code class="inline-code">@path:L10</code> or <code class="inline-code">@path</code>.</li>
-              <li><strong>Agent-edited file badges</strong> — spot modified files immediately in the file tree and Recent Files (<kbd>⌘E</kbd>).</li>
+              <li><strong>Live edited-file badges</strong> — spot agent-modified files immediately in the file tree and Recent Files (<kbd>⌘E</kbd>).</li>
             </ul>
 
             <div class="agent-chips" aria-label="Supported CLI agents">
@@ -247,15 +246,41 @@
           </div>
         </div>
 
-        <div class="feature-wide" id="git-review">
-          <div class="feature-copy" style="max-width: 720px;">
-            <span class="section-eyebrow">Git &amp; Review</span>
-            <h3>Git &amp; Inline Code Review for Agents</h3>
-            <p>Review diffs, stage or revert individual hunks, stash changes, switch branches, and fetch/pull/push right from the Git sidebar. Click any diff line to write an inline review comment and dispatch it directly to your active agent terminal with exact file and line context.</p>
+        <div class="feature-wide" id="vcs">
+          <div class="feature-copy" style="max-width: 760px;">
+            <span class="section-eyebrow">VCS &amp; Highlighting</span>
+            <h3>Built-in Git, Inline Review &amp; 45-Format Highlighting</h3>
+            <p>Inspect syntax-highlighted unified and side-by-side diffs, stage or revert individual hunks, stash work, switch branches, and fetch/pull/push from the Git sidebar (<kbd>⌘9</kbd>). Click any diff line to write an inline review comment and dispatch it straight to an active agent terminal with exact file and line context.</p>
+            <p>Powered by TextMate (<code class="inline-code">ShikiCore</code>) grammars covering 45 built-in languages and formats — Swift, TypeScript, Python, Go, Rust, Dockerfile, Terraform/HCL, Groovy, Gradle, Jenkinsfile, Kotlin, Scala, Protobuf, GraphQL, Nginx, Nix, Zig, and more — with automatic filename pattern and shebang detection.</p>
           </div>
 
           <div class="media-card wide">
             <img src="./assets/git-inline-review.png" alt="Inline Git diff review comment box sending context directly to an active agent terminal" width="2070" height="432" loading="lazy">
+          </div>
+        </div>
+
+        <div class="feature-wide" id="tabs">
+          <div class="feature-copy" style="max-width: 740px;">
+            <span class="section-eyebrow">Unified Tabs</span>
+            <h3>Everything in Tabs — No Legacy Clutter</h3>
+            <p>Forget rigid editor-top / terminal-bottom layouts. Code files, Git diffs, Ghostty terminals, and AI agents share one unified tab space. Split panes right (<kbd>⌘\</kbd>) or down (<kbd>⌘⇧\</kbd>), drag tabs freely across panes, and let automatic LRU cleanup quietly retire old unmodified tabs.</p>
+          </div>
+
+          <div class="media-card wide">
+            <img src="./assets/unified-tabs.png" alt="Phasm unified tab bar mixing code editors, Git diffs, and Ghostty terminals" width="2111" height="230" loading="lazy">
+          </div>
+        </div>
+
+        <div class="feature-split reverse" id="workspaces">
+          <div class="feature-copy">
+            <span class="section-eyebrow">Multi-Workspace</span>
+            <h3>Multiple Workspaces in One Window</h3>
+            <p>Keep multiple repositories open side by side without juggling windows. Each workspace maintains its own file tree, Git status, terminals, and <code class="inline-code">.phasm.toml</code> overrides, while one live sidebar monitors every running terminal and agent across projects.</p>
+          </div>
+          <div class="feature-media">
+            <div class="media-card compact">
+              <img src="./assets/workspaces-terminal-works.png" alt="Phasm sidebar displaying multiple workspaces and live terminal agent statuses" width="612" height="601" loading="lazy">
+            </div>
           </div>
         </div>
       </div>
@@ -334,6 +359,7 @@
     <div class="container footer-inner">
       <div>Phasm · MIT License · macOS 15+ Apple Silicon</div>
       <div class="footer-links">
+        <a href="./cookbook/">Cookbook</a>
         <a href="https://github.com/yushman/phasm" target="_blank" rel="noopener noreferrer">GitHub</a>
         <a href="https://github.com/yushman/phasm/releases" target="_blank" rel="noopener noreferrer">Releases</a>
         <a href="./ru/" hreflang="ru">Русский</a>

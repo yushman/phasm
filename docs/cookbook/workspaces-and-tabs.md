@@ -1,0 +1,85 @@
+# Workspaces, Tabs & Splits
+
+Phasm replaces the traditional fixed editor-plus-bottom-terminal layout with a single unified tab space shared by code editors, Git diffs, Ghostty terminals, and AI agents.
+
+## Multiple Workspaces in One Window
+
+Open multiple repositories in the same window via **File → Open...** (`⌘O`) or the workspace switcher in the sidebar. Each workspace maintains its own:
+
+- **Project Files tree** (`⌘1`) with live filesystem watching and Git status badges
+- **Git state** (`⌘9`) for staging, diffs, branches, and stashes
+- **Per-project configuration** (`.phasm.toml` and `.phasm/plugins/`)
+
+Meanwhile, the **Terminals** sidebar (`⌘2`) gives you a single live overview of all running terminals and AI agent sessions across every open workspace, and `⌘J` jumps to the next terminal needing attention regardless of which workspace owns it.
+
+Use **File → New Window** (`⌘⇧N`) when you want a separate macOS window.
+
+## Unified Tab Bar & Pane Splits
+
+Code files, Git diffs, Ghostty terminals, and AI agent sessions all open as tabs in the main area:
+
+- **Split Pane Right** — `⌘\`
+- **Split Pane Down** — `⌘⇧\`
+- **Close Tab** — `⌘W`
+
+You can also split inside a single Ghostty terminal tab itself:
+
+- **Split Terminal Vertically** — `⌘D`
+- **Split Terminal Horizontally** — `⌘⇧D`
+- **New Terminal Tab** — `⌘T`
+
+### Drag-and-Drop Across Panes
+
+Drag any tab to reorder it within its tab bar or drop it onto another split pane to move it between panes.
+
+## Automatic LRU Tab Cleanup
+
+To prevent dozens of agent-opened or briefly inspected files from cluttering your tab bar, Phasm automatically evicts least-recently-used tabs per pane when the tab count exceeds `tab_limit` (default: `10`).
+
+Eviction rules:
+- **Eligible for eviction:** unmodified, unpinned file and diff tabs that are not currently active.
+- **Never evicted:** the active tab, dirty (unsaved) tabs, pinned tabs, terminal tabs, and project tree tabs.
+
+Configure `tab_limit` in **Settings** (`⌘,`) → **General** or in `config.toml` (`0` disables automatic cleanup; range `0`–`100`):
+
+```toml
+tab_limit = 12
+```
+
+## Fast Navigation & Search
+
+| Feature | Shortcut | What It Does |
+| --- | --- | --- |
+| **Quick Open** | `⌘⇧O` | Fuzzy-find any file in the active workspace (respects `ignored_directories`). |
+| **Recent & Agent Files** | `⌘E` | Jump to recently opened files and files modified externally by AI agents. |
+| **Find in Files** | `⌘⇧F` | Project-wide text search powered by `rg` (ripgrep), with automatic fallback to `git grep` and native Swift search. |
+| **Command Palette** | `⌘⇧P` | Run built-in commands, Git actions, theme switches, and custom plugin actions. |
+| **Project Files** | `⌘1` | Toggle or focus the Project Files sidebar. |
+| **Terminals Sidebar** | `⌘2` | Toggle or focus the live Terminals & Agents sidebar. |
+| **Git Sidebar** | `⌘9` | Toggle or focus the Git sidebar. |
+
+## Per-Project Overrides (`.phasm.toml`)
+
+Drop a `.phasm.toml` file in any repository root to override global settings for that workspace only — for example, a repo-specific tab width, ignored directories, custom formatters, or project-scoped agent presets:
+
+```toml
+tab_width = 2
+ignored_directories = [".DS_Store", ".git", "node_modules", "dist", ".next"]
+
+[[formatters]]
+name = "Prettier"
+extensions = ["ts", "tsx", "js", "jsx", "json", "css"]
+command = "prettier"
+args = ["--stdin-filepath", "{file}"]
+on_save = true
+
+[[agents]]
+name = "Claude (Repo)"
+command = "claude --model sonnet"
+```
+
+You can also place repo-local declarative plugins in `<workspace>/.phasm/plugins/<plugin-name>/plugin.toml`.
+
+---
+
+See also: [Configuration](configuration.md) · [Keyboard Shortcuts](shortcuts.md) · [Themes, Formatters & Plugins](themes-and-plugins.md)

@@ -1,0 +1,123 @@
+# CLI AI Agents & Hooks
+
+Phasm runs CLI AI agents inside embedded GPU-accelerated Ghostty terminals and tracks their live state across every open workspace via a local Unix control socket.
+
+## Built-in Agent Presets
+
+Phasm ships with four default agent presets:
+
+| Preset | ID | Default Command | Native Hooks |
+| --- | --- | --- | --- |
+| **Claude Code** | `claude-code` | `claude` | Yes (`~/.claude/settings.json`) |
+| **Codex** | `codex` | `codex` | Yes (`~/.codex/hooks.json` or `$CODEX_HOME/hooks.json`) |
+| **Antigravity** | `antigravity` | `agy` | Yes (`~/.gemini/config/hooks.json`) |
+| **OpenCode** | `opencode` | `opencode` | No (runs as a standard preset) |
+
+Launch any preset from the **Terminals** sidebar (`⌘2`) or Command Palette (`⌘⇧P`).
+
+## Enabling Agent Control & Native Hooks
+
+Live hook reporting requires **Agent Control** to be enabled (`enable_agent_control = true` in `~/.config/phasm/config.toml` or **Settings** (`⌘,`) → **Agents**). When enabled, Phasm starts a local Unix domain socket at `~/Library/Caches/Phasm/control-<pid>.sock` (symlinked at `~/Library/Caches/Phasm/control.sock`) and injects `PHASM_SOCKET` and `PHASM_SESSION_ID` into every terminal session.
+
+### Installing Hooks
+
+You can install or remove hooks from **Settings** (`⌘,`) → **Agents** → **Native Hooks**, or via the bundled `phasm` CLI inside `Phasm.app/Contents/MacOS/phasm`:
+
+```bash
+/Applications/Phasm.app/Contents/MacOS/phasm install-hooks claude
+/Applications/Phasm.app/Contents/MacOS/phasm install-hooks codex
+/Applications/Phasm.app/Contents/MacOS/phasm install-hooks agy
+```
+
+Pass `--uninstall` to remove Phasm's hook entries without touching your other settings:
+
+```bash
+/Applications/Phasm.app/Contents/MacOS/phasm install-hooks claude --uninstall
+```
+
+On launch, release builds of `Phasm.app` automatically refresh already-installed hooks if the app bundle path changes (for example after moving or updating `Phasm.app`).
+
+### Hook Events & Target Files
+
+| Agent | Config File | Hooked Events |
+| --- | --- | --- |
+| **Claude Code** | `~/.claude/settings.json` | `UserPromptSubmit`, `SubagentStart`, `SubagentStop`, `Notification`, `Stop` |
+| **Codex** | `$CODEX_HOME/hooks.json` (default `~/.codex/hooks.json`) | `UserPromptSubmit`, `SubagentStart`, `SubagentStop`, `PermissionRequest`, `Notification`, `PreToolUse` (`request_user_input`), `PostToolUse` (`request_user_input`), `Stop` |
+| **Antigravity** | `~/.gemini/config/hooks.json` (under `"phasm"` key) | `PreInvocation`, `PreToolUse` (`ask_question\|invoke_subagent`), `PostToolUse` (`ask_question\|invoke_subagent`), `Stop` |
+
+## Live Activity States & Attention Jumping
+
+Hook events drive each terminal session's status badge in the **Terminals** sidebar (`⌘2`) and tab bar:
+
+- **`Working`** — Active prompt or subagent in progress (`task_start`, `subagent_start`). Subagents are tracked inline per session.
+- **`Needs Input`** — Agent requested permission, confirmation, or asked a question (`needs_input`). Marks the session as needing attention.
+- **`Done`** — Task finished (`task_end`). Marks the session as needing attention until inspected.
+- **`Error`** — Agent terminated with an error (`error`). Marks the session as needing attention.
+- **`Idle`** — Session is idle (`idle`).
+
+Press **`⌘J`** (**Terminal → Next Attention Terminal**) from anywhere to jump straight to the next terminal in `Needs Input`, `Error`, or `Done` state across all open workspaces.
+
+## Sending Context to an Agent
+
+- **From the Editor (`⌘⇧L`)** — Sends the current file and cursor line or selection to the active agent terminal as `@relative/path:L10` or `@relative/path:L10-L24`.
+- **From the Project Tree** — Right-click one or more files and choose **Send to Terminal** to insert `@relative/path` references into the active terminal.
+- **From Git Diffs** — Click any diff line to attach inline review comments and send the batch to an agent terminal. See [Git & Inline Diff Review](git-and-review.md).
+
+## Agent-Edited File Badges
+
+Phasm watches workspace files and distinguishes your own editor saves from external edits made by agents or tools. Files modified externally receive a live badge in the Project Tree and appear at the top of **Recent & Agent Files** (`⌘E`). If an open unmodified tab changes on disk, it reloads; if you have unsaved edits, an inline banner lets you **Reload** or **Keep** your changes.
+
+## Custom CLI Agents
+
+Add or override agent presets in `~/.config/phasm/config.toml` or a project's `.phasm.toml` using `[[agents]]` tables (or via **Settings → Agents → CLI Agents**):
+
+```toml
+[[agents]]
+name = "Aider"
+command = "aider --watch-files"
+env = { AIDER_AUTO_COMMITS = "false" }
+
+[[agents]]
+id = "custom-claude"
+name = "Claude (Sonnet)"
+command = "claude --model sonnet"
+install_hooks = "./scripts/install-hooks.sh"
+uninstall_hooks = "./scripts/uninstall-hooks.sh"
+[agents.env]
+ANTHROPIC_LOG = "warn"
+```
+
+Fields:
+- `name` (required) — Display name in menus and sidebars.
+- `command` (required) — Shell command to launch the agent.
+- `id` (optional) — Stable slug identifier; defaults to a slugified `name`. Matching an existing `id` or `name` overrides that preset and merges `env`.
+- `env` / `[agents.env]` (optional) — Environment variables prepended when launching the agent.
+- `install_hooks` / `uninstall_hooks` (optional) — Shell commands exposed in **Settings → Agents** for custom or plugin-provided agents. They receive `PHASM_WORKSPACE`, `PHASM_SOCKET`, `PHASM_CLI`, and `PHASM_PLUGIN_DIR` (when defined in a plugin).
+
+## Local Control CLI (`phasm`)
+
+When **Agent Control** is enabled, scripts and custom agents running inside a Phasm terminal can talk to the running app using the bundled `phasm` CLI (`/Applications/Phasm.app/Contents/MacOS/phasm`):
+
+```bash
+# Report custom agent lifecycle events
+phasm event task_start --title "Running integration tests"
+phasm event needs_input --reason "Approve migration?"
+phasm event task_end
+
+# Open a file (with optional :line or :line:col) in Phasm
+phasm open Sources/App.swift:42:5
+
+# Open a file's Git diff tab
+phasm diff Sources/App.swift
+
+# Send a macOS notification through Phasm
+phasm notify "Build complete" "All 120 tests passed"
+```
+
+Supported `event` types: `task_start`, `task_end`, `subagent_start`, `subagent_end`, `needs_input`, `idle`, `error`. Optional flags: `--session <uuid>`, `--title <text>`, `--agent-id <id>`, `--parent-agent-id <id>`, `--tool <name>`, `--reason <text>`.
+
+`event` and `hook` commands read `PHASM_SOCKET` and `PHASM_SESSION_ID` from the environment (and exit silently if not running inside Phasm). `open`, `diff`, and `notify` fall back to `~/Library/Caches/Phasm/control.sock` when `PHASM_SOCKET` is not set.
+
+---
+
+See also: [Configuration](configuration.md) · [Git & Inline Diff Review](git-and-review.md) · [Troubleshooting](languages-and-troubleshooting.md#hooks-after-moving-or-updating-phasm)

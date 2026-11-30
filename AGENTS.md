@@ -11,3 +11,10 @@
 
 - `Package.swift` excludes `AGENTS.md` from all three targets (`PhasmCore`, `PhasmApp`, `PhasmCLI`) so `swift build` compiles cleanly with zero SwiftPM unhandled-file warnings.
 - `.github/workflows/ci.yml` restricts workflow `permissions` to `contents: read` and runs both `swift build` and `swift test`.
+
+## Documentation
+
+- When adding or changing user-facing features, shortcuts, config options, or releasing a new version, check and update:
+  - `README.md` and `README.ru.md` (concise showcase of core features and install)
+  - `site/index.html` and `site/ru/index.html` (GitHub Pages landing)
+  - `docs/cookbook/` (detailed recipes and reference)

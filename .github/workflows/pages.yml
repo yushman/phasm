@@ -38,6 +38,7 @@ jobs:
           cp Sources/PhasmApp/Resources/Onboarding/unified-tabs.png _site/assets/unified-tabs.png
           cp Sources/PhasmApp/Resources/Onboarding/agent-hooks.png _site/assets/agent-hooks.png
           cp Sources/PhasmApp/Resources/Onboarding/git-inline-review.png _site/assets/git-inline-review.png
+          python3 Scripts/build-cookbook.py --input docs/cookbook --output _site/cookbook
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3

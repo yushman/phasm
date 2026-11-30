@@ -5,11 +5,11 @@
 <h1 align="center">Phasm</h1>
 
 <p align="center">
-  English | <a href="README.ru.md">Русский</a> · <a href="https://yushman.github.io/phasm/">Website</a>
+  English | <a href="README.ru.md">Русский</a> · <a href="https://yushman.github.io/phasm/">Website</a> · <a href="docs/cookbook/README.md">Cookbook</a>
 </p>
 
 <p align="center">
-  A lightweight, 100% native macOS 15+ AppKit &amp; Swift IDE built around CLI AI agents — pairing an embedded GPU-accelerated <a href="https://ghostty.org/">Ghostty</a> terminal and <a href="https://github.com/krzyzanowskim/STTextView">STTextView</a> editor with Tree-sitter highlighting, multi-workspace support, keyboard-first navigation, and Git inline review.
+  A ~28 MB, 100% native macOS 15+ AppKit &amp; Swift IDE built around CLI AI agents — pairing an embedded GPU-accelerated <a href="https://ghostty.org/">Ghostty</a> terminal, TextMate syntax highlighting across 45 formats, built-in Git with inline agent review, and one unified tab space with zero Electron overhead.
 </p>
 
 <p align="center">
@@ -18,68 +18,53 @@
 
 ## Why Phasm
 
-- **Lightweight & Native** — 100% native macOS 15+ AppKit & Swift with zero Electron or WebView bloat. Instant startup, GPU-accelerated embedded Ghostty terminal, STTextView with Tree-sitter syntax highlighting, and automatic LRU cleanup of unmodified tabs.
-- **Fast, Effortless Navigation** — Built for a keyboard-first workflow: Quick Open (`⌘⇧O`), Recent & Agent Files (`⌘E`), ripgrep-powered Find in Files (`⌘⇧F`), Command Palette (`⌘⇧P`), unified tabs with flexible splits (`⌘\`, `⌘⇧\`) and drag-and-drop across panes, sidebar toggles (`⌘1` Files, `⌘2` Terminals, `⌘9` Git), and instant jump (`⌘J`) to the next terminal needing attention.
-- **Multiple Workspaces** — Open and work across multiple repositories side by side in a single window, monitor all terminals and agent tasks live across workspaces, and apply per-workspace `.phasm.toml` overrides.
-- **Deep CLI AI Agent Integration** — Native hook support for **Claude Code**, **Codex**, and **Antigravity**, built-in preset for **OpenCode**, custom CLI agents via config, live activity states (`Working`, `Needs Input`, `Done`, `Error`, `Idle`), `⌘⇧L` / **Send to Terminal** (`@path:L10` or `@path`), inline Git diff review comments sent straight to an active agent terminal, and live badges on agent-edited files.
+- **Tiny Footprint, 100% Native (~28 MB)** — Pure macOS 15+ AppKit & Swift with an embedded GPU-accelerated Ghostty terminal. Zero Electron, zero Chromium, zero WebView overhead — instant startup and virtually free on disk, RAM, and CPU.
+- **CLI AI Agent Integration via Hooks** — Native hooks for **Claude Code**, **Codex**, and **Antigravity**, a built-in preset for **OpenCode**, and custom CLI agents via config. Track live states (`Working`, `Needs Input`, `Done`, `Error`, `Idle`) across multiple workspaces, jump to the next terminal needing attention (`⌘J`), send context with `⌘⇧L` (`@path:L10` or `@path`), and spot agent-edited files via live badges.
+- **Built-in VCS & Syntax Highlighting for Most Formats** — Full Git sidebar (`⌘9`) with unified & side-by-side diffs, hunk stage/revert, stash, branches, fetch/pull/push, file-tree Git status, and inline diff review comments sent straight to an active agent terminal. TextMate (`ShikiCore`) highlighting covers 45 built-in languages and formats (Swift, TypeScript, Python, Go, Rust, Dockerfile, Terraform/HCL, Groovy, Gradle, Jenkinsfile, Kotlin, Scala, Protobuf, GraphQL, Nginx, Nix, Zig, and more) with filename pattern and shebang auto-detection.
+- **Everything in Tabs — No Legacy Clutter** — No rigid bottom terminal dock vs. editor split. Code files, Git diffs, Ghostty terminals, and AI agents share one unified tab space with flexible splits (`⌘\`, `⌘⇧\`), drag-and-drop across panes, automatic LRU cleanup of old unmodified tabs, and multi-workspace support in one window.
+
+### App Size Comparison
+
+| App | `.app` Size |
+| --- | ---: |
+| **Phasm** | **~28 MB** |
+| Sublime Text | ~120 MB |
+| Warp | ~900 MB |
+| VS Code | ~1.5 GB |
 
 ## Highlights
 
-### Multiple Workspaces & Live Terminal Monitoring
-
-Open and manage multiple repositories side by side in a single window. Track every running terminal and AI agent task live from the sidebar across all workspaces, and jump straight to the next terminal needing attention with `⌘J`.
-
-<p align="center">
-  <img src="Sources/PhasmApp/Resources/Onboarding/workspaces-terminal-works.png" width="360" alt="Workspaces & Terminals">
-</p>
-
-### Unified Tab Space & Keyboard Navigation
-
-Project files, Tree-sitter code editors, Git diffs, and terminals/agents share one unified tab space with flexible splits (`⌘\` right, `⌘⇧\` down), drag-and-drop tab movement across panes, and automatic LRU cleanup of old unmodified tabs. Toggle sidebars anytime with `⌘1` (Files), `⌘2` (Terminals), and `⌘9` (Git).
-
-| Shortcut | Action |
-| --- | --- |
-| `⌘⇧O` | Quick Open |
-| `⌘E` | Recent & Agent Files |
-| `⌘⇧F` | Find in Files (`ripgrep`) |
-| `⌘⇧P` | Command Palette |
-| `⌘J` | Next Attention Terminal |
-| `⌘⇧L` | Send Selection to Agent |
-| `⌘\` / `⌘⇧\` | Split Pane Right / Down |
-
-<p align="center">
-  <img src="Sources/PhasmApp/Resources/Onboarding/unified-tabs.png" alt="Unified Tab Space">
-</p>
-
 ### CLI AI Agents & Live Hooks
 
-Monitor live agent activity across workspaces with native hook support for **Claude Code**, **Codex**, and **Antigravity**, plus a built-in preset for **OpenCode** (or configure any custom CLI agent):
-
-- **Working** — agent is actively running a task
-- **Needs Input** — waiting for approval or reply (amber row; jump with `⌘J`)
-- **Done** — task finished
-- **Error** — command or hook reported an error
-- **Idle** — ready for the next prompt
-
-Press `⌘⇧L` or right-click any editor selection, diff, file, or Git entry and choose **Send to Terminal** to insert `@path:L10` or `@path` into an agent terminal, with live badges on agent-edited files.
+Native hooks for **Claude Code**, **Codex**, and **Antigravity**, plus a built-in preset for **OpenCode** and custom CLI agents. Monitor `Working`, `Needs Input`, `Done`, `Error`, and `Idle` states across workspaces, jump to the next terminal waiting for input with `⌘J`, and press `⌘⇧L` (or **Send to Terminal**) to pass `@path:L10` or `@path` directly to an agent.
 
 <p align="center">
   <img src="Sources/PhasmApp/Resources/Onboarding/agent-hooks.png" width="360" alt="Terminals & Agent Hooks">
 </p>
 
-### Git & Inline Code Review
+### Built-in Git, Inline Review & 45+ Formats
 
-Inspect diffs, stage or revert individual hunks, stash work, switch branches, and fetch/pull/push from the Git sidebar (`⌘9`). Click any diff line to write an inline review comment and send it straight to an active agent terminal with exact file and line context.
+Inspect syntax-highlighted unified and side-by-side diffs, stage or revert individual hunks, stash changes, switch branches, and fetch/pull/push from the Git sidebar (`⌘9`). Click any diff line to write an inline review comment and dispatch it straight to an active agent terminal with exact file and line context. Powered by TextMate (`ShikiCore`) grammars with filename and shebang auto-detection.
 
 <p align="center">
   <img src="Sources/PhasmApp/Resources/Onboarding/git-inline-review.png" alt="Git & Inline Code Review">
 </p>
 
-### Config, Plugins & Themes
+### Everything in Tabs
 
-Customize global settings in `~/.config/phasm/config.toml` or per-project overrides in `.phasm.toml` to define custom CLI agents, formatters on save, declarative plugin actions, and built-in or custom themes (including live Ghostty theme sync).
+Code editors, Git diffs, Ghostty terminals, and AI agents live in one unified tab bar — no separate bottom terminal drawer. Split panes right (`⌘\`) or down (`⌘⇧\`), drag tabs across panes, and rely on automatic LRU cleanup to keep old unmodified tabs out of the way.
 
-> View all keyboard shortcuts anytime in-app via **Help → Keyboard Shortcuts**.
+<p align="center">
+  <img src="Sources/PhasmApp/Resources/Onboarding/unified-tabs.png" alt="Unified Tab Space">
+</p>
+
+### Multiple Workspaces in One Window
+
+Keep multiple repositories open side by side in a single window with isolated file trees, Git status, and `.phasm.toml` overrides while supervising every running terminal and agent task from one live sidebar.
+
+<p align="center">
+  <img src="Sources/PhasmApp/Resources/Onboarding/workspaces-terminal-works.png" width="360" alt="Workspaces & Terminals">
+</p>
 
 ## Requirements
 
@@ -101,7 +86,7 @@ Downloads the latest release, verifies its SHA-256 checksum, and installs `Phasm
 
 1. Download `Phasm-0.4.7-arm64.zip` from [GitHub Releases](../../releases).
 2. Unzip and drag `Phasm.app` into `/Applications`.
-3. Release builds are ad-hoc signed. If macOS Gatekeeper blocks the app on first launch, remove the quarantine attribute:
+3. Release builds are ad-hoc signed. If macOS Gatekeeper blocks the app on first launch, clear quarantine:
 
 ```bash
 xattr -cr /Applications/Phasm.app
@@ -114,21 +99,17 @@ swift test
 ./Scripts/build-app.sh --release --no-install
 ```
 
-Pass `--install` instead of `--no-install` (or omit the flag) to copy the built `dist/Phasm.app` directly to `/Applications/Phasm.app`.
+Pass `--install` instead of `--no-install` to copy `dist/Phasm.app` directly to `/Applications/Phasm.app`.
 
 ## Configuration
 
-Phasm reads global settings from `~/.config/phasm/config.toml` and optional per-project overrides from `.phasm.toml` in the workspace root.
+Phasm reads global settings from `~/.config/phasm/config.toml` and optional per-project overrides from `.phasm.toml` in the workspace root (themes, custom CLI agents, formatters, and plugins).
 
 ```toml
 theme = "system" # "system", "dark", or "light"
 editor_font_name = "SFMono-Regular"
 editor_font_size = 13
 tab_width = 4
-left_sidebar_width = 250
-right_terminal_width = 420
-ignored_directories = [".DS_Store", ".build", ".git", ".swiftpm", "node_modules"]
-large_file_threshold_bytes = 1048576
 
 [[agents]]
 name = "Claude Code"
@@ -139,7 +120,9 @@ name = "Codex"
 command = "codex"
 ```
 
-Default built-in agent presets: `Claude Code` (`claude`), `Codex` (`codex`), `Antigravity` (`agy`), and `OpenCode` (`opencode`).
+Built-in agent presets: `Claude Code` (`claude`), `Codex` (`codex`), `Antigravity` (`agy`), and `OpenCode` (`opencode`).
+
+For recipes, full configuration reference, shortcuts, themes, plugins, and troubleshooting, see the **[Phasm Cookbook](docs/cookbook/README.md)**.
 
 ## License
 

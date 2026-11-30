@@ -1,0 +1,81 @@
+# Keyboard Shortcuts
+
+You can also open the searchable in-app shortcuts reference at any time via **Help → Keyboard Shortcuts**.
+
+## Navigation & Files
+
+| Action | Shortcut |
+| --- | --- |
+| Quick Open | `⌘⇧O` |
+| Recent & Agent Files | `⌘E` |
+| Find in Files | `⌘⇧F` |
+| Command Palette | `⌘⇧P` |
+| Open Workspace / File | `⌘O` |
+| New File | `⌘N` |
+| New Window | `⌘⇧N` |
+| Save | `⌘S` |
+| Settings | `⌘,` |
+| Quit Phasm | `⌘Q` |
+
+## Tabs & Splits
+
+| Action | Shortcut |
+| --- | --- |
+| Close Tab | `⌘W` |
+| Split Pane Right | `⌘\` |
+| Split Pane Down | `⌘⇧\` |
+| Minimize Window | `⌘M` |
+
+## Sidebars
+
+| Action | Shortcut |
+| --- | --- |
+| Project Files | `⌘1` |
+| Terminals Sidebar | `⌘2` |
+| Git Sidebar | `⌘9` |
+
+## Agents & Terminals
+
+| Action | Shortcut |
+| --- | --- |
+| New Terminal Tab | `⌘T` |
+| Split Terminal Vertically | `⌘D` |
+| Split Terminal Horizontally | `⌘⇧D` |
+| Next Attention Terminal | `⌘J` |
+| Send Selection to Agent (`@path:L10`) | `⌘⇧L` |
+
+## Editor
+
+| Action | Shortcut |
+| --- | --- |
+| Undo | `⌘Z` |
+| Redo | `⌘⇧Z` |
+| Cut / Copy / Paste | `⌘X` / `⌘C` / `⌘V` |
+| Select All | `⌘A` |
+| Find | `⌘F` |
+| Find and Replace | `⌘⌥F` |
+| Find Next | `⌘G` |
+| Find Previous | `⌘⇧G` |
+| Toggle Comment | `⌘/` |
+| Move Line Up | `⌥↑` |
+| Move Line Down | `⌥↓` |
+| Format Document | `⌥⇧F` |
+| Add Cursor (Multi-cursor) | `⌘Click` or `⌥⇧Click` |
+
+## Project Files Tree
+
+| Action | Shortcut |
+| --- | --- |
+| Duplicate | `⌘D` |
+| Rename | `⇧F6` |
+| Delete | `⌘⌫` |
+| Copy Absolute Path | `⌘⇧C` |
+| Copy Relative Path | `⌘⌥⇧C` |
+
+## Git
+
+| Action | Shortcut |
+| --- | --- |
+| Commit | `⌘K` |
+| Next Change (Diff Hunk) | `F7` |
+| Previous Change (Diff Hunk) | `⇧F7` |

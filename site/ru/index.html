@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Phasm — Нативная macOS IDE для CLI AI-агентов</title>
-  <meta name="description" content="Лёгкая нативная macOS 15+ AppKit IDE для работы с CLI AI-агентами: встроенный терминал Ghostty, редактор с Tree-sitter, мультиворкспейсы и хуки агентов.">
+  <title>Phasm — Нативная macOS IDE (~28 MB) для CLI AI-агентов</title>
+  <meta name="description" content="Нативная macOS 15+ AppKit и Swift IDE размером ~28 MB без Electron: встроенный Ghostty, хуки CLI AI-агентов, встроенный Git, подсветка TextMate для 45 форматов и единые вкладки.">
   <link rel="icon" type="image/svg+xml" href="../assets/app-icon.svg">
   <link rel="apple-touch-icon" href="../assets/app-icon.png">
   <link rel="canonical" href="https://yushman.github.io/phasm/ru/">
@@ -12,8 +12,8 @@
   <link rel="alternate" hreflang="ru" href="https://yushman.github.io/phasm/ru/">
   <link rel="alternate" hreflang="x-default" href="https://yushman.github.io/phasm/">
   <meta property="og:type" content="website">
-  <meta property="og:title" content="Phasm — Нативная macOS IDE для CLI AI-агентов">
-  <meta property="og:description" content="Чистый AppKit и Swift без Electron: встроенный Ghostty, несколько репозиториев в одном окне и нативные хуки для Claude Code, Codex и Antigravity.">
+  <meta property="og:title" content="Phasm — Нативная macOS IDE (~28 MB) для CLI AI-агентов">
+  <meta property="og:description" content="Чистый AppKit и Swift (~28 MB, без Electron): встроенный Ghostty, нативные хуки для Claude Code, Codex и Antigravity, встроенный Git и единые вкладки.">
   <meta property="og:url" content="https://yushman.github.io/phasm/ru/">
   <meta property="og:image" content="https://yushman.github.io/phasm/assets/screenshot.png">
   <meta name="twitter:card" content="summary_large_image">
@@ -39,9 +39,11 @@
 
       <nav class="nav-links" aria-label="Навигация">
         <a href="#features">Возможности</a>
-        <a href="#navigation">Навигация</a>
         <a href="#agents">Агенты</a>
+        <a href="#vcs">Git и код</a>
+        <a href="#tabs">Вкладки</a>
         <a href="#install">Установка</a>
+        <a href="../cookbook/">Cookbook</a>
       </nav>
 
       <div class="header-actions">
@@ -74,12 +76,12 @@
       <div class="container">
         <div class="hero-badge">
           <span class="dot" aria-hidden="true"></span>
-          <span>Нативный macOS 15+ · Apple Silicon · AppKit + Ghostty</span>
+          <span>Нативный macOS 15+ · ~28 MB · Без Electron · AppKit + Ghostty</span>
         </div>
 
-        <h1>Нативная macOS IDE, созданная вокруг CLI AI-агентов.</h1>
+        <h1>Нативная macOS IDE весом ~28 MB для CLI AI-агентов.</h1>
         <p class="hero-subtitle">
-          Чистый AppKit и Swift без накладных расходов Electron. Держите несколько репозиториев в одном окне, запускайте Claude Code, Codex и Antigravity во встроенном терминале Ghostty и управляйте файлами, диффами и промптами с клавиатуры.
+          Чистый AppKit и Swift — практически бесплатно по диску, RAM и CPU. Запускайте Claude Code, Codex и Antigravity во встроенном GPU-терминале Ghostty, ревьюйте Git-диффы инлайн и держите код, диффы и терминалы в одном пространстве вкладок.
         </p>
 
         <div class="hero-cta">
@@ -105,7 +107,7 @@
             <div class="window-spacer" aria-hidden="true"></div>
           </div>
           <div class="window-body">
-            <img src="../assets/screenshot.png" alt="Главное окно Phasm с сайдбаром воркспейсов, редактором с Tree-sitter, Git-диффом и встроенным терминалом Ghostty" width="2768" height="1536">
+            <img src="../assets/screenshot.png" alt="Главное окно Phasm с сайдбаром воркспейсов, редактором кода с подсветкой синтаксиса, Git-диффом и встроенным терминалом Ghostty" width="2768" height="1536">
           </div>
         </div>
       </div>
@@ -114,9 +116,9 @@
     <section class="section" id="features">
       <div class="container">
         <div class="section-header">
-          <span class="section-eyebrow">Основа</span>
-          <h2>Быстрая по архитектуре, заточена под реальную работу.</h2>
-          <p>Phasm строится на четырёх ключевых принципах: нативная производительность, мгновенная навигация с клавиатуры, мультиворкспейсы и глубокая интеграция с CLI-агентами.</p>
+          <span class="section-eyebrow">Почему Phasm</span>
+          <h2>Четыре вещи, которые Phasm делает иначе.</h2>
+          <p>Нативная IDE без нагрузки на ресурсы, спроектированная с нуля под работу с CLI AI-агентами — без тяжеловесного Electron и устаревших панелей.</p>
         </div>
 
         <div class="pillars-grid">
@@ -126,19 +128,32 @@
                 <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
               </svg>
             </div>
-            <h3>Лёгкая и нативная</h3>
-            <p>Чистый macOS 15+ AppKit и Swift — без Electron, Chromium и WebView. Встроенный GPU-терминал Ghostty, редактор STTextView с подсветкой Tree-sitter, мгновенный запуск и автоматическая LRU-очистка старых неизменённых вкладок.</p>
+            <h3>~28 MB, 100% нативный</h3>
+            <p>Чистый macOS 15+ AppKit и Swift со встроенным GPU-ускоренным терминалом Ghostty. Без Electron, Chromium и WebView — мгновенный запуск и минимальный расход ресурсов.</p>
           </article>
 
           <article class="pillar-card">
             <div class="pillar-icon" aria-hidden="true">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                <circle cx="11" cy="11" r="8"></circle>
-                <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+                <polyline points="4 17 10 11 4 5"></polyline>
+                <line x1="12" y1="19" x2="20" y2="19"></line>
               </svg>
             </div>
-            <h3>Мгновенная навигация</h3>
-            <p>Всё под рукой: Quick Open (<kbd>⌘⇧O</kbd>), Recent &amp; Agent Files (<kbd>⌘E</kbd>), поиск по файлам через ripgrep (<kbd>⌘⇧F</kbd>), Command Palette (<kbd>⌘⇧P</kbd>), гибкие сплиты (<kbd>⌘\</kbd>, <kbd>⌘⇧\</kbd>) и <kbd>⌘J</kbd> для перехода к следующему терминалу, ждущему ввода.</p>
+            <h3>CLI AI-агенты через хуки</h3>
+            <p>Нативные хуки для <strong>Claude Code</strong>, <strong>Codex</strong> и <strong>Antigravity</strong>, плюс встроенный пресет для <strong>OpenCode</strong> и своих CLI-агентов. Живые статусы, переход по <kbd>⌘J</kbd>, отправка контекста <kbd>⌘⇧L</kbd> и бейджи на файлах агента.</p>
+          </article>
+
+          <article class="pillar-card">
+            <div class="pillar-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="6" cy="6" r="3"></circle>
+                <circle cx="18" cy="6" r="3"></circle>
+                <circle cx="6" cy="18" r="3"></circle>
+                <path d="M6 9v6M18 9a9 9 0 0 1-9 9"></path>
+              </svg>
+            </div>
+            <h3>Встроенный VCS и 45+ форматов</h3>
+            <p>Встроенный Git (<kbd>⌘9</kbd>) с unified и side-by-side диффами, стейджингом ханков, стэшами, ветками и инлайн-комментариями агенту. Подсветка TextMate (<code class="inline-code">ShikiCore</code>) для 45 языков с автоопределением по имени файла и shebang.</p>
           </article>
 
           <article class="pillar-card">
@@ -150,74 +165,57 @@
                 <rect x="14" y="14" width="7" height="7" rx="1.5"></rect>
               </svg>
             </div>
-            <h3>Несколько воркспейсов</h3>
-            <p>Работайте с несколькими репозиториями в одном окне. У каждого проекта своё дерево файлов, состояние Git, терминалы и переопределения в <code class="inline-code">.phasm.toml</code>, а единый сайдбар показывает статусы всех агентов сразу.</p>
+            <h3>Всё в единых вкладках</h3>
+            <p>Без жёсткого нижнего дока терминала отдельно от редактора. Файлы кода, Git-диффы, терминалы Ghostty и агенты живут в одном пространстве вкладок со сплитами (<kbd>⌘\</kbd>, <kbd>⌘⇧\</kbd>), drag-and-drop, LRU-очисткой и мультиворкспейсами.</p>
           </article>
+        </div>
 
-          <article class="pillar-card">
-            <div class="pillar-icon" aria-hidden="true">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                <polyline points="4 17 10 11 4 5"></polyline>
-                <line x1="12" y1="19" x2="20" y2="19"></line>
-              </svg>
+        <div class="footprint-card" aria-label="Сравнение размера приложений для macOS">
+          <div class="footprint-header">
+            <h3>Сравнение размера приложения</h3>
+            <span class="footprint-note">Размер установленного .app на macOS</span>
+          </div>
+          <div class="footprint-list">
+            <div class="footprint-row is-phasm">
+              <span class="footprint-label">Phasm</span>
+              <div class="footprint-track" aria-hidden="true">
+                <div class="footprint-bar" style="width: 1.8%;"></div>
+              </div>
+              <span class="footprint-value">~28 MB</span>
             </div>
-            <h3>Интеграция с CLI AI-агентами</h3>
-            <p>Нативные хуки для <strong>Claude Code</strong>, <strong>Codex</strong> и <strong>Antigravity</strong>, плюс встроенный пресет для <strong>OpenCode</strong> и своих CLI-агентов. Живые бейджи статусов, отправка контекста <kbd>⌘⇧L</kbd>, инлайн-комментарии в диффах и метки на файлах, изменённых агентом.</p>
-          </article>
+            <div class="footprint-row">
+              <span class="footprint-label">Sublime Text</span>
+              <div class="footprint-track" aria-hidden="true">
+                <div class="footprint-bar" style="width: 7.8%;"></div>
+              </div>
+              <span class="footprint-value">~120 MB</span>
+            </div>
+            <div class="footprint-row">
+              <span class="footprint-label">Warp</span>
+              <div class="footprint-track" aria-hidden="true">
+                <div class="footprint-bar" style="width: 58.6%;"></div>
+              </div>
+              <span class="footprint-value">~900 MB</span>
+            </div>
+            <div class="footprint-row">
+              <span class="footprint-label">VS Code</span>
+              <div class="footprint-track" aria-hidden="true">
+                <div class="footprint-bar" style="width: 100%;"></div>
+              </div>
+              <span class="footprint-value">~1.5 GB</span>
+            </div>
+          </div>
         </div>
       </div>
     </section>
 
     <section class="section">
       <div class="container deep-dive">
-        <div class="feature-split" id="workspaces">
-          <div class="feature-copy">
-            <span class="section-eyebrow">Мультиворкспейс</span>
-            <h3>Несколько воркспейсов и живой сайдбар терминалов</h3>
-            <p>Переключайтесь между репозиториями без россыпи окон. Phasm объединяет файлы, Git и терминалы каждого проекта, позволяя параллельно контролировать сразу несколько агентских сессий.</p>
-            <ul class="feature-list">
-              <li><strong>Изолированное состояние проекта</strong> — своё дерево файлов, ветки и диффы Git, терминалы и локальный <code class="inline-code">.phasm.toml</code>.</li>
-              <li><strong>Единый сайдбар</strong> — живые статусы всех терминалов и задач агентов по всем открытым репозиториям.</li>
-              <li><strong>Переход по вниманию</strong> — нажмите <kbd>⌘J</kbd>, чтобы мгновенно перейти к следующему терминалу, ожидающему подтверждения или ответа.</li>
-            </ul>
-          </div>
-          <div class="feature-media">
-            <div class="media-card compact">
-              <img src="../assets/workspaces-terminal-works.png" alt="Сайдбар Phasm с несколькими воркспейсами и живыми статусами терминалов" width="612" height="601" loading="lazy">
-            </div>
-          </div>
-        </div>
-
-        <div class="feature-wide" id="navigation">
-          <div class="feature-wide-grid">
-            <div class="feature-copy">
-              <span class="section-eyebrow">Навигация и раскладка</span>
-              <h3>Единое пространство вкладок и быстрые хоткеи</h3>
-              <p>Редакторы кода, Git-диффы и терминалы Ghostty живут в одной панели вкладок. Делите экран сплитами, перетаскивайте вкладки между панелями, а автоматическая LRU-очистка не даст вкладкам захламить рабочую область.</p>
-            </div>
-
-            <div class="shortcuts-grid" aria-label="Основные горячие клавиши">
-              <div class="shortcut-item"><span>Quick Open</span><kbd>⌘⇧O</kbd></div>
-              <div class="shortcut-item"><span>Недавние и файлы агентов</span><kbd>⌘E</kbd></div>
-              <div class="shortcut-item"><span>Поиск по файлам (rg)</span><kbd>⌘⇧F</kbd></div>
-              <div class="shortcut-item"><span>Command Palette</span><kbd>⌘⇧P</kbd></div>
-              <div class="shortcut-item"><span>Терминал, ждущий ввод</span><kbd>⌘J</kbd></div>
-              <div class="shortcut-item"><span>Отправить в терминал</span><kbd>⌘⇧L</kbd></div>
-              <div class="shortcut-item"><span>Сплиты панелей</span><span><kbd>⌘\</kbd> <kbd>⌘⇧\</kbd></span></div>
-              <div class="shortcut-item"><span>Панели и сайдбары</span><span><kbd>⌘1</kbd> <kbd>⌘2</kbd> <kbd>⌘9</kbd></span></div>
-            </div>
-          </div>
-
-          <div class="media-card wide">
-            <img src="../assets/unified-tabs.png" alt="Единая панель вкладок Phasm с редакторами, диффами и терминалами" width="2111" height="230" loading="lazy">
-          </div>
-        </div>
-
-        <div class="feature-split reverse" id="agents">
+        <div class="feature-split" id="agents">
           <div class="feature-copy">
             <span class="section-eyebrow">CLI-агенты</span>
-            <h3>Хуки агентов и передача контекста</h3>
-            <p>Phasm подключается напрямую к CLI-агентам через хуки, показывая их состояние в реальном времени и подсвечивая изменённые файлы без сторонних облачных прослоек.</p>
+            <h3>Нативные хуки агентов и передача контекста</h3>
+            <p>Phasm подключается напрямую к CLI-агентам через хуки и показывает их состояние в реальном времени по всем воркспейсам — без сторонних облачных прослоек.</p>
 
             <div class="status-pills" aria-label="Статусы агентов">
               <span class="pill pill-working">Working</span>
@@ -228,7 +226,8 @@
             </div>
 
             <ul class="feature-list">
-              <li><strong>Send to Terminal (<kbd>⌘⇧L</kbd>)</strong> — отправка выделения, диффа, файла или записи Git в терминал в формате <code class="inline-code">@path:L10</code> или <code class="inline-code">@path</code>.</li>
+              <li><strong>Мгновенный переход (<kbd>⌘J</kbd>)</strong> — фокус на следующий терминал, ожидающий подтверждения или ответа, из любого места.</li>
+              <li><strong>Send to Terminal (<kbd>⌘⇧L</kbd>)</strong> — отправка выделения, диффа, файла или записи Git в формате <code class="inline-code">@path:L10</code> или <code class="inline-code">@path</code>.</li>
               <li><strong>Бейджи изменённых файлов</strong> — файлы, отредактированные агентом, сразу заметны в дереве проекта и в <kbd>⌘E</kbd>.</li>
             </ul>
 
@@ -247,15 +246,41 @@
           </div>
         </div>
 
-        <div class="feature-wide" id="git-review">
-          <div class="feature-copy" style="max-width: 720px;">
-            <span class="section-eyebrow">Git и ревью</span>
-            <h3>Git и инлайн-ревью кода для агентов</h3>
-            <p>Просматривайте диффы, индексируйте или откатывайте отдельные ханки, управляйте стэшами, ветками и fetch/pull/push прямо из Git-сайдбара. Кликните по любой строке диффа, чтобы оставить инлайн-комментарий и отправить его напрямую в активный терминал агента с точным путём и номером строки.</p>
+        <div class="feature-wide" id="vcs">
+          <div class="feature-copy" style="max-width: 760px;">
+            <span class="section-eyebrow">VCS и подсветка</span>
+            <h3>Встроенный Git, инлайн-ревью и 45 форматов</h3>
+            <p>Просматривайте unified и side-by-side диффы с подсветкой синтаксиса, индексируйте или откатывайте отдельные ханки, работайте со стэшами, ветками и fetch/pull/push прямо из Git-сайдбара (<kbd>⌘9</kbd>). Кликните по любой строке диффа, чтобы оставить инлайн-комментарий и отправить его напрямую в активный терминал агента с точным файлом и строкой.</p>
+            <p>Подсветка работает на TextMate-грамматиках (<code class="inline-code">ShikiCore</code>) для 45 встроенных языков и форматов — Swift, TypeScript, Python, Go, Rust, Dockerfile, Terraform/HCL, Groovy, Gradle, Jenkinsfile, Kotlin, Scala, Protobuf, GraphQL, Nginx, Nix, Zig и др. — с автоопределением по имени файла и shebang.</p>
           </div>
 
           <div class="media-card wide">
             <img src="../assets/git-inline-review.png" alt="Инлайн-комментарий в Git-диффе с отправкой контекста напрямую в терминал агента" width="2070" height="432" loading="lazy">
+          </div>
+        </div>
+
+        <div class="feature-wide" id="tabs">
+          <div class="feature-copy" style="max-width: 740px;">
+            <span class="section-eyebrow">Единые вкладки</span>
+            <h3>Всё во вкладках — никакого legacy-загромождения</h3>
+            <p>Забудьте про жёсткую схему «редактор сверху, терминал внизу». Файлы кода, Git-диффы, терминалы Ghostty и AI-агенты живут в одном пространстве вкладок. Делите экран сплитами вправо (<kbd>⌘\</kbd>) или вниз (<kbd>⌘⇧\</kbd>), перетаскивайте вкладки между панелями, а автоматическая LRU-очистка сама закроет старые неизменённые вкладки.</p>
+          </div>
+
+          <div class="media-card wide">
+            <img src="../assets/unified-tabs.png" alt="Единая панель вкладок Phasm с редакторами, Git-диффами и терминалами Ghostty" width="2111" height="230" loading="lazy">
+          </div>
+        </div>
+
+        <div class="feature-split reverse" id="workspaces">
+          <div class="feature-copy">
+            <span class="section-eyebrow">Мультиворкспейс</span>
+            <h3>Несколько воркспейсов в одном окне</h3>
+            <p>Держите несколько репозиториев открытыми рядом без россыпи окон. У каждого проекта своё дерево файлов, состояние Git, терминалы и локальный <code class="inline-code">.phasm.toml</code>, а единый живой сайдбар отслеживает все запущенные терминалы и задачи агентов.</p>
+          </div>
+          <div class="feature-media">
+            <div class="media-card compact">
+              <img src="../assets/workspaces-terminal-works.png" alt="Сайдбар Phasm с несколькими воркспейсами и живыми статусами терминалов" width="612" height="601" loading="lazy">
+            </div>
           </div>
         </div>
       </div>
@@ -334,6 +359,7 @@
     <div class="container footer-inner">
       <div>Phasm · Лицензия MIT · macOS 15+ Apple Silicon</div>
       <div class="footer-links">
+        <a href="../cookbook/">Cookbook</a>
         <a href="https://github.com/yushman/phasm" target="_blank" rel="noopener noreferrer">GitHub</a>
         <a href="https://github.com/yushman/phasm/releases" target="_blank" rel="noopener noreferrer">Релизы</a>
         <a href="../" hreflang="en">English</a>
