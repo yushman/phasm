@@ -41,6 +41,7 @@ final class PhasmAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidat
     private var onboardingController: OnboardingSheetController?
     private var keymapsController: KeymapsWindowController?
     private var settingsController: SettingsWindowController?
+    private var customThemeController: CustomThemeWindowController?
     private var gitConsoleEntries: [GitCommandLogEntry] = []
     private var gitConsoleController: GitConsoleWindowController?
 
@@ -659,6 +660,25 @@ final class PhasmAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidat
         refreshSettingsWindow()
     }
 
+    @discardableResult
+    private func saveAndApplyCustomTheme(_ palette: PhasmColorPalette) -> Bool {
+        do {
+            try PhasmConfigWriter.saveCustomTheme(palette, selectAsActive: true)
+        } catch {
+            showAppErrorAlert(error)
+            return false
+        }
+
+        globalConfig = PhasmConfigLoader.load()
+        let theme = PhasmTheme(rawValue: palette.id) ?? .preset(palette.id.lowercased())
+        for controller in windowControllers {
+            controller.applyBroadcastCustomTheme(palette, globalThemes: globalConfig.themes)
+        }
+        applyAppTheme(theme)
+        refreshSettingsWindow()
+        return true
+    }
+
     static func applyGlobalAppearance(theme: PhasmTheme, palette: PhasmColorPalette?) {
         PhasmColors.activePalette = palette
 
@@ -689,6 +709,7 @@ final class PhasmAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidat
         onboardingController?.updateSelectedTheme(theme)
         keymapsController?.refreshTheme()
         settingsController?.refreshTheme()
+        customThemeController?.refreshTheme()
         gitConsoleController?.refreshTheme()
     }
 
@@ -933,6 +954,17 @@ final class PhasmAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidat
         )
     }
 
+    private var preferredAlertWindow: NSWindow? {
+        let candidates = [
+            customThemeController?.window,
+            settingsController?.window,
+            activeWindowController?.window,
+        ].compactMap { $0 }
+        return candidates.first(where: \.isKeyWindow)
+            ?? candidates.first(where: \.isVisible)
+            ?? candidates.first
+    }
+
     private func showAppAlert(
         title: String,
         message: String,
@@ -943,7 +975,7 @@ final class PhasmAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidat
         alert.messageText = title
         alert.informativeText = message
         alert.hideAppIcon()
-        if let window = settingsController?.window ?? activeWindowController?.window {
+        if let window = preferredAlertWindow {
             alert.beginSheetModal(for: window)
         } else {
             alert.runModal()
@@ -953,7 +985,7 @@ final class PhasmAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidat
     private func showAppErrorAlert(_ error: Error) {
         let alert = NSAlert(error: error)
         alert.hideAppIcon()
-        if let window = settingsController?.window ?? activeWindowController?.window {
+        if let window = preferredAlertWindow {
             alert.beginSheetModal(for: window)
         } else {
             alert.runModal()
@@ -1136,6 +1168,9 @@ final class PhasmAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidat
         controller.onOpenProjectConfig = { [weak self] in
             self?.openProjectConfigFile()
         }
+        controller.onRequestCustomizeTheme = { [weak self] in
+            self?.showCustomThemeDialog(nil)
+        }
         controller.onDismiss = { [weak self] in
             self?.settingsController = nil
         }
@@ -1242,6 +1277,32 @@ final class PhasmAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidat
         guard let rawTheme = sender.representedObject as? String,
               let theme = PhasmTheme(rawValue: rawTheme) else { return }
         selectTheme(theme)
+    }
+
+    @objc private func showCustomThemeDialog(_ sender: Any?) {
+        if let existing = customThemeController {
+            existing.present(relativeTo: activeWindowController?.window)
+            return
+        }
+        let resolvedPalette = activeWindowController?.resolvePalette(for: currentTheme)
+            ?? globalConfig.resolvePalette(for: currentTheme)
+        let effectiveAppearance = activeWindowController?.window?.effectiveAppearance
+            ?? NSApp.effectiveAppearance
+        let startingConfig = CustomThemeWindowController.makeStartingConfiguration(
+            activeTheme: currentTheme,
+            resolvedPalette: resolvedPalette,
+            customThemes: globalConfig.themes,
+            effectiveAppearance: effectiveAppearance
+        )
+        let controller = CustomThemeWindowController(startingConfig: startingConfig)
+        controller.onApply = { [weak self] palette in
+            self?.saveAndApplyCustomTheme(palette) ?? true
+        }
+        controller.onDismiss = { [weak self] in
+            self?.customThemeController = nil
+        }
+        customThemeController = controller
+        controller.present(relativeTo: activeWindowController?.window)
     }
 
     @objc private func openProjectTree(_ sender: Any?) {
@@ -1584,21 +1645,30 @@ final class PhasmAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidat
 
         let palettes = availableThemePalettes
             .filter { $0.id.caseInsensitiveCompare("ghostty") != .orderedSame }
-        guard !palettes.isEmpty else { return }
+        if !palettes.isEmpty {
+            menu.addItem(.separator())
+            for palette in palettes {
+                let theme = PhasmTheme(rawValue: palette.id) ?? .preset(palette.id.lowercased())
+                let item = NSMenuItem(
+                    title: palette.name,
+                    action: #selector(selectThemeMenuItem(_:)),
+                    keyEquivalent: ""
+                )
+                item.target = self
+                item.representedObject = theme.rawValue
+                item.state = (current == theme) ? .on : .off
+                menu.addItem(item)
+            }
+        }
 
         menu.addItem(.separator())
-        for palette in palettes {
-            let theme = PhasmTheme.preset(palette.id)
-            let item = NSMenuItem(
-                title: palette.name,
-                action: #selector(selectThemeMenuItem(_:)),
-                keyEquivalent: ""
-            )
-            item.target = self
-            item.representedObject = theme.rawValue
-            item.state = (current == theme) ? .on : .off
-            menu.addItem(item)
-        }
+        let customItem = NSMenuItem(
+            title: "Custom...",
+            action: #selector(showCustomThemeDialog(_:)),
+            keyEquivalent: ""
+        )
+        customItem.target = self
+        menu.addItem(customItem)
     }
 }
 
@@ -2897,6 +2967,18 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         globalConfig.theme = theme
         for workspaceID in Array(configs.keys) {
             configs[workspaceID]?.theme = theme
+        }
+        syncUI()
+    }
+
+    func applyBroadcastCustomTheme(_ palette: PhasmColorPalette, globalThemes: [PhasmColorPalette]) {
+        let theme = PhasmTheme(rawValue: palette.id) ?? .preset(palette.id.lowercased())
+        globalConfig.theme = theme
+        globalConfig.themes = globalThemes
+        for workspace in appState.workspaces {
+            var wsConfig = PhasmConfigLoader.load(projectRoot: workspace.rootURL)
+            wsConfig.theme = theme
+            configs[workspace.id] = wsConfig
         }
         syncUI()
     }

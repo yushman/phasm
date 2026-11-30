@@ -385,4 +385,235 @@ struct PhasmConfigWriterTests {
         #expect(agentsThrew)
         #expect(try Data(contentsOf: configURL) == invalidUTF8)
     }
+
+    @Test("saveCustomTheme appends a new [[themes]] entry, sets theme, and preserves existing config")
+    func saveCustomThemeAppendsAndPreservesExistingConfig() throws {
+        let dir = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let configURL = dir.appendingPathComponent("config.toml")
+        let initial = """
+        # Top-level user comment
+        theme = "dark" # active theme comment
+        editor_font_size = 14
+
+        [[themes]]
+        id = "midnight"
+        name = "Midnight"
+        background = "#0b0e14"
+        foreground = "#e6e6eb"
+
+        [[agents]]
+        name = "Custom Bot"
+        command = "custom-bot"
+        """
+        try initial.write(to: configURL, atomically: true, encoding: .utf8)
+
+        let custom = PhasmColorPalette(
+            id: "aurora-night",
+            name: "Aurora Night",
+            appearance: .dark,
+            background: "#10131a",
+            elevatedBackground: "#171c26",
+            foreground: "#e4e8f0",
+            secondaryForeground: "#98a2b3",
+            tertiaryForeground: "#667085",
+            accent: "#38bdf8",
+            selectionBackground: "#1e3a5f",
+            cursor: "#f472b6",
+            keyword: "#c084fc",
+            string: "#86efac",
+            comment: "#64748b",
+            number: "#fbbf24",
+            type: "#22d3ee",
+            function: "#60a5fa",
+            property: "#93c5fd",
+            constant: "#f472b6",
+            punctuation: "#94a3b8"
+        )
+
+        try PhasmConfigWriter.saveCustomTheme(custom, selectAsActive: true, at: configURL)
+
+        let raw = try String(contentsOf: configURL, encoding: .utf8)
+        #expect(raw.contains("# Top-level user comment"))
+        #expect(raw.contains("theme = \"aurora-night\" # active theme comment"))
+        #expect(raw.contains("editor_font_size = 14"))
+        #expect(raw.contains("id = \"midnight\""))
+        #expect(raw.contains("name = \"Custom Bot\""))
+
+        let loaded = PhasmConfigLoader.load(
+            globalURL: configURL,
+            globalPluginsDirectory: nil,
+            projectRoot: nil
+        )
+        #expect(loaded.theme == .preset("aurora-night"))
+        #expect(loaded.editorFontSize == 14)
+        #expect(loaded.themes.count == 2)
+        #expect(loaded.themes.contains(where: { $0.id == "midnight" }))
+        let roundTripped = loaded.resolvePalette(for: .preset("aurora-night"))
+        #expect(roundTripped == custom)
+    }
+
+    @Test("saveCustomTheme updates an existing [[themes]] entry in place without duplicating")
+    func saveCustomThemeUpdatesExistingInPlace() throws {
+        let dir = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let configURL = dir.appendingPathComponent("config.toml")
+        let initial = """
+        theme = "sunset"
+
+        [[themes]]
+        id = "sunset"
+        name = "Sunset"
+        background = "#1a1014"
+        foreground = "#f0e6e8"
+
+        [[themes]]
+        id = "forest"
+        name = "Forest"
+        background = "#0f1712"
+        foreground = "#dce8df"
+        """
+        try initial.write(to: configURL, atomically: true, encoding: .utf8)
+
+        let updated = PhasmColorPalette(
+            id: "sunset",
+            name: "Sunset Revised",
+            appearance: .dark,
+            background: "#201218",
+            elevatedBackground: "#2a1820",
+            foreground: "#f8edf0",
+            secondaryForeground: "#c2a6b0",
+            tertiaryForeground: "#8a6d77",
+            accent: "#fb7185",
+            selectionBackground: "#4c1d2e",
+            cursor: "#fda4af",
+            keyword: "#f472b6",
+            string: "#fcd34d",
+            comment: "#9ca3af",
+            number: "#fb923c",
+            type: "#38bdf8",
+            function: "#a78bfa",
+            property: "#67e8f9",
+            constant: "#fda4af",
+            punctuation: "#d1d5db"
+        )
+
+        try PhasmConfigWriter.saveCustomTheme(updated, selectAsActive: true, at: configURL)
+
+        let raw = try String(contentsOf: configURL, encoding: .utf8)
+        let themeHeadersCount = raw.components(separatedBy: "[[themes]]").count - 1
+        #expect(themeHeadersCount == 2)
+
+        let loaded = PhasmConfigLoader.load(
+            globalURL: configURL,
+            globalPluginsDirectory: nil,
+            projectRoot: nil
+        )
+        #expect(loaded.theme == .preset("sunset"))
+        #expect(loaded.themes.count == 2)
+        #expect(loaded.themes.first(where: { $0.id == "sunset" }) == updated)
+        #expect(loaded.themes.contains(where: { $0.id == "forest" }))
+    }
+
+    @Test("saveCustomTheme round-trips all UI and syntax colors cleanly on a new config file")
+    func saveCustomThemeCreatesFileAndRoundTripsAllColors() throws {
+        let dir = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let configURL = dir.appendingPathComponent("new-dir/config.toml")
+        let lightPalette = PhasmColorPalette(
+            id: "paper-ink",
+            name: "Paper Ink",
+            appearance: .light,
+            background: "#f8f7f4",
+            elevatedBackground: "#efede8",
+            foreground: "#1e1f24",
+            secondaryForeground: "#5a5d69",
+            tertiaryForeground: "#8d91a0",
+            accent: "#2563eb",
+            selectionBackground: "#dbeafe",
+            cursor: "#1d4ed8",
+            keyword: "#7c3aed",
+            string: "#15803d",
+            comment: "#6b7280",
+            number: "#b45309",
+            type: "#0f766e",
+            function: "#1d4ed8",
+            property: "#0369a1",
+            constant: "#be185d",
+            punctuation: "#4b5563"
+        )
+
+        try PhasmConfigWriter.saveCustomTheme(lightPalette, selectAsActive: true, at: configURL)
+
+        let loaded = PhasmConfigLoader.load(
+            globalURL: configURL,
+            globalPluginsDirectory: nil,
+            projectRoot: nil
+        )
+        #expect(loaded.theme == .preset("paper-ink"))
+        #expect(loaded.themes.count == 1)
+        #expect(loaded.resolvePalette(for: .preset("paper-ink")) == lightPalette)
+    }
+
+    @Test("saveCustomTheme escapes CRLF in theme names and updates in place without duplicating [[themes]]")
+    func saveCustomThemeEscapesCRLFAndUpdatesInPlace() throws {
+        let dir = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let configURL = dir.appendingPathComponent("config.toml")
+        let initial = PhasmColorPalette(
+            id: "crlf-theme",
+            name: "Line One\r\nLine Two",
+            appearance: .dark,
+            background: "#121318",
+            elevatedBackground: "#191b22",
+            foreground: "#f0f2f5",
+            secondaryForeground: "#9aa0aa",
+            tertiaryForeground: "#666c75",
+            accent: "#4e8ef7",
+            selectionBackground: "#263854",
+            cursor: "#f0f2f5",
+            keyword: "#ff7b72",
+            string: "#a5d6ff",
+            comment: "#8b949e",
+            number: "#79c0ff",
+            type: "#ffa657",
+            function: "#d2a8ff",
+            property: "#79c0ff",
+            constant: "#a5d6ff",
+            punctuation: "#c9d1d9"
+        )
+
+        try PhasmConfigWriter.saveCustomTheme(initial, selectAsActive: true, at: configURL)
+
+        let firstLoaded = PhasmConfigLoader.load(
+            globalURL: configURL,
+            globalPluginsDirectory: nil,
+            projectRoot: nil
+        )
+        #expect(firstLoaded.theme == .preset("crlf-theme"))
+        #expect(firstLoaded.themes == [initial])
+
+        var updated = initial
+        updated.background = "#161820"
+        updated.accent = "#ff6b6b"
+
+        try PhasmConfigWriter.saveCustomTheme(updated, selectAsActive: true, at: configURL)
+
+        let raw = try String(contentsOf: configURL, encoding: .utf8)
+        let themeHeadersCount = raw.components(separatedBy: "[[themes]]").count - 1
+        #expect(themeHeadersCount == 1)
+        #expect(raw.contains(#"name = "Line One\r\nLine Two""#))
+
+        let secondLoaded = PhasmConfigLoader.load(
+            globalURL: configURL,
+            globalPluginsDirectory: nil,
+            projectRoot: nil
+        )
+        #expect(secondLoaded.theme == .preset("crlf-theme"))
+        #expect(secondLoaded.themes == [updated])
+    }
 }

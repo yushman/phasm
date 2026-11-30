@@ -395,4 +395,33 @@ struct ThemeTests {
 
         #expect(!probe.opened)
     }
+
+    @Test("Mixed-case [[themes]] id loaded via PhasmConfigLoader matches PhasmTheme(rawValue:) as active theme")
+    func mixedCaseCustomThemeIDMatchesNormalizedActiveTheme() throws {
+        let root = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let configURL = root.appendingPathComponent("config.toml")
+        try """
+        theme = "My-Custom-Theme"
+
+        [[themes]]
+        id = "My-Custom-Theme"
+        name = "My Custom Theme"
+        background = "#10141c"
+        foreground = "#e6edf3"
+        """.write(to: configURL, atomically: true, encoding: .utf8)
+
+        let config = PhasmConfigLoader.load(
+            globalURL: configURL,
+            globalPluginsDirectory: nil,
+            projectRoot: nil
+        )
+        let palette = try #require(config.themes.first)
+        #expect(palette.id == "My-Custom-Theme")
+
+        let normalizedTheme = PhasmTheme(rawValue: palette.id) ?? .preset(palette.id.lowercased())
+        #expect(config.theme == normalizedTheme)
+        #expect(config.resolvePalette(for: normalizedTheme) == palette)
+    }
 }

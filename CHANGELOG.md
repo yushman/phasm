@@ -12,6 +12,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - TextMate syntax highlighting (`ShikiCore`) with 45 built-in languages including Groovy, Gradle, Jenkinsfile, Dockerfile, HCL, Terraform, Kotlin, Scala, Protobuf, GraphQL, Nginx, Nix, and Zig.
 - Filename pattern and shebang (`#!/...`) language auto-detection.
 - Syntax highlighting in unified and side-by-side git diffs.
+- `Custom...` theme editor dialog (HEX color table, live syntax preview, and saving custom themes to `config.toml`).
 
 ### Changed
 - Reduced release binary size by replacing embedded Tree-sitter grammars with lightweight TextMate grammars.

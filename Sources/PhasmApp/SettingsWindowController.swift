@@ -35,6 +35,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     var onRunPluginAgentHooks: ((AgentPreset, Bool) -> Void)?
     var onOpenGlobalConfig: (() -> Void)?
     var onOpenProjectConfig: (() -> Void)?
+    var onRequestCustomizeTheme: (() -> Void)?
     var onDismiss: (() -> Void)?
 
     private var state: State
@@ -141,6 +142,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     )
 
     private var themeItems: [PhasmTheme] = []
+    private var customThemePopupIndex: Int?
 
     init(state: State) {
         self.state = state
@@ -762,12 +764,20 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
             themeItems.append(.system) // placeholder matching separator index
             for palette in palettes {
                 themePopup.addItem(withTitle: palette.name)
-                themeItems.append(.preset(palette.id))
+                themeItems.append(PhasmTheme(rawValue: palette.id) ?? .preset(palette.id.lowercased()))
             }
         }
 
+        themePopup.menu?.addItem(.separator())
+        themeItems.append(.system) // placeholder matching separator index
+        customThemePopupIndex = themeItems.count
+        themePopup.addItem(withTitle: "Custom...")
+        themeItems.append(.system) // placeholder for Custom... action item
+
         if let index = themeItems.enumerated().first(where: { idx, theme in
-            !(themePopup.item(at: idx)?.isSeparatorItem ?? true) && theme == selectedTheme
+            idx != customThemePopupIndex
+                && !(themePopup.item(at: idx)?.isSeparatorItem ?? true)
+                && theme == selectedTheme
         })?.offset {
             themePopup.selectItem(at: index)
         } else {
@@ -1017,6 +1027,13 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     @objc private func themeChanged() {
         guard !isSyncingControls else { return }
         let idx = themePopup.indexOfSelectedItem
+        if idx == customThemePopupIndex {
+            isSyncingControls = true
+            rebuildThemePopup(selectedTheme: state.editableSettings.theme)
+            isSyncingControls = false
+            onRequestCustomizeTheme?()
+            return
+        }
         guard themeItems.indices.contains(idx), !(themePopup.item(at: idx)?.isSeparatorItem ?? true) else { return }
         let selectedTheme = themeItems[idx]
         guard state.editableSettings.theme != selectedTheme else { return }

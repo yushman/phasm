@@ -57,6 +57,16 @@ public enum PhasmConfigWriter: Sendable {
         try writeAtomically(updated, to: url)
     }
 
+    public static func saveCustomTheme(
+        _ palette: PhasmColorPalette,
+        selectAsActive: Bool = true,
+        at url: URL = PhasmConfigLoader.defaultGlobalConfigURL
+    ) throws {
+        let existing = try readExistingConfig(at: url)
+        let updated = savingCustomTheme(palette, selectAsActive: selectAsActive, in: existing)
+        try writeAtomically(updated, to: url)
+    }
+
     private static func readExistingConfig(at url: URL) throws -> String {
         do {
             return try String(contentsOf: url, encoding: .utf8)
@@ -105,106 +115,7 @@ public enum PhasmConfigWriter: Sendable {
     }
 
     private static func updatingSettings(_ settings: EditableSettings, in source: String) -> String {
-        let entries = orderedEntries(for: settings)
-        let valuesByNormalizedKey = Dictionary(
-            uniqueKeysWithValues: entries.map { ($0.normalizedKey, $0.value) }
-        )
-
-        var lines = splitLines(source)
-        var currentSection = ""
-        var currentArrayTable: String?
-        var inAgentEnvSubtable = false
-        var bracketDepth = 0
-        var braceDepth = 0
-
-        var firstHeaderIndex: Int?
-        var lastTopLevelAssignmentEndIndex: Int?
-        var inTopLevelMultilineAssignment = false
-        var updatedKeys = Set<String>()
-
-        for index in lines.indices {
-            let line = lines[index]
-            let (code, comment) = splitCodeAndComment(line)
-            let trimmed = code.trimmingCharacters(in: .whitespacesAndNewlines)
-
-            if bracketDepth > 0 || braceDepth > 0 {
-                updateDelimiterDepth(code, bracketDepth: &bracketDepth, braceDepth: &braceDepth)
-                if inTopLevelMultilineAssignment, bracketDepth == 0, braceDepth == 0 {
-                    lastTopLevelAssignmentEndIndex = index
-                    inTopLevelMultilineAssignment = false
-                }
-                continue
-            }
-
-            if trimmed.isEmpty {
-                continue
-            }
-
-            if let header = parseHeader(trimmed) {
-                if firstHeaderIndex == nil {
-                    firstHeaderIndex = index
-                }
-                applyHeader(
-                    header,
-                    currentSection: &currentSection,
-                    currentArrayTable: &currentArrayTable,
-                    inAgentEnvSubtable: &inAgentEnvSubtable
-                )
-                continue
-            }
-
-            if let eqIndex = findAssignmentEquals(in: code) {
-                let rawKeyPart = String(code[..<eqIndex])
-                let rawKeyTrimmed = rawKeyPart.trimmingCharacters(in: .whitespacesAndNewlines)
-                let unquotedKey = unquoteKey(rawKeyTrimmed)
-                let valuePart = String(code[code.index(after: eqIndex)...])
-
-                updateDelimiterDepth(valuePart, bracketDepth: &bracketDepth, braceDepth: &braceDepth)
-
-                let isTopLevel = firstHeaderIndex == nil && currentArrayTable == nil && currentSection.isEmpty
-                if isTopLevel {
-                    if bracketDepth == 0 && braceDepth == 0 {
-                        lastTopLevelAssignmentEndIndex = index
-                    } else {
-                        inTopLevelMultilineAssignment = true
-                    }
-                }
-
-                if currentArrayTable == nil && !inAgentEnvSubtable && !unquotedKey.isEmpty {
-                    let normalized = normalizeKey(section: currentSection, key: unquotedKey)
-                    if let newValue = valuesByNormalizedKey[normalized], bracketDepth == 0, braceDepth == 0 {
-                        lines[index] = rebuildAssignmentLine(
-                            originalLine: line,
-                            rawKeyTrimmed: rawKeyTrimmed,
-                            newValue: newValue,
-                            comment: comment
-                        )
-                        updatedKeys.insert(normalized)
-                    }
-                }
-            }
-        }
-
-        let missingLines = entries
-            .filter { !updatedKeys.contains($0.normalizedKey) }
-            .map { "\($0.canonicalKey) = \($0.value)" }
-
-        if !missingLines.isEmpty {
-            if let insertAfter = lastTopLevelAssignmentEndIndex {
-                lines.insert(contentsOf: missingLines, at: insertAfter + 1)
-            } else if firstHeaderIndex != nil {
-                var prefix = missingLines
-                prefix.append("")
-                lines.insert(contentsOf: prefix, at: 0)
-            } else {
-                while let last = lines.last, last.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    lines.removeLast()
-                }
-                lines.append(contentsOf: missingLines)
-            }
-        }
-
-        return finalizeLines(lines)
+        updatingTopLevelEntries(orderedEntries(for: settings), in: source)
     }
 
     private static func updatingAgents(_ agents: [AgentPreset], in source: String) -> String {
@@ -345,6 +256,279 @@ public enum PhasmConfigWriter: Sendable {
                     }
                 }
             }
+        }
+        return result
+    }
+
+    private struct ThemeBlock {
+        var start: Int
+        var end: Int
+        var explicitID: String?
+        var explicitName: String?
+
+        var resolvedID: String? {
+            if let explicitID, !explicitID.isEmpty {
+                return explicitID
+            }
+            if let explicitName, !explicitName.isEmpty {
+                return AgentPreset.makeID(from: explicitName)
+            }
+            return nil
+        }
+    }
+
+    private static func savingCustomTheme(
+        _ palette: PhasmColorPalette,
+        selectAsActive: Bool,
+        in source: String
+    ) -> String {
+        var updated = upsertingTheme(palette, in: source)
+        if selectAsActive {
+            updated = updatingTopLevelEntries(
+                [(normalizedKey: "theme", canonicalKey: "theme", value: quoteTOMLString(palette.id))],
+                in: updated
+            )
+        }
+        return updated
+    }
+
+    private static func upsertingTheme(_ palette: PhasmColorPalette, in source: String) -> String {
+        var lines = splitLines(source)
+        var currentSection = ""
+        var currentArrayTable: String?
+        var inAgentEnvSubtable = false
+        var bracketDepth = 0
+        var braceDepth = 0
+
+        var themeBlocks: [ThemeBlock] = []
+        var activeBlock: ThemeBlock?
+
+        func closeActiveBlockIfNeeded() {
+            if let block = activeBlock {
+                themeBlocks.append(block)
+                activeBlock = nil
+            }
+        }
+
+        for index in lines.indices {
+            let line = lines[index]
+            let (code, _) = splitCodeAndComment(line)
+            let trimmed = code.trimmingCharacters(in: .whitespacesAndNewlines)
+
+            if bracketDepth > 0 || braceDepth > 0 {
+                updateDelimiterDepth(code, bracketDepth: &bracketDepth, braceDepth: &braceDepth)
+                if activeBlock != nil && !trimmed.isEmpty {
+                    activeBlock?.end = index
+                }
+                continue
+            }
+
+            if trimmed.isEmpty {
+                continue
+            }
+
+            if let header = parseHeader(trimmed) {
+                closeActiveBlockIfNeeded()
+                if case .array(let name) = header, normalizeIdentifier(name) == "themes" {
+                    activeBlock = ThemeBlock(start: index, end: index)
+                }
+                applyHeader(
+                    header,
+                    currentSection: &currentSection,
+                    currentArrayTable: &currentArrayTable,
+                    inAgentEnvSubtable: &inAgentEnvSubtable
+                )
+                continue
+            }
+
+            if let eqIndex = findAssignmentEquals(in: code) {
+                let rawKeyPart = String(code[..<eqIndex])
+                let rawKeyTrimmed = rawKeyPart.trimmingCharacters(in: .whitespacesAndNewlines)
+                let unquotedKey = unquoteKey(rawKeyTrimmed)
+                let valuePart = String(code[code.index(after: eqIndex)...])
+                updateDelimiterDepth(valuePart, bracketDepth: &bracketDepth, braceDepth: &braceDepth)
+
+                if activeBlock != nil {
+                    activeBlock?.end = index
+                    let normalizedKey = normalizeIdentifier(unquotedKey)
+                    if normalizedKey == "id",
+                       let parsed = PhasmConfigLoader.parseString(valuePart.trimmingCharacters(in: .whitespacesAndNewlines))?
+                           .trimmingCharacters(in: .whitespacesAndNewlines),
+                       !parsed.isEmpty {
+                        activeBlock?.explicitID = parsed
+                    } else if normalizedKey == "name",
+                              let parsed = PhasmConfigLoader.parseString(valuePart.trimmingCharacters(in: .whitespacesAndNewlines))?
+                                  .trimmingCharacters(in: .whitespacesAndNewlines),
+                              !parsed.isEmpty {
+                        activeBlock?.explicitName = parsed
+                    }
+                }
+            } else if activeBlock != nil {
+                activeBlock?.end = index
+            }
+        }
+        closeActiveBlockIfNeeded()
+
+        let renderedThemeLines = renderTheme(palette)
+        let matchingBlocks = themeBlocks.filter { block in
+            guard let resolvedID = block.resolvedID else { return false }
+            return resolvedID.caseInsensitiveCompare(palette.id) == .orderedSame
+        }
+
+        if matchingBlocks.isEmpty {
+            while let last = lines.last, last.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                lines.removeLast()
+            }
+            if !lines.isEmpty {
+                lines.append("")
+            }
+            lines.append(contentsOf: renderedThemeLines)
+            return finalizeLines(lines)
+        }
+
+        let insertionIndex = matchingBlocks[0].start
+        for block in matchingBlocks.reversed() {
+            lines.removeSubrange(block.start...block.end)
+        }
+
+        let safeIndex = min(insertionIndex, lines.count)
+        lines.insert(contentsOf: renderedThemeLines, at: safeIndex)
+        lines = collapseExcessiveBlankLines(lines)
+        return finalizeLines(lines)
+    }
+
+    private static func updatingTopLevelEntries(
+        _ entries: [(normalizedKey: String, canonicalKey: String, value: String)],
+        in source: String
+    ) -> String {
+        let valuesByNormalizedKey = Dictionary(
+            uniqueKeysWithValues: entries.map { ($0.normalizedKey, $0.value) }
+        )
+
+        var lines = splitLines(source)
+        var currentSection = ""
+        var currentArrayTable: String?
+        var inAgentEnvSubtable = false
+        var bracketDepth = 0
+        var braceDepth = 0
+
+        var firstHeaderIndex: Int?
+        var lastTopLevelAssignmentEndIndex: Int?
+        var inTopLevelMultilineAssignment = false
+        var updatedKeys = Set<String>()
+
+        for index in lines.indices {
+            let line = lines[index]
+            let (code, comment) = splitCodeAndComment(line)
+            let trimmed = code.trimmingCharacters(in: .whitespacesAndNewlines)
+
+            if bracketDepth > 0 || braceDepth > 0 {
+                updateDelimiterDepth(code, bracketDepth: &bracketDepth, braceDepth: &braceDepth)
+                if inTopLevelMultilineAssignment, bracketDepth == 0, braceDepth == 0 {
+                    lastTopLevelAssignmentEndIndex = index
+                    inTopLevelMultilineAssignment = false
+                }
+                continue
+            }
+
+            if trimmed.isEmpty {
+                continue
+            }
+
+            if let header = parseHeader(trimmed) {
+                if firstHeaderIndex == nil {
+                    firstHeaderIndex = index
+                }
+                applyHeader(
+                    header,
+                    currentSection: &currentSection,
+                    currentArrayTable: &currentArrayTable,
+                    inAgentEnvSubtable: &inAgentEnvSubtable
+                )
+                continue
+            }
+
+            if let eqIndex = findAssignmentEquals(in: code) {
+                let rawKeyPart = String(code[..<eqIndex])
+                let rawKeyTrimmed = rawKeyPart.trimmingCharacters(in: .whitespacesAndNewlines)
+                let unquotedKey = unquoteKey(rawKeyTrimmed)
+                let valuePart = String(code[code.index(after: eqIndex)...])
+
+                updateDelimiterDepth(valuePart, bracketDepth: &bracketDepth, braceDepth: &braceDepth)
+
+                let isTopLevel = firstHeaderIndex == nil && currentArrayTable == nil && currentSection.isEmpty
+                if isTopLevel {
+                    if bracketDepth == 0 && braceDepth == 0 {
+                        lastTopLevelAssignmentEndIndex = index
+                    } else {
+                        inTopLevelMultilineAssignment = true
+                    }
+                }
+
+                if currentArrayTable == nil && !inAgentEnvSubtable && !unquotedKey.isEmpty {
+                    let normalized = normalizeKey(section: currentSection, key: unquotedKey)
+                    if let newValue = valuesByNormalizedKey[normalized], bracketDepth == 0, braceDepth == 0 {
+                        lines[index] = rebuildAssignmentLine(
+                            originalLine: line,
+                            rawKeyTrimmed: rawKeyTrimmed,
+                            newValue: newValue,
+                            comment: comment
+                        )
+                        updatedKeys.insert(normalized)
+                    }
+                }
+            }
+        }
+
+        let missingLines = entries
+            .filter { !updatedKeys.contains($0.normalizedKey) }
+            .map { "\($0.canonicalKey) = \($0.value)" }
+
+        if !missingLines.isEmpty {
+            if let insertAfter = lastTopLevelAssignmentEndIndex {
+                lines.insert(contentsOf: missingLines, at: insertAfter + 1)
+            } else if firstHeaderIndex != nil {
+                var prefix = missingLines
+                prefix.append("")
+                lines.insert(contentsOf: prefix, at: 0)
+            } else {
+                while let last = lines.last, last.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    lines.removeLast()
+                }
+                lines.append(contentsOf: missingLines)
+            }
+        }
+
+        return finalizeLines(lines)
+    }
+
+    private static func renderTheme(_ palette: PhasmColorPalette) -> [String] {
+        var result: [String] = [
+            "[[themes]]",
+            "id = \(quoteTOMLString(palette.id))",
+            "name = \(quoteTOMLString(palette.name))",
+            "appearance = \(quoteTOMLString(palette.appearance.rawValue))",
+            "background = \(quoteTOMLString(palette.background))",
+            "elevated_background = \(quoteTOMLString(palette.elevatedBackground))",
+            "foreground = \(quoteTOMLString(palette.foreground))",
+            "secondary_foreground = \(quoteTOMLString(palette.secondaryForeground))",
+            "tertiary_foreground = \(quoteTOMLString(palette.tertiaryForeground))",
+            "accent = \(quoteTOMLString(palette.accent))",
+            "selection_background = \(quoteTOMLString(palette.selectionBackground))",
+            "cursor = \(quoteTOMLString(palette.cursor))",
+            "keyword = \(quoteTOMLString(palette.keyword))",
+            "string = \(quoteTOMLString(palette.string))",
+            "comment = \(quoteTOMLString(palette.comment))",
+            "number = \(quoteTOMLString(palette.number))",
+            "type = \(quoteTOMLString(palette.type))",
+            "function = \(quoteTOMLString(palette.function))",
+            "property = \(quoteTOMLString(palette.property))",
+            "constant = \(quoteTOMLString(palette.constant))",
+            "punctuation = \(quoteTOMLString(palette.punctuation))",
+        ]
+        if !palette.ansiPalette.isEmpty {
+            let quoted = palette.ansiPalette.map { quoteTOMLString($0) }.joined(separator: ", ")
+            result.append("ansi_palette = [\(quoted)]")
         }
         return result
     }
@@ -550,16 +734,20 @@ public enum PhasmConfigWriter: Sendable {
 
     private static func quoteTOMLString(_ value: String) -> String {
         var escaped = ""
-        escaped.reserveCapacity(value.count + 2)
+        escaped.reserveCapacity(value.unicodeScalars.count + 2)
         escaped.append("\"")
-        for ch in value {
-            switch ch {
+        for scalar in value.unicodeScalars {
+            switch scalar {
             case "\\": escaped.append("\\\\")
             case "\"": escaped.append("\\\"")
             case "\n": escaped.append("\\n")
             case "\r": escaped.append("\\r")
             case "\t": escaped.append("\\t")
-            default: escaped.append(ch)
+            default:
+                if scalar.value < 0x20 || scalar.value == 0x7F {
+                    continue
+                }
+                escaped.unicodeScalars.append(scalar)
             }
         }
         escaped.append("\"")
