@@ -74,6 +74,14 @@ Keep multiple repositories open side by side in a single window with isolated fi
 
 ## Installation
 
+### Homebrew
+
+```bash
+brew install --cask yushman/tap/phasm
+```
+
+Installs `Phasm.app` into `/Applications` and links the `phasm` CLI binary without Gatekeeper quarantine.
+
 ### Quick Install (recommended)
 
 ```bash

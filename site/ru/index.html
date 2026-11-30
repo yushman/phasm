@@ -297,7 +297,7 @@
         <div class="install-steps">
           <div class="step-card">
             <div class="step-num">1</div>
-            <h3>Запустите скрипт</h3>
+            <h3>Homebrew или скрипт</h3>
             <p>Установка последнего релиза одной командой — с проверкой SHA-256 и без карантина Gatekeeper.</p>
           </div>
           <div class="step-card">
@@ -314,6 +314,14 @@
 
         <div class="code-grid">
           <div class="code-stack">
+            <div class="code-panel">
+              <div class="code-panel-header">
+                <span>Homebrew</span>
+                <button class="copy-btn" type="button" data-copy-target="cmd-brew" data-label="Копировать" data-copied-label="Скопировано">Копировать</button>
+              </div>
+              <pre><code id="cmd-brew">brew install --cask yushman/tap/phasm</code></pre>
+            </div>
+
             <div class="code-panel">
               <div class="code-panel-header">
                 <span>Быстрая установка (рекомендуется)</span>

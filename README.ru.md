@@ -74,6 +74,14 @@
 
 ## Установка
 
+### Homebrew
+
+```bash
+brew install --cask yushman/tap/phasm
+```
+
+Устанавливает `Phasm.app` в `/Applications` и добавляет CLI-бинарник `phasm` без карантина Gatekeeper.
+
 ### Быстрая установка (рекомендуется)
 
 ```bash
