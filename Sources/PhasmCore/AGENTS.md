@@ -108,3 +108,18 @@ Pure Swift domain state, git/terminal models, and filesystem helpers for Phasm.
 
 ## Project Persistence
 - `SavedWorkspaceSnapshot` and `SavedPaneNode` prune empty tab-group branches from split layouts on snapshot creation and restoration (`collapsingEmptyBranches`), promoting non-empty siblings or collapsing all-empty trees to a single empty `.tabs` leaf and repairing `activeGroupID` to `firstGroupID` if the active branch was pruned.
+
+## Markdown Rendering
+- `MarkdownRenderer.isMarkdownFile(_:)` matches case-insensitive extensions `md`, `markdown`, `mdown`, and `mkd`; `MarkdownRenderer.isHTMLFile(_:)` matches case-insensitive `html` and `htm`.
+- `MarkdownRenderer` is a pure-Swift GFM-to-HTML engine with zero third-party Markdown/HTML packages in `Package.swift` (chosen over `NSAttributedString(markdown:)` for table, fenced code block, and theme palette support); accepted cost: uncommon CommonMark edge cases such as nested raw HTML and reference-style link definitions are not supported.
+- `MarkdownRenderer.renderBodyHTML(from:)` normalizes `\r\n`/`\r` to `\n` and renders ATX headings (`#`–`######`), fenced code blocks (` ``` ` / `~~~` with optional `language-<lang>`), horizontal rules, nested blockquotes, GFM tables with column alignments (`left`/`center`/`right`), ordered/unordered/task lists (disabled checkboxes), paragraphs, backslash escapes, inline code spans, links, images, strikethrough (`~~`), and bold/italic (`**`/`__`, `*`/`_`, suppressing `_` inside word characters so snake_case identifiers stay plain text).
+- `MarkdownRenderer` escapes raw HTML characters (`&`, `<`, `>`, `"`, `'`) in text, headings, code blocks, and attributes, and restricts links/images via `sanitizeURL(_:allowDataImage:)` to `http://`, `https://`, `mailto:`, relative/fragment URLs without a scheme, and `data:image/` (images only), rendering unsafe schemes such as `javascript:` as plain label text.
+- `MarkdownRenderer.renderDocumentHTML(from:isDark:palette:)` wraps `renderBodyHTML(from:)` in a standalone HTML5 document styled from `PhasmColorPalette` (`appearance`, `background`, `elevatedBackground`, `foreground`, `secondaryForeground`, `accent`) or dark/light defaults when `palette` is `nil`.
+
+## Scratch Files
+- `ScratchFileItem` (`Identifiable`, `Sendable`, `Equatable`) stores `url`, `name`, and `modifiedAt` (`id` is `url.path`).
+- `ScratchFileStore.defaultTTL` is 30 days (`30 * 24 * 60 * 60`); `defaultDirectory(fileManager:)` resolves to `~/Library/Application Support/Phasm/scratches/` so scratch notes persist outside project workspaces without cluttering repositories or using ephemeral tab-only buffers.
+- `ScratchFileStore.isScratchFile(_:directory:fileManager:)` checks containment via `FileTreeOperations.isContained(_:in:fileManager:)`; `createScratchFile(in:fileManager:)` creates the directory if needed and atomically creates the first unused sequential `scratch-<N>.txt` (`1`, `2`, ...) with no name prompt.
+- `ScratchFileStore.listScratchFiles(in:fileManager:)` returns non-hidden regular files sorted by `contentModificationDate` descending, breaking ties by `name` (`localizedStandardCompare`) ascending.
+- `ScratchFileStore.deleteIfEmpty(_:content:directory:fileManager:)` removes an existing scratch file only when `content` (or UTF-8 file contents when `content` is `nil`) is empty after trimming whitespace and newlines, leaving non-empty and non-scratch files untouched.
+- `ScratchFileStore.pruneExpired(in:olderThan:now:excludingOpenURLs:fileManager:)` deletes scratch files older than `ttl` while sparing files matching `excludingOpenURLs` by `FileTreeOperations.resolvedPathForContainment`, returning deleted URLs.

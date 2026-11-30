@@ -1,0 +1,136 @@
+import Foundation
+import XCTest
+@testable import PhasmCore
+
+final class MarkdownRendererTests: XCTestCase {
+    func testClassifiesMarkdownAndHTMLExtensions() {
+        XCTAssertTrue(MarkdownRenderer.isMarkdownFile(URL(fileURLWithPath: "/tmp/README.md")))
+        XCTAssertTrue(MarkdownRenderer.isMarkdownFile(URL(fileURLWithPath: "/tmp/NOTES.MD")))
+        XCTAssertTrue(MarkdownRenderer.isMarkdownFile(URL(fileURLWithPath: "/tmp/doc.markdown")))
+        XCTAssertFalse(MarkdownRenderer.isMarkdownFile(URL(fileURLWithPath: "/tmp/index.html")))
+        XCTAssertFalse(MarkdownRenderer.isMarkdownFile(URL(fileURLWithPath: "/tmp/notes.txt")))
+
+        XCTAssertTrue(MarkdownRenderer.isHTMLFile(URL(fileURLWithPath: "/tmp/index.html")))
+        XCTAssertTrue(MarkdownRenderer.isHTMLFile(URL(fileURLWithPath: "/tmp/PAGE.HTM")))
+        XCTAssertFalse(MarkdownRenderer.isHTMLFile(URL(fileURLWithPath: "/tmp/README.md")))
+        XCTAssertFalse(MarkdownRenderer.isHTMLFile(URL(fileURLWithPath: "/tmp/app.swift")))
+    }
+
+    func testRendersHeadingsAndInlineStyles() {
+        let md = """
+        # Title
+        ### Sub **bold**
+
+        A paragraph with **bold**, *italic*, ~~strike~~, `code <x>`, and [Phasm](https://phasm.dev).
+        """
+        let html = MarkdownRenderer.renderBodyHTML(from: md)
+
+        XCTAssertTrue(html.contains("<h1>Title</h1>"))
+        XCTAssertTrue(html.contains("<h3>Sub <strong>bold</strong></h3>"))
+        XCTAssertTrue(html.contains("<strong>bold</strong>"))
+        XCTAssertTrue(html.contains("<em>italic</em>"))
+        XCTAssertTrue(html.contains("<del>strike</del>"))
+        XCTAssertTrue(html.contains("<code>code &lt;x&gt;</code>"))
+        XCTAssertTrue(html.contains(#"<a href="https://phasm.dev">Phasm</a>"#))
+    }
+
+    func testDoesNotItalicizeSnakeCaseIdentifiers() {
+        let html = MarkdownRenderer.renderBodyHTML(from: "Call foo_bar_baz now.")
+        XCTAssertTrue(html.contains("foo_bar_baz"))
+        XCTAssertFalse(html.contains("<em>bar</em>"))
+    }
+
+    func testRendersFencedCodeBlocksAndEscapesHTML() {
+        let md = """
+        ```swift
+        let tag = "<div>&</div>"
+        ```
+        """
+        let html = MarkdownRenderer.renderBodyHTML(from: md)
+
+        XCTAssertTrue(html.contains(#"<pre><code class="language-swift">"#))
+        XCTAssertTrue(html.contains("let tag = &quot;&lt;div&gt;&amp;&lt;/div&gt;&quot;"))
+        XCTAssertTrue(html.contains("</code></pre>"))
+    }
+
+    func testRendersListsAndTaskLists() {
+        let md = """
+        - alpha
+        - beta
+
+        1. first
+        2. second
+
+        - [ ] todo item
+        - [x] done item
+        """
+        let html = MarkdownRenderer.renderBodyHTML(from: md)
+
+        XCTAssertTrue(html.contains("<ul>"))
+        XCTAssertTrue(html.contains("<li>alpha</li>"))
+        XCTAssertTrue(html.contains("<li>beta</li>"))
+        XCTAssertTrue(html.contains("<ol>"))
+        XCTAssertTrue(html.contains("<li>first</li>"))
+        XCTAssertTrue(html.contains("<li>second</li>"))
+        XCTAssertTrue(html.contains(#"<input type="checkbox" disabled>"#))
+        XCTAssertTrue(html.contains(#"<input type="checkbox" checked disabled>"#))
+        XCTAssertTrue(html.contains("todo item"))
+        XCTAssertTrue(html.contains("done item"))
+    }
+
+    func testRendersGFMTablesWithAlignment() {
+        let md = """
+        | Name | Count | Notes |
+        | :--- | :---: | ---: |
+        | Alpha | 10 | **ok** |
+        | Beta | 20 | `raw` |
+        """
+        let html = MarkdownRenderer.renderBodyHTML(from: md)
+
+        XCTAssertTrue(html.contains("<table>"))
+        XCTAssertTrue(html.contains("<thead>"))
+        XCTAssertTrue(html.contains(#"<th style="text-align:left">Name</th>"#))
+        XCTAssertTrue(html.contains(#"<th style="text-align:center">Count</th>"#))
+        XCTAssertTrue(html.contains(#"<th style="text-align:right">Notes</th>"#))
+        XCTAssertTrue(html.contains("<tbody>"))
+        XCTAssertTrue(html.contains(#"<td style="text-align:right"><strong>ok</strong></td>"#))
+        XCTAssertTrue(html.contains(#"<td style="text-align:right"><code>raw</code></td>"#))
+    }
+
+    func testRendersBlockquotesAndHorizontalRules() {
+        let md = """
+        > Quoted **line**
+
+        ---
+        """
+        let html = MarkdownRenderer.renderBodyHTML(from: md)
+
+        XCTAssertTrue(html.contains("<blockquote>"))
+        XCTAssertTrue(html.contains("Quoted <strong>line</strong>"))
+        XCTAssertTrue(html.contains("<hr>"))
+    }
+
+    func testEscapesRawHTMLAndBlocksJavascriptLinks() {
+        let md = """
+        <script>alert("xss")</script>
+
+        [bad](javascript:alert(1))
+        """
+        let html = MarkdownRenderer.renderBodyHTML(from: md)
+
+        XCTAssertFalse(html.contains("<script>"))
+        XCTAssertTrue(html.contains("&lt;script&gt;alert(&quot;xss&quot;)&lt;/script&gt;"))
+        XCTAssertFalse(html.contains("javascript:"))
+    }
+
+    func testRenderDocumentHTMLIncludesThemeColors() {
+        let palette = PhasmThemePresets.all.first { $0.id == "tokyo-night" }!
+        let doc = MarkdownRenderer.renderDocumentHTML(from: "# Hello", isDark: true, palette: palette)
+
+        XCTAssertTrue(doc.contains("<!DOCTYPE html>"))
+        XCTAssertTrue(doc.contains(palette.background))
+        XCTAssertTrue(doc.contains(palette.foreground))
+        XCTAssertTrue(doc.contains(palette.accent))
+        XCTAssertTrue(doc.contains("<h1>Hello</h1>"))
+    }
+}

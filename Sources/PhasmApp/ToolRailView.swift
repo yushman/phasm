@@ -13,6 +13,7 @@ final class ToolRailView: NSView {
     var onNewTerminal: (() -> Void)?
     var onLaunchAgent: ((AgentPreset) -> Void)?
     var onNewFile: (() -> Void)?
+    var onNewScratchFile: (() -> Void)?
     var onOpenWorkspaceFolder: (() -> Void)?
 
     private var agents: [AgentPreset] = PhasmConfig.defaultAgents
@@ -254,6 +255,11 @@ final class ToolRailView: NSView {
         newFileItem.target = self
         menu.addItem(newFileItem)
 
+        let newScratchItem = NSMenuItem(title: "New Scratch File", action: #selector(newScratchFileTapped), keyEquivalent: "n")
+        newScratchItem.keyEquivalentModifierMask = [.command, .shift]
+        newScratchItem.target = self
+        menu.addItem(newScratchItem)
+
         let openWorkspaceItem = NSMenuItem(
             title: "Open Workspace Folder...",
             action: #selector(openWorkspaceTapped),
@@ -277,6 +283,10 @@ final class ToolRailView: NSView {
 
     @objc private func newFileTapped() {
         onNewFile?()
+    }
+
+    @objc private func newScratchFileTapped() {
+        onNewScratchFile?()
     }
 
     @objc private func openWorkspaceTapped() {

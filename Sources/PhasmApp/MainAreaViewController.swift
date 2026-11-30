@@ -10,6 +10,7 @@ final class MainAreaViewController: NSViewController {
     var onMoveTab: ((UUID, UUID, UUID, Int?) -> Void)?
     var onSplitGroup: ((UUID, TerminalSplitAxis) -> Void)?
     var onNewFile: (() -> Void)?
+    var onNewScratchFile: (() -> Void)?
     var onNewTerminal: (() -> Void)?
     var onLaunchAgent: ((AgentPreset) -> Void)?
     var onOpenWorkspaceFolder: (() -> Void)?
@@ -29,6 +30,7 @@ final class MainAreaViewController: NSViewController {
     var onSendEditorSelectionToTerminal: ((UUID, UUID) -> Void)?
     var onSendFileTreeURLsToTerminal: ((UUID, [URL], UUID) -> Void)?
     var onRevealFileInProjectTree: ((UUID, URL) -> Void)?
+    var onOpenFileInBrowser: ((UUID, URL) -> Void)?
     var editorPluginActionsProvider: ((UUID, URL?) -> [PluginAction])?
     var onRunEditorPluginAction: ((UUID, PluginAction) -> Void)?
     var fileTreePluginActionsProvider: ((URL?) -> [PluginAction])?
@@ -400,6 +402,21 @@ final class MainAreaViewController: NSViewController {
         return editorControllers[tabID]?.isEditableTextDocument == true
     }
 
+    func canToggleMarkdownPreview(in workspace: WorkspaceContext) -> Bool {
+        guard let tabID = activeEditorTabID(in: workspace) else { return false }
+        return editorControllers[tabID]?.isMarkdownDocument == true
+    }
+
+    func isMarkdownPreviewActive(in workspace: WorkspaceContext) -> Bool {
+        guard let tabID = activeEditorTabID(in: workspace) else { return false }
+        return editorControllers[tabID]?.isShowingMarkdownPreview == true
+    }
+
+    func toggleMarkdownPreview(in workspace: WorkspaceContext) {
+        guard let tabID = activeEditorTabID(in: workspace) else { return }
+        editorControllers[tabID]?.toggleMarkdownPreview()
+    }
+
     func setGitGutterMarkers(_ markers: [Int: GitGutterLineKind], for tabID: UUID) {
         editorControllers[tabID]?.setGitGutterMarkers(markers)
     }
@@ -574,6 +591,9 @@ final class MainAreaViewController: NSViewController {
         controller.onNewFile = { [weak self] in
             self?.onNewFile?()
         }
+        controller.onNewScratchFile = { [weak self] in
+            self?.onNewScratchFile?()
+        }
         controller.onNewTerminal = { [weak self] in
             self?.onNewTerminal?()
         }
@@ -654,6 +674,9 @@ final class MainAreaViewController: NSViewController {
         }
         controller.onRevealInProjectTree = { [weak self] fileURL in
             self?.onRevealFileInProjectTree?(tab.id, fileURL)
+        }
+        controller.onOpenInBrowser = { [weak self] fileURL in
+            self?.onOpenFileInBrowser?(tab.id, fileURL)
         }
         controller.pluginActionsProvider = { [weak self] fileURL in
             self?.editorPluginActionsProvider?(tab.id, fileURL) ?? []
@@ -757,6 +780,7 @@ final class MainTabGroupViewController: NSViewController {
     var onMoveTab: ((UUID, UUID, UUID, Int?) -> Void)?
     var onSplitGroup: ((UUID, TerminalSplitAxis) -> Void)?
     var onNewFile: (() -> Void)?
+    var onNewScratchFile: (() -> Void)?
     var onNewTerminal: (() -> Void)?
     var onLaunchAgent: ((AgentPreset) -> Void)?
     var onOpenFolder: (() -> Void)?
@@ -1313,6 +1337,11 @@ final class MainTabGroupViewController: NSViewController {
         newFileItem.target = self
         menu.addItem(newFileItem)
 
+        let newScratchItem = NSMenuItem(title: "New Scratch File", action: #selector(newScratchFileTapped), keyEquivalent: "n")
+        newScratchItem.keyEquivalentModifierMask = [.command, .shift]
+        newScratchItem.target = self
+        menu.addItem(newScratchItem)
+
         let agentRootItem = NSMenuItem(title: "Launch Agent", action: nil, keyEquivalent: "")
         let agentSubmenu = NSMenu(title: "Launch Agent")
         for (index, preset) in agents.enumerated() {
@@ -1334,6 +1363,10 @@ final class MainTabGroupViewController: NSViewController {
 
     @objc private func newFileTapped() {
         onNewFile?()
+    }
+
+    @objc private func newScratchFileTapped() {
+        onNewScratchFile?()
     }
 
     @objc private func newTerminalTapped() {

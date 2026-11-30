@@ -13,6 +13,7 @@ final class EditorDocumentViewController: NSViewController {
     var openTerminalTargetsProvider: (() -> [(tabID: UUID, title: String)])?
     var onSendSelectionToTerminal: ((UUID) -> Void)?
     var onRevealInProjectTree: ((URL) -> Void)?
+    var onOpenInBrowser: ((URL) -> Void)?
     var pluginActionsProvider: ((URL?) -> [PluginAction])?
     var onRunPluginAction: ((PluginAction) -> Void)?
 
@@ -21,6 +22,16 @@ final class EditorDocumentViewController: NSViewController {
     private let pathBar = NSView()
     private let pathLabel = NSTextField(labelWithString: "")
     private let trailingActionsStack = NSStackView()
+    private let markdownModeSwitcher = EditorMarkdownModeSwitcherView()
+    private let openInBrowserButton = PhasmHoverButton(
+        symbolName: "globe",
+        lucideName: "globe",
+        iconSize: 12,
+        pointSize: 11,
+        weight: .regular,
+        cornerRadius: PhasmRadius.xs,
+        toolTip: "Open in Browser"
+    )
     private let copyPathButton = PhasmHoverButton(
         symbolName: "doc.on.doc",
         lucideName: "copy",
@@ -63,6 +74,7 @@ final class EditorDocumentViewController: NSViewController {
 
     private let editorScrollView: NSScrollView
     private let textView: PhasmTextView
+    private let markdownPreviewView = EditorMarkdownPreviewView()
     private let imagePreviewView = EditorImagePreviewView()
     private let binaryFallbackView = EditorBinaryFallbackView()
     private let workspacePillView = PhasmWorkspaceStatusPillView()
@@ -71,11 +83,28 @@ final class EditorDocumentViewController: NSViewController {
 
     private var fileURL: URL?
     private var displayKind: FileDisplayKind = .text
+    private var isMarkdownPreviewActive = false
     private var manualLanguageOverride: EditorLanguageInfo?
     private var hasLoadedInitialContent = false
 
     var isEditableTextDocument: Bool {
         displayKind == .text
+    }
+
+    var isMarkdownDocument: Bool {
+        isEditableTextDocument && (fileURL.map(MarkdownRenderer.isMarkdownFile) ?? false)
+    }
+
+    var isHTMLDocument: Bool {
+        isEditableTextDocument && (fileURL.map(MarkdownRenderer.isHTMLFile) ?? false)
+    }
+
+    var isScratchDocument: Bool {
+        fileURL.map { ScratchFileStore.isScratchFile($0) } ?? false
+    }
+
+    var isShowingMarkdownPreview: Bool {
+        isMarkdownPreviewActive && isMarkdownDocument
     }
     private var isProgrammaticEdit = false
     private var editorFont: NSFont = .monospacedSystemFont(ofSize: 13, weight: .regular)
@@ -134,6 +163,7 @@ final class EditorDocumentViewController: NSViewController {
         setupEditor()
 
         workspacePillView.isHidden = true
+        markdownPreviewView.isHidden = true
         imagePreviewView.isHidden = true
         binaryFallbackView.isHidden = true
 
@@ -141,6 +171,7 @@ final class EditorDocumentViewController: NSViewController {
         view.addSubview(pathSeparator)
         view.addSubview(bannerView)
         view.addSubview(editorScrollView)
+        view.addSubview(markdownPreviewView)
         view.addSubview(imagePreviewView)
         view.addSubview(binaryFallbackView)
         view.addSubview(workspacePillView)
@@ -170,6 +201,11 @@ final class EditorDocumentViewController: NSViewController {
             editorScrollView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             editorScrollView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             editorScrollView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+
+            markdownPreviewView.topAnchor.constraint(equalTo: bannerView.bottomAnchor),
+            markdownPreviewView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            markdownPreviewView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            markdownPreviewView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
 
             imagePreviewView.topAnchor.constraint(equalTo: bannerView.bottomAnchor),
             imagePreviewView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
@@ -207,12 +243,15 @@ final class EditorDocumentViewController: NSViewController {
         if isViewLoaded {
             applyEditorFormatting()
             updatePathBar()
+            markdownModeSwitcher.refreshTheme()
+            openInBrowserButton.applyAppearance()
             copyPathButton.applyAppearance()
             revealInProjectTreeButton.applyAppearance()
             languageButton.refreshTheme()
             pathSeparator.refreshTheme()
             cursorPillView.refreshTheme()
             workspacePillView.refreshTheme()
+            markdownPreviewView.refreshTheme()
             imagePreviewView.refreshTheme()
             binaryFallbackView.refreshTheme()
             bannerLabel.textColor = PhasmColors.textPrimary
@@ -225,6 +264,9 @@ final class EditorDocumentViewController: NSViewController {
                 let isLarge = byteCount > largeFileThresholdBytes
                 syncSyntaxHighlighting(isLarge: isLarge, forceReattach: false)
                 updateMatchingBracketHighlight()
+                if isShowingMarkdownPreview {
+                    refreshMarkdownPreview()
+                }
             }
         }
     }
@@ -295,6 +337,9 @@ final class EditorDocumentViewController: NSViewController {
             updatePathBar()
             syncSyntaxHighlighting(isLarge: isLarge, forceReattach: true)
             updateCursorPosition()
+            if isShowingMarkdownPreview {
+                refreshMarkdownPreview()
+            }
         } else {
             updatePathBar()
             setBannerVisible(false)
@@ -320,6 +365,9 @@ final class EditorDocumentViewController: NSViewController {
         editorScrollView.reflectScrolledClipView(editorScrollView.contentView)
 
         updateCursorPosition()
+        if isShowingMarkdownPreview {
+            refreshMarkdownPreview()
+        }
         if markDirty {
             onMarkDirty?(true)
         }
@@ -433,6 +481,54 @@ final class EditorDocumentViewController: NSViewController {
         updateMatchingBracketHighlight()
     }
 
+    func toggleMarkdownPreview() {
+        guard isMarkdownDocument else { return }
+        loadViewIfNeeded()
+        isMarkdownPreviewActive.toggle()
+        syncMarkdownPreviewVisibility()
+    }
+
+    private func setMarkdownPreviewActive(_ active: Bool) {
+        onActivate?()
+        guard isMarkdownDocument else { return }
+        loadViewIfNeeded()
+        guard isMarkdownPreviewActive != active else {
+            if !active && isEditableTextDocument {
+                view.window?.makeFirstResponder(textView)
+            }
+            return
+        }
+        isMarkdownPreviewActive = active
+        syncMarkdownPreviewVisibility()
+    }
+
+    private func syncMarkdownPreviewVisibility() {
+        let showPreview = isShowingMarkdownPreview
+        editorScrollView.isHidden = (displayKind != .text) || showPreview
+        markdownPreviewView.isHidden = !showPreview
+        cursorPillView.isHidden = (displayKind != .text) || showPreview
+        languageButton.isHidden = (displayKind != .text)
+
+        markdownModeSwitcher.isPreviewActive = showPreview
+
+        if showPreview {
+            refreshMarkdownPreview()
+        } else if isEditableTextDocument {
+            view.window?.makeFirstResponder(textView)
+        }
+    }
+
+    private func refreshMarkdownPreview() {
+        guard isShowingMarkdownPreview else { return }
+        let isDark = currentThemeSignature().isDark
+        markdownPreviewView.render(
+            markdown: textView.text ?? "",
+            baseURL: fileURL,
+            isDark: isDark,
+            palette: activePalette
+        )
+    }
+
     private func setupPathBar() {
         pathBar.translatesAutoresizingMaskIntoConstraints = false
 
@@ -440,6 +536,13 @@ final class EditorDocumentViewController: NSViewController {
         pathLabel.lineBreakMode = .byTruncatingMiddle
         pathLabel.translatesAutoresizingMaskIntoConstraints = false
         pathLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        markdownModeSwitcher.onSelectMode = { [weak self] showPreview in
+            self?.setMarkdownPreviewActive(showPreview)
+        }
+
+        openInBrowserButton.target = self
+        openInBrowserButton.action = #selector(openInBrowserButtonTapped)
 
         copyPathButton.target = self
         copyPathButton.action = #selector(copyPathButtonTapped)
@@ -457,7 +560,8 @@ final class EditorDocumentViewController: NSViewController {
         trailingActionsStack.translatesAutoresizingMaskIntoConstraints = false
         trailingActionsStack.setContentHuggingPriority(.required, for: .horizontal)
         trailingActionsStack.setContentCompressionResistancePriority(.required, for: .horizontal)
-        for button in [copyPathButton, revealInProjectTreeButton] {
+        trailingActionsStack.addArrangedSubview(markdownModeSwitcher)
+        for button in [openInBrowserButton, copyPathButton, revealInProjectTreeButton] {
             trailingActionsStack.addArrangedSubview(button)
             NSLayoutConstraint.activate([
                 button.widthAnchor.constraint(equalToConstant: 22),
@@ -526,10 +630,19 @@ final class EditorDocumentViewController: NSViewController {
         }
 
         let hasFile = fileURL != nil
+        let isScratch = isScratchDocument
+        let showMarkdownToggle = isMarkdownDocument
+        let showOpenInBrowser = isHTMLDocument
+
+        markdownModeSwitcher.isEnabled = showMarkdownToggle
+        markdownModeSwitcher.isHidden = !showMarkdownToggle
+        markdownModeSwitcher.isPreviewActive = isShowingMarkdownPreview
+        openInBrowserButton.isEnabled = showOpenInBrowser
+        openInBrowserButton.isHidden = !showOpenInBrowser
         copyPathButton.isEnabled = hasFile
         copyPathButton.isHidden = !hasFile
-        revealInProjectTreeButton.isEnabled = hasFile
-        revealInProjectTreeButton.isHidden = !hasFile
+        revealInProjectTreeButton.isEnabled = hasFile && !isScratch
+        revealInProjectTreeButton.isHidden = !hasFile || isScratch
 
         languageButton.isHidden = !isEditableTextDocument
         if isEditableTextDocument {
@@ -571,10 +684,15 @@ final class EditorDocumentViewController: NSViewController {
 
     private func applyDisplayMode(_ kind: FileDisplayKind) {
         displayKind = kind
-        editorScrollView.isHidden = (kind != .text)
+        if kind != .text || !isMarkdownDocument {
+            isMarkdownPreviewActive = false
+        }
+        let showPreview = isShowingMarkdownPreview
+        editorScrollView.isHidden = (kind != .text) || showPreview
+        markdownPreviewView.isHidden = !showPreview
         imagePreviewView.isHidden = (kind != .image)
         binaryFallbackView.isHidden = (kind != .binary)
-        cursorPillView.isHidden = (kind != .text)
+        cursorPillView.isHidden = (kind != .text) || showPreview
         languageButton.isHidden = (kind != .text)
         workspacePillBottomConstraint?.constant = (kind == .image) ? -(EditorImagePreviewView.toolbarHeight + 10) : -10
         if kind != .text {
@@ -748,12 +866,15 @@ final class EditorDocumentViewController: NSViewController {
         guard isViewLoaded else { return }
         applyEditorFormatting()
         updatePathBar()
+        markdownModeSwitcher.refreshTheme()
+        openInBrowserButton.applyAppearance()
         copyPathButton.applyAppearance()
         revealInProjectTreeButton.applyAppearance()
         languageButton.refreshTheme()
         pathSeparator.refreshTheme()
         cursorPillView.refreshTheme()
         workspacePillView.refreshTheme()
+        markdownPreviewView.refreshTheme()
         imagePreviewView.refreshTheme()
         binaryFallbackView.refreshTheme()
         bannerLabel.textColor = PhasmColors.textPrimary
@@ -765,6 +886,9 @@ final class EditorDocumentViewController: NSViewController {
         let isLarge = byteCount > largeFileThresholdBytes
         syncSyntaxHighlighting(isLarge: isLarge, forceReattach: false)
         updateMatchingBracketHighlight()
+        if isShowingMarkdownPreview {
+            refreshMarkdownPreview()
+        }
     }
 
     private func syncSyntaxHighlighting(isLarge: Bool, forceReattach: Bool) {
@@ -971,6 +1095,12 @@ final class EditorDocumentViewController: NSViewController {
         }
         highlightedBracketRanges.removeAll()
         textView.needsLayout = true
+    }
+
+    @objc private func openInBrowserButtonTapped() {
+        onActivate?()
+        guard let fileURL else { return }
+        onOpenInBrowser?(fileURL)
     }
 
     @objc private func copyPathButtonTapped() {
@@ -1423,6 +1553,137 @@ private final class EditorCursorPillView: NSView {
 }
 
 extension EditorCursorPillView: PhasmThemeRefreshable {
+    func refreshTheme() {
+        applyAppearance()
+    }
+}
+
+@MainActor
+private final class EditorMarkdownModeSwitcherView: NSView {
+    var onSelectMode: ((Bool) -> Void)?
+
+    var isEnabled = true {
+        didSet {
+            editButton.isEnabled = isEnabled
+            previewButton.isEnabled = isEnabled
+            applyAppearance()
+        }
+    }
+
+    var isPreviewActive = false {
+        didSet {
+            guard isPreviewActive != oldValue else { return }
+            syncButtonStates()
+        }
+    }
+
+    private let leadingDivider = PhasmHairlineView(orientation: .vertical)
+    private let trailingDivider = PhasmHairlineView(orientation: .vertical)
+    private let editButton = PhasmHoverButton(
+        symbolName: "text.alignleft",
+        pointSize: 12,
+        weight: .medium,
+        cornerRadius: 5,
+        toolTip: "Editor Only (⌘⇧V)"
+    )
+    private let previewButton = PhasmHoverButton(
+        symbolName: "photo",
+        pointSize: 12,
+        weight: .regular,
+        cornerRadius: 5,
+        toolTip: "Preview Only (⌘⇧V)"
+    )
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        translatesAutoresizingMaskIntoConstraints = false
+        setContentHuggingPriority(.required, for: .horizontal)
+        setContentCompressionResistancePriority(.required, for: .horizontal)
+
+        editButton.setAccessibilityLabel("Editor Only (⌘⇧V)")
+        editButton.target = self
+        editButton.action = #selector(editButtonTapped)
+
+        previewButton.setAccessibilityLabel("Preview Only (⌘⇧V)")
+        previewButton.target = self
+        previewButton.action = #selector(previewButtonTapped)
+
+        addSubview(leadingDivider)
+        addSubview(editButton)
+        addSubview(previewButton)
+        addSubview(trailingDivider)
+
+        NSLayoutConstraint.activate([
+            heightAnchor.constraint(equalToConstant: 22),
+
+            leadingDivider.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 2),
+            leadingDivider.centerYAnchor.constraint(equalTo: centerYAnchor),
+            leadingDivider.widthAnchor.constraint(equalToConstant: 1),
+            leadingDivider.heightAnchor.constraint(equalToConstant: 14),
+
+            editButton.leadingAnchor.constraint(equalTo: leadingDivider.trailingAnchor, constant: 6),
+            editButton.centerYAnchor.constraint(equalTo: centerYAnchor),
+            editButton.widthAnchor.constraint(equalToConstant: 24),
+            editButton.heightAnchor.constraint(equalToConstant: 22),
+
+            previewButton.leadingAnchor.constraint(equalTo: editButton.trailingAnchor, constant: 2),
+            previewButton.centerYAnchor.constraint(equalTo: centerYAnchor),
+            previewButton.widthAnchor.constraint(equalToConstant: 24),
+            previewButton.heightAnchor.constraint(equalToConstant: 22),
+
+            trailingDivider.leadingAnchor.constraint(equalTo: previewButton.trailingAnchor, constant: 6),
+            trailingDivider.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -2),
+            trailingDivider.centerYAnchor.constraint(equalTo: centerYAnchor),
+            trailingDivider.widthAnchor.constraint(equalToConstant: 1),
+            trailingDivider.heightAnchor.constraint(equalToConstant: 14),
+        ])
+
+        syncButtonStates()
+        applyAppearance()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        applyAppearance()
+    }
+
+    func applyAppearance() {
+        let isDark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        let activeBackground = NSColor.labelColor.withAlphaComponent(isDark ? 0.14 : 0.10)
+        let dividerColor = NSColor.separatorColor.withAlphaComponent(0.6)
+
+        leadingDivider.setColor(dividerColor)
+        trailingDivider.setColor(dividerColor)
+
+        for button in [editButton, previewButton] {
+            button.activeBackgroundColor = activeBackground
+            button.hoverBackgroundColor = PhasmColors.rowHover
+            button.normalTintColor = PhasmColors.textSecondary
+            button.activeTintColor = PhasmColors.textPrimary
+            button.applyAppearance()
+        }
+    }
+
+    private func syncButtonStates() {
+        editButton.isActiveState = !isPreviewActive
+        previewButton.isActiveState = isPreviewActive
+    }
+
+    @objc private func editButtonTapped() {
+        onSelectMode?(false)
+    }
+
+    @objc private func previewButtonTapped() {
+        onSelectMode?(true)
+    }
+}
+
+extension EditorMarkdownModeSwitcherView: PhasmThemeRefreshable {
     func refreshTheme() {
         applyAppearance()
     }

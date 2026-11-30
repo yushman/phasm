@@ -34,6 +34,7 @@ final class PhasmAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidat
     private var pendingSessionSaveWorkItem: DispatchWorkItem?
     private var themeMenu: NSMenu?
     private var newWindowMenu: NSMenu?
+    private var scratchFilesMenu: NSMenu?
 
     private var globalConfig: PhasmConfig = PhasmConfigLoader.load()
     private var controlServer: ControlSocketServer?
@@ -107,6 +108,9 @@ final class PhasmAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidat
         hasFinishedLaunching = true
         syncAgentControlServer()
         applyAppTheme(currentTheme)
+
+        let openURLs = Set(windowControllers.flatMap { $0.openFileURLs() })
+        ScratchFileStore.pruneExpired(excludingOpenURLs: openURLs)
 
         let launchURLs = pendingOpenURLs + parseCLIURLs()
         pendingOpenURLs.removeAll()
@@ -1048,6 +1052,25 @@ final class PhasmAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidat
         activeWindowController?.formatActiveDocument()
     }
 
+    @objc private func newScratchFile(_ sender: Any?) {
+        ensureActiveWindowController().createAndOpenScratchFile()
+    }
+
+    @objc private func openScratchFileMenuItem(_ sender: NSMenuItem) {
+        guard let url = sender.representedObject as? URL else { return }
+        ensureActiveWindowController().openFileInMainWindow(url)
+    }
+
+    @objc private func revealScratchesInFinder(_ sender: Any?) {
+        let dir = ScratchFileStore.defaultDirectory()
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        NSWorkspace.shared.open(dir)
+    }
+
+    @objc private func toggleMarkdownPreview(_ sender: Any?) {
+        activeWindowController?.toggleMarkdownPreviewInActiveEditor()
+    }
+
     @objc private func toggleLineComment(_ sender: Any?) {
         activeWindowController?.toggleLineCommentInActiveEditor()
     }
@@ -1265,11 +1288,50 @@ final class PhasmAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidat
             .flatMap { $0.isEmpty ? nil : $0 } ?? "Dev"
         let buildVersion = (info?["CFBundleVersion"] as? String)
             .flatMap { $0.isEmpty ? nil : $0 } ?? ""
+        let paragraphStyle = NSMutableParagraphStyle()
+        paragraphStyle.alignment = .center
+        paragraphStyle.lineSpacing = 4
+
+        let credits = NSMutableAttributedString(
+            string: "Native macOS workspace built around CLI AI agents, Ghostty terminal, and built-in Git.\n\n",
+            attributes: [
+                .font: NSFont.systemFont(ofSize: 11, weight: .regular),
+                .foregroundColor: NSColor.secondaryLabelColor,
+                .paragraphStyle: paragraphStyle,
+            ]
+        )
+        let linkFont = NSFont.systemFont(ofSize: 11, weight: .medium)
+        let links: [(title: String, url: String)] = [
+            ("GitHub", "https://github.com/yushman/phasm"),
+            ("Website", "https://yushman.github.io/phasm/"),
+        ]
+        for (index, item) in links.enumerated() {
+            if index > 0 {
+                credits.append(NSAttributedString(
+                    string: "  ·  ",
+                    attributes: [
+                        .font: linkFont,
+                        .foregroundColor: NSColor.tertiaryLabelColor,
+                        .paragraphStyle: paragraphStyle,
+                    ]
+                ))
+            }
+            var attrs: [NSAttributedString.Key: Any] = [
+                .font: linkFont,
+                .paragraphStyle: paragraphStyle,
+            ]
+            if let url = URL(string: item.url) {
+                attrs[.link] = url
+            }
+            credits.append(NSAttributedString(string: item.title, attributes: attrs))
+        }
+
         NSApp.activate(ignoringOtherApps: true)
         NSApp.orderFrontStandardAboutPanel(options: [
             .applicationName: appName,
             .applicationVersion: shortVersion,
             .version: buildVersion,
+            .credits: NSAttributedString(attributedString: credits),
         ])
     }
 
@@ -1341,6 +1403,19 @@ final class PhasmAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidat
         let fileMenuItem = NSMenuItem()
         let fileMenu = NSMenu(title: "File")
         fileMenu.addItem(withTitle: "New File...", action: #selector(newFile(_:)), keyEquivalent: "n")
+        let newScratchItem = fileMenu.addItem(
+            withTitle: "New Scratch File",
+            action: #selector(newScratchFile(_:)),
+            keyEquivalent: "n"
+        )
+        newScratchItem.keyEquivalentModifierMask = [.command, .shift]
+        let scratchFilesItem = NSMenuItem(title: "Scratch Files", action: nil, keyEquivalent: "")
+        let scratchFilesMenu = NSMenu(title: "Scratch Files")
+        scratchFilesMenu.delegate = self
+        self.scratchFilesMenu = scratchFilesMenu
+        populateScratchFilesMenu(scratchFilesMenu)
+        scratchFilesItem.submenu = scratchFilesMenu
+        fileMenu.addItem(scratchFilesItem)
         let newWindowItem = NSMenuItem(title: "New Window", action: nil, keyEquivalent: "")
         let newWindowMenu = NSMenu(title: "New Window")
         newWindowMenu.delegate = self
@@ -1452,6 +1527,12 @@ final class PhasmAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidat
         self.themeMenu = themeMenu
         themeMenuItem.submenu = themeMenu
         viewMenu.addItem(themeMenuItem)
+        let toggleMarkdownPreviewItem = viewMenu.addItem(
+            withTitle: "Toggle Markdown Preview",
+            action: #selector(toggleMarkdownPreview(_:)),
+            keyEquivalent: "v"
+        )
+        toggleMarkdownPreviewItem.keyEquivalentModifierMask = [.command, .shift]
         viewMenu.addItem(.separator())
         viewMenu.addItem(withTitle: "Project Files", action: #selector(openProjectTree(_:)), keyEquivalent: "1")
         viewMenu.addItem(withTitle: "Terminals", action: #selector(toggleTerminalsSidebar(_:)), keyEquivalent: "2")
@@ -1548,6 +1629,11 @@ final class PhasmAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidat
         if menuItem.action == #selector(formatDocument(_:)) {
             return activeWindowController?.canFormatActiveDocument ?? false
         }
+        if menuItem.action == #selector(toggleMarkdownPreview(_:)) {
+            let enabled = activeWindowController?.canToggleMarkdownPreview ?? false
+            menuItem.state = (enabled && activeWindowController?.isMarkdownPreviewActive == true) ? .on : .off
+            return enabled
+        }
         if menuItem.action == #selector(toggleLineComment(_:))
             || menuItem.action == #selector(moveLinesUp(_:))
             || menuItem.action == #selector(moveLinesDown(_:)) {
@@ -1587,6 +1673,37 @@ final class PhasmAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidat
             populateThemeMenu(menu)
         } else if menu === newWindowMenu {
             populateNewWindowMenu(menu)
+        } else if menu === scratchFilesMenu {
+            populateScratchFilesMenu(menu)
+        }
+    }
+
+    private func populateScratchFilesMenu(_ menu: NSMenu) {
+        menu.removeAllItems()
+        let items = ScratchFileStore.listScratchFiles()
+        if items.isEmpty {
+            let emptyItem = NSMenuItem(title: "No Scratch Files", action: nil, keyEquivalent: "")
+            emptyItem.isEnabled = false
+            menu.addItem(emptyItem)
+        } else {
+            for scratch in items {
+                let item = NSMenuItem(
+                    title: scratch.name,
+                    action: #selector(openScratchFileMenuItem(_:)),
+                    keyEquivalent: ""
+                )
+                item.target = self
+                item.representedObject = scratch.url
+                menu.addItem(item)
+            }
+            menu.addItem(.separator())
+            let revealItem = NSMenuItem(
+                title: "Reveal Scratches in Finder",
+                action: #selector(revealScratchesInFinder(_:)),
+                keyEquivalent: ""
+            )
+            revealItem.target = self
+            menu.addItem(revealItem)
         }
     }
 
@@ -1614,9 +1731,8 @@ final class PhasmAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidat
         let openFolderItem = NSMenuItem(
             title: "Open Folder...",
             action: #selector(newWindow(_:)),
-            keyEquivalent: "n"
+            keyEquivalent: ""
         )
-        openFolderItem.keyEquivalentModifierMask = [.command, .shift]
         openFolderItem.target = self
         menu.addItem(openFolderItem)
     }
@@ -2296,6 +2412,38 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         openDroppedURLs([url])
     }
 
+    func createAndOpenScratchFile() {
+        if appState.activeWorkspace == nil {
+            let home = FileManager.default.homeDirectoryForCurrentUser
+            _ = openOrSelectWorkspace(home, openDefaultTreeIfEmpty: false)
+        }
+        do {
+            let url = try ScratchFileStore.createScratchFile()
+            window?.makeKeyAndOrderFront(nil)
+            openFileAndFocusEditor(url)
+        } catch {
+            showAlert(
+                title: "Unable to Create Scratch File",
+                message: error.localizedDescription,
+                style: .warning
+            )
+        }
+    }
+
+    func openFileURLs() -> Set<URL> {
+        var urls = Set<URL>()
+        for workspace in appState.workspaces {
+            for group in workspace.mainPaneRoot.allTabGroups {
+                for tab in group.tabs {
+                    if let fileURL = tab.fileURL {
+                        urls.insert(fileURL.standardizedFileURL)
+                    }
+                }
+            }
+        }
+        return urls
+    }
+
     func promptNewFile() {
         if appState.activeWorkspace == nil {
             let home = FileManager.default.homeDirectoryForCurrentUser
@@ -2628,6 +2776,22 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 
     var canEditActiveDocument: Bool {
         canFormatActiveDocument
+    }
+
+    var canToggleMarkdownPreview: Bool {
+        guard let workspace = appState.activeWorkspace else { return false }
+        return !mainAreaController.isTerminalFirstResponder
+            && mainAreaController.canToggleMarkdownPreview(in: workspace)
+    }
+
+    var isMarkdownPreviewActive: Bool {
+        guard let workspace = appState.activeWorkspace else { return false }
+        return mainAreaController.isMarkdownPreviewActive(in: workspace)
+    }
+
+    func toggleMarkdownPreviewInActiveEditor() {
+        guard let workspace = appState.activeWorkspace, !mainAreaController.isTerminalFirstResponder else { return }
+        mainAreaController.toggleMarkdownPreview(in: workspace)
     }
 
     func toggleLineCommentInActiveEditor() {
@@ -3309,6 +3473,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         toolRail.onNewFile = { [weak self] in
             self?.promptNewFile()
         }
+        toolRail.onNewScratchFile = { [weak self] in
+            self?.createAndOpenScratchFile()
+        }
         toolRail.onOpenWorkspaceFolder = { [weak self] in
             self?.promptOpenProject()
         }
@@ -3497,6 +3664,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         mainAreaController.onNewFile = { [weak self] in
             self?.promptNewFile()
         }
+        mainAreaController.onNewScratchFile = { [weak self] in
+            self?.createAndOpenScratchFile()
+        }
         mainAreaController.onNewTerminal = { [weak self] in
             self?.addTerminalSession()
         }
@@ -3560,6 +3730,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         }
         mainAreaController.onRevealFileInProjectTree = { [weak self] editorTabID, fileURL in
             self?.revealFileInProjectTree(fileURL, fromEditorTabID: editorTabID)
+        }
+        mainAreaController.onOpenFileInBrowser = { [weak self] editorTabID, fileURL in
+            self?.openHTMLFileInBrowser(tabID: editorTabID, fileURL: fileURL)
         }
         mainAreaController.editorPluginActionsProvider = { [weak self] editorTabID, fileURL in
             guard let self else { return [] }
@@ -3699,6 +3872,38 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         }
     }
 
+    private func openHTMLFileInBrowser(tabID: UUID, fileURL: URL) {
+        if let wsIndex = appState.workspaces.firstIndex(where: { $0.mainPaneRoot.tab(withID: tabID) != nil }),
+           let tab = appState.workspaces[wsIndex].mainPaneRoot.tab(withID: tabID),
+           tab.isDirty,
+           let content = mainAreaController.currentText(for: tabID)
+        {
+            do {
+                try writeTabContent(content, to: fileURL, tabID: tabID, workspaceIndex: wsIndex)
+                syncUI()
+            } catch {
+                showAlert(
+                    title: "Unable to Save File",
+                    message: error.localizedDescription,
+                    style: .warning
+                )
+                return
+            }
+        }
+
+        if let probeURL = URL(string: "https://example.com"),
+           let browserURL = NSWorkspace.shared.urlForApplication(toOpen: probeURL)
+        {
+            NSWorkspace.shared.open(
+                [fileURL],
+                withApplicationAt: browserURL,
+                configuration: NSWorkspace.OpenConfiguration()
+            )
+        } else {
+            NSWorkspace.shared.open(fileURL)
+        }
+    }
+
     private func closeTab(groupID: UUID, tabID: UUID) {
         if let workspace = appState.activeWorkspace,
            let tab = workspace.mainPaneRoot.tab(withID: tabID) {
@@ -3708,7 +3913,16 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                     return
                 }
             case .file:
-                if tab.isDirty, let fileURL = tab.fileURL {
+                if let fileURL = tab.fileURL, ScratchFileStore.isScratchFile(fileURL) {
+                    let liveText = mainAreaController.currentText(for: tab.id)
+                    if !ScratchFileStore.deleteIfEmpty(fileURL, content: liveText),
+                       tab.isDirty,
+                       let content = liveText,
+                       let wsIndex = appState.workspaces.firstIndex(where: { $0.id == workspace.id })
+                    {
+                        try? writeTabContent(content, to: fileURL, tabID: tab.id, workspaceIndex: wsIndex)
+                    }
+                } else if tab.isDirty, let fileURL = tab.fileURL {
                     guard confirmCloseDirtyFileTab(
                         workspaceID: workspace.id,
                         tabID: tab.id,
