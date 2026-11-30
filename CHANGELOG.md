@@ -6,6 +6,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.4.7] - 2026-11-30
+
+### Added
+- TextMate syntax highlighting (`ShikiCore`) with 45 built-in languages including Groovy, Gradle, Jenkinsfile, Dockerfile, HCL, Terraform, Kotlin, Scala, Protobuf, GraphQL, Nginx, Nix, and Zig.
+- Filename pattern and shebang (`#!/...`) language auto-detection.
+- Syntax highlighting in unified and side-by-side git diffs.
+
+### Changed
+- Reduced release binary size by replacing embedded Tree-sitter grammars with lightweight TextMate grammars.
+- Updated default dark syntax palette to One Monokai.
+- Updated app icon with clean transparent corners.
+
+### Fixed
+- Focus filename input immediately when opening the New File prompt and focus the editor after file creation.
+
 ## [0.4.6] - 2026-11-30
 
 ### Added

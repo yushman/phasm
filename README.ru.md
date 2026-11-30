@@ -99,7 +99,7 @@ curl -fsSL https://yushman.github.io/phasm/install.sh | bash
 
 ### Ручная установка
 
-1. Скачайте `Phasm-0.4.6-arm64.zip` со страницы [GitHub Releases](../../releases).
+1. Скачайте `Phasm-0.4.7-arm64.zip` со страницы [GitHub Releases](../../releases).
 2. Распакуйте архив и перетащите `Phasm.app` в `/Applications`.
 3. Релизные сборки подписаны ad-hoc подписью. Если при первом запуске macOS Gatekeeper заблокирует приложение, снимите атрибут карантина:
 
