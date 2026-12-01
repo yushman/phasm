@@ -459,6 +459,9 @@ private final class TerminalLeafHost:
             self.handledOpenURLInClick = false
             return handled
         }
+        terminalView.onDetectedExternalURL = { url in
+            NSWorkspace.shared.open(url)
+        }
         terminalView.onDetectedFileLink = { [weak self] link in
             guard let self, let resolved = self.resolveExistingLink(link) else { return false }
             self.onOpenFileLink?(resolved, link.line, link.column)
@@ -529,16 +532,14 @@ private final class TerminalLeafHost:
             }
         }
 
-        if let link = TerminalLinkDetector.detectLinks(in: url).first,
-           let resolved = resolveExistingLink(link) {
-            onOpenFileLink?(resolved, link.line, link.column)
+        if let externalURL = TerminalLinkDetector.parseExternalURL(url) {
+            NSWorkspace.shared.open(externalURL)
             return
         }
 
-        if let webURL = URL(string: url),
-           let scheme = webURL.scheme?.lowercased(),
-           scheme == "http" || scheme == "https" {
-            NSWorkspace.shared.open(webURL)
+        if let link = TerminalLinkDetector.detectLinks(in: url).first,
+           let resolved = resolveExistingLink(link) {
+            onOpenFileLink?(resolved, link.line, link.column)
             return
         }
 
@@ -566,6 +567,7 @@ final class PhasmTerminalSurfaceView: AppTerminalView {
     var gridMetrics: TerminalGridMetrics?
     var onPrepareCmdClick: (() -> Void)?
     var consumeHandledOpenURL: (() -> Bool)?
+    var onDetectedExternalURL: ((URL) -> Bool)?
     var onDetectedFileLink: ((TerminalFileLink) -> Bool)?
     private var suppressNextMouseUp = false
 
@@ -641,6 +643,10 @@ final class PhasmTerminalSurfaceView: AppTerminalView {
             line.removeLast()
         }
         guard !line.isEmpty else { return false }
+
+        if let externalURL = TerminalLinkDetector.detectExternalURL(in: line, atColumn: Int(column)) {
+            return onDetectedExternalURL?(externalURL) ?? false
+        }
 
         if let link = TerminalLinkDetector.detectLink(in: line, aroundColumn: Int(column))
             ?? TerminalLinkDetector.detectBarePath(in: line, atColumn: Int(column)) {

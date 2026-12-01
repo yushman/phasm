@@ -53,6 +53,129 @@ public struct TerminalFileLink: Sendable, Equatable {
 }
 
 public enum TerminalLinkDetector {
+    private static let rejectedExternalSchemes: Set<String> = [
+        "file", "javascript", "data", "blob", "about",
+    ]
+
+    public static func parseExternalURL(_ raw: String) -> URL? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+
+        if let schemeSeparator = trimmed.range(of: "://") {
+            let scheme = trimmed[..<schemeSeparator.lowerBound].lowercased()
+            guard scheme.wholeMatch(of: /[a-z][a-z0-9+.-]*/) != nil else { return nil }
+            guard !rejectedExternalSchemes.contains(scheme) else { return nil }
+
+            let remainder = trimmed[schemeSeparator.upperBound...]
+            guard !remainder.isEmpty else { return nil }
+
+            guard let url = URL(string: trimmed) ?? URL(string: trimmed, encodingInvalidCharacters: true) else {
+                return nil
+            }
+            guard url.scheme?.lowercased() == scheme else { return nil }
+
+            let hasHost = !(url.host(percentEncoded: false) ?? "").isEmpty
+            let hasPath = !url.path.isEmpty && url.path != "/"
+            guard hasHost || hasPath else { return nil }
+            return url
+        }
+
+        if let colonIndex = trimmed.firstIndex(of: ":") {
+            let scheme = trimmed[..<colonIndex].lowercased()
+            guard scheme == "mailto" || scheme == "tel" else { return nil }
+            let remainder = trimmed[trimmed.index(after: colonIndex)...]
+            guard !remainder.isEmpty else { return nil }
+
+            guard let url = URL(string: trimmed) ?? URL(string: trimmed, encodingInvalidCharacters: true) else {
+                return nil
+            }
+            guard url.scheme?.lowercased() == scheme else { return nil }
+            return url
+        }
+
+        return nil
+    }
+
+    public static func detectExternalURL(in line: String, atColumn column: Int) -> URL? {
+        guard !line.isEmpty, column >= 0, column < line.count else { return nil }
+
+        let clickIndex = line.index(line.startIndex, offsetBy: column)
+        guard !line[clickIndex].isWhitespace else { return nil }
+
+        var tokenStart = clickIndex
+        while tokenStart > line.startIndex {
+            let prev = line.index(before: tokenStart)
+            if line[prev].isWhitespace {
+                break
+            }
+            tokenStart = prev
+        }
+
+        var tokenEnd = line.index(after: clickIndex)
+        while tokenEnd < line.endIndex && !line[tokenEnd].isWhitespace {
+            tokenEnd = line.index(after: tokenEnd)
+        }
+
+        if let mdSeparator = line[tokenStart..<tokenEnd].range(of: "]("),
+           clickIndex >= mdSeparator.upperBound {
+            tokenStart = mdSeparator.upperBound
+        }
+
+        let leadingTrimChars: Set<Character> = [
+            "\"", "'", "`", "<", ">", "[", "]", "{", "}", "(", ")", "│", "┃", "|",
+        ]
+        let trailingTrimChars: Set<Character> = [
+            "\"", "'", "`", "<", ">", "[", "{", "(", "│", "┃", "|", ".", ",", ";", ":", "!", "?",
+        ]
+
+        var start = tokenStart
+        var end = tokenEnd
+        while start < end && leadingTrimChars.contains(line[start]) {
+            start = line.index(after: start)
+        }
+
+        while end > start {
+            let lastChar = line[line.index(before: end)]
+            if trailingTrimChars.contains(lastChar) {
+                end = line.index(before: end)
+                continue
+            }
+            if lastChar == ")" && hasUnbalancedClosing(in: line[start..<end], open: "(", close: ")") {
+                end = line.index(before: end)
+                continue
+            }
+            if lastChar == "]" && hasUnbalancedClosing(in: line[start..<end], open: "[", close: "]") {
+                end = line.index(before: end)
+                continue
+            }
+            if lastChar == "}" && hasUnbalancedClosing(in: line[start..<end], open: "{", close: "}") {
+                end = line.index(before: end)
+                continue
+            }
+            break
+        }
+
+        guard start < end else { return nil }
+        return parseExternalURL(String(line[start..<end]))
+    }
+
+    private static func hasUnbalancedClosing(
+        in slice: Substring,
+        open: Character,
+        close: Character
+    ) -> Bool {
+        var openCount = 0
+        var closeCount = 0
+        for ch in slice {
+            if ch == open {
+                openCount += 1
+            } else if ch == close {
+                closeCount += 1
+            }
+        }
+        return closeCount > openCount
+    }
+
     public static func detectLinks(in line: String) -> [TerminalFileLink] {
         let linkRegex = /((?:\/|\.\.?\/)?[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*\.[A-Za-z0-9]{1,16}):(\d+)(?::(\d+))?/
         var results: [TerminalFileLink] = []

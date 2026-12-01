@@ -999,6 +999,113 @@ struct PhasmCoreTests {
         #expect(TerminalLinkDetector.parseFileURL("https://example.com/a.swift:1") == nil)
     }
 
+    @Test("TerminalLinkDetector parses external HTTP/HTTPS URLs and deeplinks")
+    func terminalLinkDetectorParsesExternalURLs() {
+        #expect(TerminalLinkDetector.parseExternalURL("https://example.com/path")?.absoluteString == "https://example.com/path")
+        #expect(TerminalLinkDetector.parseExternalURL("http://localhost:3000/path?a=1#frag")?.absoluteString == "http://localhost:3000/path?a=1#frag")
+        #expect(TerminalLinkDetector.parseExternalURL("slack://open?team=T1")?.absoluteString == "slack://open?team=T1")
+        #expect(TerminalLinkDetector.parseExternalURL("vscode://file/tmp/a.swift:10")?.absoluteString == "vscode://file/tmp/a.swift:10")
+        #expect(TerminalLinkDetector.parseExternalURL("cursor://file/Users/dev/app.swift:42")?.absoluteString == "cursor://file/Users/dev/app.swift:42")
+        #expect(TerminalLinkDetector.parseExternalURL("antigravity://workspace/open")?.absoluteString == "antigravity://workspace/open")
+        #expect(TerminalLinkDetector.parseExternalURL("mailto:test@example.com")?.absoluteString == "mailto:test@example.com")
+        #expect(TerminalLinkDetector.parseExternalURL("tel:+15551234567")?.absoluteString == "tel:+15551234567")
+        #expect(TerminalLinkDetector.parseExternalURL("https://example.com/путь") != nil)
+
+        #expect(TerminalLinkDetector.parseExternalURL("file:///tmp/a") == nil)
+        #expect(TerminalLinkDetector.parseExternalURL("javascript:alert(1)") == nil)
+        #expect(TerminalLinkDetector.parseExternalURL("data:text/html,hi") == nil)
+        #expect(TerminalLinkDetector.parseExternalURL("blob:https://example.com/123") == nil)
+        #expect(TerminalLinkDetector.parseExternalURL("about:blank") == nil)
+        #expect(TerminalLinkDetector.parseExternalURL("foo://") == nil)
+        #expect(TerminalLinkDetector.parseExternalURL("foo:///") == nil)
+        #expect(TerminalLinkDetector.parseExternalURL("mailto:") == nil)
+        #expect(TerminalLinkDetector.parseExternalURL("Sources/App.swift:10") == nil)
+    }
+
+    @Test("TerminalLinkDetector detects external URLs and deeplinks at column")
+    func terminalLinkDetectorDetectsExternalURLs() throws {
+        func col(_ text: String, _ needle: String) -> Int {
+            text.distance(from: text.startIndex, to: text.range(of: needle)!.lowerBound)
+        }
+
+        let webLine = "Open http://localhost:3000/path?a=1#frag or https://example.com/page now"
+        #expect(
+            TerminalLinkDetector.detectExternalURL(in: webLine, atColumn: col(webLine, "localhost"))?.absoluteString
+                == "http://localhost:3000/path?a=1#frag"
+        )
+        #expect(
+            TerminalLinkDetector.detectExternalURL(in: webLine, atColumn: col(webLine, "example.com"))?.absoluteString
+                == "https://example.com/page"
+        )
+        #expect(TerminalLinkDetector.detectExternalURL(in: webLine, atColumn: 1) == nil)
+        #expect(TerminalLinkDetector.detectExternalURL(in: webLine, atColumn: -1) == nil)
+        #expect(TerminalLinkDetector.detectExternalURL(in: webLine, atColumn: webLine.count) == nil)
+
+        let deeplinkLine = "slack://open?team=T1 vscode://file/tmp/a.swift:10 cursor://file/tmp/b.swift antigravity://open/1 mailto:test@example.com"
+        #expect(
+            TerminalLinkDetector.detectExternalURL(in: deeplinkLine, atColumn: col(deeplinkLine, "slack://"))?.absoluteString
+                == "slack://open?team=T1"
+        )
+        #expect(
+            TerminalLinkDetector.detectExternalURL(in: deeplinkLine, atColumn: col(deeplinkLine, "vscode://"))?.absoluteString
+                == "vscode://file/tmp/a.swift:10"
+        )
+        #expect(
+            TerminalLinkDetector.detectExternalURL(in: deeplinkLine, atColumn: col(deeplinkLine, "cursor://"))?.absoluteString
+                == "cursor://file/tmp/b.swift"
+        )
+        #expect(
+            TerminalLinkDetector.detectExternalURL(in: deeplinkLine, atColumn: col(deeplinkLine, "antigravity://"))?.absoluteString
+                == "antigravity://open/1"
+        )
+        #expect(
+            TerminalLinkDetector.detectExternalURL(in: deeplinkLine, atColumn: col(deeplinkLine, "mailto:"))?.absoluteString
+                == "mailto:test@example.com"
+        )
+
+        let wrappedLine = "See (https://example.com/a), <https://example.com>, \"https://example.com.\""
+        #expect(
+            TerminalLinkDetector.detectExternalURL(in: wrappedLine, atColumn: col(wrappedLine, "example.com/a"))?.absoluteString
+                == "https://example.com/a"
+        )
+        #expect(
+            TerminalLinkDetector.detectExternalURL(in: wrappedLine, atColumn: col(wrappedLine, "<https://"))?.absoluteString
+                == "https://example.com"
+        )
+        #expect(
+            TerminalLinkDetector.detectExternalURL(in: wrappedLine, atColumn: col(wrappedLine, "\"https://"))?.absoluteString
+                == "https://example.com"
+        )
+
+        let mdLine = "Read [docs](https://example.com/path) today"
+        #expect(
+            TerminalLinkDetector.detectExternalURL(in: mdLine, atColumn: col(mdLine, "https://"))?.absoluteString
+                == "https://example.com/path"
+        )
+        #expect(TerminalLinkDetector.detectExternalURL(in: mdLine, atColumn: col(mdLine, "docs")) == nil)
+
+        let wikiURL = "https://en.wikipedia.org/wiki/Swift_(programming_language)"
+        let wikiLine = "Ref (\(wikiURL)) and [Swift](\(wikiURL))"
+        #expect(
+            TerminalLinkDetector.detectExternalURL(in: wikiLine, atColumn: col(wikiLine, "en.wikipedia.org"))?.absoluteString
+                == wikiURL
+        )
+        let secondWikiStart = wikiLine.distance(
+            from: wikiLine.startIndex,
+            to: wikiLine.range(of: "[Swift](")!.upperBound
+        )
+        #expect(
+            TerminalLinkDetector.detectExternalURL(in: wikiLine, atColumn: secondWikiStart + 4)?.absoluteString
+                == wikiURL
+        )
+
+        let rejectedLine = "file:///tmp/a javascript:alert(1) data:text/html,hi Sources/App.swift:10"
+        #expect(TerminalLinkDetector.detectExternalURL(in: rejectedLine, atColumn: col(rejectedLine, "file://")) == nil)
+        #expect(TerminalLinkDetector.detectExternalURL(in: rejectedLine, atColumn: col(rejectedLine, "javascript:")) == nil)
+        #expect(TerminalLinkDetector.detectExternalURL(in: rejectedLine, atColumn: col(rejectedLine, "data:")) == nil)
+        #expect(TerminalLinkDetector.detectExternalURL(in: rejectedLine, atColumn: col(rejectedLine, "Sources/")) == nil)
+    }
+
     @Test("PhasmConfigLoader provides default agents and overrides or extends via [[agents]]")
     func phasmConfigLoaderAgentsParsing() {
         let defaults = PhasmConfig()
