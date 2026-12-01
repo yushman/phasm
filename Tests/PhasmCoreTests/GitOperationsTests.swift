@@ -571,4 +571,165 @@ struct GitOperationsTests {
         let remoteHead = try runGit(["rev-parse", "refs/heads/main"], in: bareRemote).trimmingCharacters(in: .whitespacesAndNewlines)
         #expect(localHead == remoteHead)
     }
+
+    @Test("createBranch from base, updateBranch fast-forwards non-current and current branch, renameBranch, and deleteBranch")
+    func branchSubmenuOperations() async throws {
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let bareRemote = root.appendingPathComponent("remote.git", isDirectory: true)
+        let repoA = root.appendingPathComponent("repo-a", isDirectory: true)
+        let repoB = root.appendingPathComponent("repo-b", isDirectory: true)
+        try FileManager.default.createDirectory(at: bareRemote, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: repoA, withIntermediateDirectories: true)
+
+        try runGit(["init", "--bare", "-b", "main"], in: bareRemote)
+        try initRepo(at: repoA, withInitialCommit: true)
+        try runGit(["remote", "add", "origin", bareRemote.path], in: repoA)
+        try await service.push(in: repoA)
+
+        // Clone into repoB and create a feature branch with its own commit
+        try runGit(["clone", bareRemote.path, repoB.path], in: root)
+        try runGit(["config", "user.name", "Phasm Test"], in: repoB)
+        try runGit(["config", "user.email", "test@phasm.local"], in: repoB)
+
+        let baseMainSHA = try runGit(["rev-parse", "main"], in: repoB).trimmingCharacters(in: .whitespacesAndNewlines)
+        try await service.createBranch(in: repoB, name: "feature/a")
+        try "feature-a\n".write(to: repoB.appendingPathComponent("a.txt"), atomically: true, encoding: .utf8)
+        try await service.stageAll(in: repoB)
+        try await service.commit(in: repoB, message: "feature a commit")
+
+        // 1. createBranch(from:) while on feature/a creates branch from main, not HEAD
+        try await service.createBranch(in: repoB, name: "feature/from-main", from: "main")
+        let fromMainStatus = try await service.status(in: repoB)
+        #expect(fromMainStatus.branch.head == "feature/from-main")
+        let fromMainSHA = try runGit(["rev-parse", "HEAD"], in: repoB).trimmingCharacters(in: .whitespacesAndNewlines)
+        #expect(fromMainSHA == baseMainSHA)
+
+        // Validation rejects leading-dash base branch
+        await #expect(throws: GitServiceError.invalidOutput("Invalid branch name: --bad")) {
+            try await service.createBranch(in: repoB, name: "ok-name", from: "--bad")
+        }
+
+        // 2. Push a new commit to main from repoA, then updateBranch("main") in repoB without checking out main
+        try "updated-main\n".write(to: repoA.appendingPathComponent("README.md"), atomically: true, encoding: .utf8)
+        try await service.stageAll(in: repoA)
+        try await service.commit(in: repoA, message: "main advance 1")
+        try await service.push(in: repoA)
+        let newMainSHA = try runGit(["rev-parse", "HEAD"], in: repoA).trimmingCharacters(in: .whitespacesAndNewlines)
+
+        try await service.updateBranch(in: repoB, name: "main")
+        let repoBHeadAfterUpdate = try await service.status(in: repoB).branch.head
+        #expect(repoBHeadAfterUpdate == "feature/from-main")
+        let repoBMainSHA = try runGit(["rev-parse", "main"], in: repoB).trimmingCharacters(in: .whitespacesAndNewlines)
+        #expect(repoBMainSHA == newMainSHA)
+
+        // Missing upstream throws clear invalidOutput error
+        await #expect(throws: GitServiceError.invalidOutput("Branch 'feature/a' has no upstream configured.")) {
+            try await service.updateBranch(in: repoB, name: "feature/a")
+        }
+
+        // Current branch updateBranch fast-forwards via pull --ff-only
+        try await service.switchBranch(in: repoB, name: "main")
+        try "updated-main-2\n".write(to: repoA.appendingPathComponent("README.md"), atomically: true, encoding: .utf8)
+        try await service.stageAll(in: repoA)
+        try await service.commit(in: repoA, message: "main advance 2")
+        try await service.push(in: repoA)
+        let newerMainSHA = try runGit(["rev-parse", "HEAD"], in: repoA).trimmingCharacters(in: .whitespacesAndNewlines)
+
+        try await service.updateBranch(in: repoB, name: "main")
+        let repoBMainAfterPull = try runGit(["rev-parse", "main"], in: repoB).trimmingCharacters(in: .whitespacesAndNewlines)
+        #expect(repoBMainAfterPull == newerMainSHA)
+
+        // 3. renameBranch renames a non-current branch and validates names
+        await #expect(throws: GitServiceError.invalidOutput("Invalid branch name: -bad")) {
+            try await service.renameBranch(in: repoB, from: "feature/from-main", to: "-bad")
+        }
+        try await service.renameBranch(in: repoB, from: "feature/from-main", to: "feature/renamed")
+        var branches = try await service.branches(in: repoB)
+        #expect(!branches.contains("feature/from-main"))
+        #expect(branches.contains("feature/renamed"))
+
+        // 4. deleteBranch deletes a merged non-current branch, rejects unmerged with git error, and validates names
+        await #expect(throws: GitServiceError.invalidOutput("Branch name cannot be empty.")) {
+            try await service.deleteBranch(in: repoB, name: "  ")
+        }
+        try await service.deleteBranch(in: repoB, name: "feature/renamed")
+        branches = try await service.branches(in: repoB)
+        #expect(!branches.contains("feature/renamed"))
+
+        // Unmerged branch fails with commandFailed (git branch -d, no silent -D)
+        await #expect(throws: GitServiceError.self) {
+            try await service.deleteBranch(in: repoB, name: "feature/a")
+        }
+        branches = try await service.branches(in: repoB)
+        #expect(branches.contains("feature/a"))
+    }
+
+    @Test("GitFileTreeBuilder filters paths case-insensitively and compacts single-child directories with collapse support")
+    func fileTreeBuilderFilterCompactAndCollapse() {
+        let entries: [GitStatusEntry] = [
+            GitStatusEntry(path: "Sources/PhasmApp/LeftSidebarViewController.swift", unstagedStatus: .modified),
+            GitStatusEntry(path: "Sources/PhasmApp/AppMain.swift", unstagedStatus: .modified),
+            GitStatusEntry(path: "Sources/PhasmCore/Git/GitService.swift", unstagedStatus: .modified),
+            GitStatusEntry(path: "README.md", unstagedStatus: .modified),
+        ]
+
+        // Filter is case-insensitive and ignores whitespace-only queries
+        #expect(GitFileTreeBuilder.filter(entries, query: "   ").count == 4)
+        let filtered = GitFileTreeBuilder.filter(entries, query: "phasmcore")
+        #expect(filtered.map(\.path) == ["Sources/PhasmCore/Git/GitService.swift"])
+
+        // Compact single-child chain when only one nested branch exists
+        let compactedFiltered = GitFileTreeBuilder.buildRows(from: filtered, sectionKey: "changes")
+        #expect(compactedFiltered == [
+            .directory(
+                key: "changes::Sources/PhasmCore/Git",
+                displayName: "Sources/PhasmCore/Git",
+                fullPath: "Sources/PhasmCore/Git",
+                depth: 0,
+                fileCount: 1,
+                isCollapsed: false
+            ),
+            .file(
+                entry: entries[2],
+                displayName: "GitService.swift",
+                depth: 1
+            ),
+        ])
+
+        // Full tree: Sources has two children (PhasmApp and PhasmCore/Git), plus root-level README.md
+        let expanded = GitFileTreeBuilder.buildRows(from: entries, sectionKey: "changes")
+        #expect(expanded == [
+            .directory(key: "changes::Sources", displayName: "Sources", fullPath: "Sources", depth: 0, fileCount: 3, isCollapsed: false),
+            .directory(key: "changes::Sources/PhasmApp", displayName: "PhasmApp", fullPath: "Sources/PhasmApp", depth: 1, fileCount: 2, isCollapsed: false),
+            .file(entry: entries[1], displayName: "AppMain.swift", depth: 2),
+            .file(entry: entries[0], displayName: "LeftSidebarViewController.swift", depth: 2),
+            .directory(key: "changes::Sources/PhasmCore/Git", displayName: "PhasmCore/Git", fullPath: "Sources/PhasmCore/Git", depth: 1, fileCount: 1, isCollapsed: false),
+            .file(entry: entries[2], displayName: "GitService.swift", depth: 2),
+            .file(entry: entries[3], displayName: "README.md", depth: 0),
+        ])
+
+        // Collapsing Sources/PhasmApp hides its children while keeping sibling PhasmCore/Git expanded
+        let collapsed = GitFileTreeBuilder.buildRows(
+            from: entries,
+            sectionKey: "changes",
+            collapsedDirectoryKeys: ["changes::Sources/PhasmApp"]
+        )
+        #expect(collapsed == [
+            .directory(key: "changes::Sources", displayName: "Sources", fullPath: "Sources", depth: 0, fileCount: 3, isCollapsed: false),
+            .directory(key: "changes::Sources/PhasmApp", displayName: "PhasmApp", fullPath: "Sources/PhasmApp", depth: 1, fileCount: 2, isCollapsed: true),
+            .directory(key: "changes::Sources/PhasmCore/Git", displayName: "PhasmCore/Git", fullPath: "Sources/PhasmCore/Git", depth: 1, fileCount: 1, isCollapsed: false),
+            .file(entry: entries[2], displayName: "GitService.swift", depth: 2),
+            .file(entry: entries[3], displayName: "README.md", depth: 0),
+        ])
+
+        // Collapse keys are scoped per sectionKey
+        let stagedRows = GitFileTreeBuilder.buildRows(
+            from: entries,
+            sectionKey: "staged",
+            collapsedDirectoryKeys: ["changes::Sources/PhasmApp"]
+        )
+        #expect(stagedRows.contains(.file(entry: entries[0], displayName: "LeftSidebarViewController.swift", depth: 2)))
+    }
 }

@@ -3707,6 +3707,22 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         leftController.onNewBranch = { [weak self] in
             self?.promptNewBranch()
         }
+        leftController.onNewBranchFrom = { [weak self] baseBranch in
+            self?.promptNewBranch(from: baseBranch)
+        }
+        leftController.onUpdateBranch = { [weak self] branch in
+            self?.runGitMutation(failureTitle: "Update Branch Failed", isRemote: true) { repoURL, service in
+                try await service.updateBranch(in: repoURL, name: branch)
+            }
+        }
+        leftController.onRenameBranch = { [weak self] branch in
+            self?.promptRenameBranch(branch)
+        }
+        leftController.onDeleteBranch = { [weak self] branch in
+            self?.runGitMutation(failureTitle: "Delete Branch Failed") { repoURL, service in
+                try await service.deleteBranch(in: repoURL, name: branch)
+            }
+        }
         leftController.onFetch = { [weak self] in
             self?.gitFetch()
         }
@@ -4325,19 +4341,36 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         }
     }
 
-    func promptNewBranch() {
+    func promptNewBranch(from baseBranch: String? = nil) {
         guard let workspace = appState.activeWorkspace, gitStatuses[workspace.id] != nil else { return }
-        let currentBranch = gitStatuses[workspace.id]?.branch.head
+        let effectiveBase = baseBranch ?? gitStatuses[workspace.id]?.branch.head
         guard let name = PhasmNamePrompt.run(
             title: "New Branch",
-            subtitle: currentBranch.map { "From \($0)" },
+            subtitle: effectiveBase.map { "From \($0)" },
             placeholder: "feature/my-branch",
             confirmTitle: "Create",
             relativeTo: window
         ) else { return }
 
         runGitMutation(failureTitle: "Create Branch Failed") { repoURL, service in
-            try await service.createBranch(in: repoURL, name: name)
+            try await service.createBranch(in: repoURL, name: name, from: baseBranch)
+        }
+    }
+
+    func promptRenameBranch(_ oldName: String) {
+        guard let workspace = appState.activeWorkspace, gitStatuses[workspace.id] != nil else { return }
+        guard let newName = PhasmNamePrompt.run(
+            title: "Rename Branch",
+            subtitle: "Current: \(oldName)",
+            placeholder: "new-branch-name",
+            confirmTitle: "Rename",
+            initialValue: oldName,
+            relativeTo: window
+        ) else { return }
+        guard newName != oldName else { return }
+
+        runGitMutation(failureTitle: "Rename Branch Failed") { repoURL, service in
+            try await service.renameBranch(in: repoURL, from: oldName, to: newName)
         }
     }
 

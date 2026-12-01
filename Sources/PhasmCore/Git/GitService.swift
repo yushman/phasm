@@ -225,9 +225,47 @@ public actor GitService {
         _ = try await runGit(["switch", validated], in: repoURL, logOutput: true)
     }
 
-    public func createBranch(in repoURL: URL, name: String) async throws {
+    public func createBranch(in repoURL: URL, name: String, from baseBranch: String? = nil) async throws {
         let validated = try validateBranchName(name)
-        _ = try await runGit(["switch", "-c", validated], in: repoURL, logOutput: true)
+        var args = ["switch", "-c", validated]
+        if let baseBranch {
+            args.append(try validateBranchName(baseBranch))
+        }
+        _ = try await runGit(args, in: repoURL, logOutput: true)
+    }
+
+    public func updateBranch(in repoURL: URL, name: String) async throws {
+        let validated = try validateBranchName(name)
+        let currentBranch = (try? await runGit(["rev-parse", "--abbrev-ref", "HEAD"], in: repoURL))?
+            .stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+        if currentBranch == validated {
+            _ = try await runGit(["pull", "--ff-only"], in: repoURL, logOutput: true)
+            return
+        }
+
+        let remote = (try? await runGit(["config", "--get", "branch.\(validated).remote"], in: repoURL))?
+            .stdout.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let mergeRef = (try? await runGit(["config", "--get", "branch.\(validated).merge"], in: repoURL))?
+            .stdout.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !remote.isEmpty, !mergeRef.isEmpty else {
+            throw GitServiceError.invalidOutput("Branch '\(validated)' has no upstream configured.")
+        }
+
+        let remoteBranch = mergeRef.hasPrefix("refs/heads/")
+            ? String(mergeRef.dropFirst("refs/heads/".count))
+            : mergeRef
+        _ = try await runGit(["fetch", remote, "\(remoteBranch):\(validated)"], in: repoURL, logOutput: true)
+    }
+
+    public func renameBranch(in repoURL: URL, from oldName: String, to newName: String) async throws {
+        let validatedOld = try validateBranchName(oldName)
+        let validatedNew = try validateBranchName(newName)
+        _ = try await runGit(["branch", "-m", validatedOld, validatedNew], in: repoURL, logOutput: true)
+    }
+
+    public func deleteBranch(in repoURL: URL, name: String) async throws {
+        let validated = try validateBranchName(name)
+        _ = try await runGit(["branch", "-d", validated], in: repoURL, logOutput: true)
     }
 
     public func stashList(in repoURL: URL) async throws -> [GitStashEntry] {
