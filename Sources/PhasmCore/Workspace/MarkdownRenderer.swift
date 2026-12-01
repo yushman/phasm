@@ -119,6 +119,11 @@ public enum MarkdownRenderer {
           display: block;
           overflow-x: auto;
         }
+        table:has(td[width]), table:has(th[width]) {
+          display: table;
+          width: 100%;
+          table-layout: fixed;
+        }
         th, td {
           border: 1px solid \(border);
           padding: 7px 12px;
@@ -131,6 +136,10 @@ public enum MarkdownRenderer {
         tbody tr:nth-child(even) {
           background: \(tableStripe);
         }
+        [align="left"] { text-align: left; }
+        [align="center"] { text-align: center; }
+        [align="right"] { text-align: right; }
+        [align="justify"] { text-align: justify; }
         img {
           max-width: 100%;
           height: auto;
@@ -274,6 +283,57 @@ public enum MarkdownRenderer {
                 continue
             }
 
+            // HTML comment block
+            if trimmed.hasPrefix("<!--") {
+                if let closeRange = trimmed.range(of: "-->") {
+                    let after = String(trimmed[closeRange.upperBound...]).trimmingCharacters(in: .whitespaces)
+                    i += 1
+                    if !after.isEmpty {
+                        html.append(sanitizeHTMLBlock(after))
+                    }
+                } else {
+                    i += 1
+                    while i < lines.count {
+                        if let closeRange = lines[i].range(of: "-->") {
+                            let after = String(lines[i][closeRange.upperBound...]).trimmingCharacters(in: .whitespaces)
+                            i += 1
+                            if !after.isEmpty {
+                                html.append(sanitizeHTMLBlock(after))
+                            }
+                            break
+                        }
+                        i += 1
+                    }
+                }
+                continue
+            }
+
+            // Safe HTML block
+            if let rootTag = leadingSafeBlockTag(line) {
+                if rootTag.isClosing || rootTag.isSelfClosing || voidHTMLTags.contains(rootTag.name) {
+                    html.append(sanitizeHTMLBlock(line))
+                    i += 1
+                    continue
+                }
+
+                var blockLines: [String] = []
+                var depth = 0
+                while i < lines.count {
+                    let current = lines[i]
+                    if !blockLines.isEmpty && current.trimmingCharacters(in: .whitespaces).isEmpty {
+                        break
+                    }
+                    blockLines.append(current)
+                    depth += tagDepthDelta(in: current, tagName: rootTag.name)
+                    i += 1
+                    if depth <= 0 {
+                        break
+                    }
+                }
+                html.append(sanitizeHTMLBlock(blockLines.joined(separator: "\n")))
+                continue
+            }
+
             // Paragraph
             var paragraphLines: [String] = []
             while i < lines.count {
@@ -301,6 +361,8 @@ public enum MarkdownRenderer {
         if isHorizontalRule(line) { return true }
         if isBlockquoteLine(line) { return true }
         if parseListItem(line) != nil { return true }
+        if line.trimmingCharacters(in: .whitespaces).hasPrefix("<!--") { return true }
+        if leadingSafeBlockTag(line) != nil { return true }
         if index + 1 < lines.count,
            parseTableDelimiterRow(lines[index + 1]) != nil,
            parseTableRow(line) != nil
@@ -582,6 +644,26 @@ public enum MarkdownRenderer {
                 continue
             }
 
+            // Inline HTML comment: <!-- ... -->
+            if ch == "<", let commentEnd = parseHTMLCommentEnd(chars, from: i) {
+                i = commentEnd
+                continue
+            }
+
+            // Safe inline HTML tag
+            if ch == "<", let tag = parseHTMLTag(chars, from: i), safeInlineTags.contains(tag.name) {
+                result.append(renderSanitizedTag(tag))
+                i = tag.nextIndex
+                continue
+            }
+
+            // Valid HTML entity
+            if ch == "&", let entityEnd = parseHTMLEntity(chars, from: i) {
+                result.append(String(chars[i..<entityEnd]))
+                i = entityEnd
+                continue
+            }
+
             // Strikethrough: ~~text~~
             if ch == "~", i + 1 < count, chars[i + 1] == "~",
                let close = findClosingDelimiter(chars, from: i + 2, delimiter: ["~", "~"], wordBoundary: false)
@@ -778,6 +860,534 @@ public enum MarkdownRenderer {
             return trimmed
         }
         return nil
+    }
+
+    // MARK: - HTML Sanitization
+
+    private static let safeBlockTags: Set<String> = [
+        "p", "div", "h1", "h2", "h3", "h4", "h5", "h6",
+        "table", "thead", "tbody", "tfoot", "tr", "th", "td",
+        "ul", "ol", "li", "blockquote", "details", "summary",
+        "figure", "figcaption", "picture", "center",
+        "dl", "dt", "dd", "hr", "pre"
+    ]
+
+    private static let safeInlineTags: Set<String> = [
+        "a", "img", "br", "code", "sub", "sup",
+        "strong", "b", "em", "i", "del", "s", "u",
+        "kbd", "span", "mark", "abbr", "small", "wbr",
+        "source", "picture"
+    ]
+
+    private static let safeAllTags: Set<String> = safeBlockTags.union(safeInlineTags)
+    private static let voidHTMLTags: Set<String> = ["img", "br", "hr", "wbr", "source"]
+    private static let allowedAlignValues: Set<String> = ["left", "center", "right", "justify"]
+    private static let allowedValignValues: Set<String> = ["top", "middle", "bottom", "baseline"]
+    private static let allowedDirValues: Set<String> = ["ltr", "rtl", "auto"]
+    private static let allowedOLTypes: Set<String> = ["1", "a", "A", "i", "I"]
+    private static let tableCellAndRowTags: Set<String> = ["table", "tr", "th", "td"]
+
+    private struct HTMLAttribute {
+        let name: String
+        let value: String?
+    }
+
+    private struct ParsedHTMLTag {
+        let name: String
+        let isClosing: Bool
+        let isSelfClosing: Bool
+        let attributes: [HTMLAttribute]
+        let nextIndex: Int
+    }
+
+    private static func leadingSafeBlockTag(_ line: String) -> ParsedHTMLTag? {
+        let trimmed = line.trimmingCharacters(in: .whitespaces)
+        guard trimmed.hasPrefix("<") else { return nil }
+        let chars = Array(trimmed)
+        guard let tag = parseHTMLTag(chars, from: 0), safeBlockTags.contains(tag.name) else {
+            return nil
+        }
+        return tag
+    }
+
+    private static func tagDepthDelta(in line: String, tagName: String) -> Int {
+        let chars = Array(line)
+        var i = 0
+        var delta = 0
+        while i < chars.count {
+            if chars[i] == "<" {
+                if let commentEnd = parseHTMLCommentEnd(chars, from: i) {
+                    i = commentEnd
+                    continue
+                }
+                if let tag = parseHTMLTag(chars, from: i) {
+                    if tag.name == tagName {
+                        if tag.isClosing {
+                            delta -= 1
+                        } else if !tag.isSelfClosing && !voidHTMLTags.contains(tag.name) {
+                            delta += 1
+                        }
+                    }
+                    i = tag.nextIndex
+                    continue
+                }
+            }
+            i += 1
+        }
+        return delta
+    }
+
+    private static func sanitizeHTMLBlock(_ rawHTML: String) -> String {
+        let chars = Array(rawHTML)
+        let count = chars.count
+        var result = ""
+        result.reserveCapacity(count)
+        var i = 0
+
+        while i < count {
+            let ch = chars[i]
+
+            if ch == "<" {
+                if let commentEnd = parseHTMLCommentEnd(chars, from: i) {
+                    i = commentEnd
+                    continue
+                }
+                if let tag = parseHTMLTag(chars, from: i), safeAllTags.contains(tag.name) {
+                    result.append(renderSanitizedTag(tag))
+                    i = tag.nextIndex
+                    continue
+                }
+                result.append("&lt;")
+                i += 1
+                continue
+            }
+
+            if ch == "&" {
+                if let entityEnd = parseHTMLEntity(chars, from: i) {
+                    result.append(String(chars[i..<entityEnd]))
+                    i = entityEnd
+                    continue
+                }
+                result.append("&amp;")
+                i += 1
+                continue
+            }
+
+            result.append(escapeHTMLChar(ch))
+            i += 1
+        }
+
+        return result
+    }
+
+    private static func parseHTMLCommentEnd(_ chars: [Character], from start: Int) -> Int? {
+        let count = chars.count
+        guard start + 3 < count,
+              chars[start] == "<",
+              chars[start + 1] == "!",
+              chars[start + 2] == "-",
+              chars[start + 3] == "-"
+        else { return nil }
+
+        var i = start + 4
+        while i + 2 < count {
+            if chars[i] == "-" && chars[i + 1] == "-" && chars[i + 2] == ">" {
+                return i + 3
+            }
+            i += 1
+        }
+        return nil
+    }
+
+    private static func parseHTMLTag(_ chars: [Character], from start: Int) -> ParsedHTMLTag? {
+        let count = chars.count
+        guard start < count && chars[start] == "<" else { return nil }
+        var i = start + 1
+        guard i < count else { return nil }
+
+        var isClosing = false
+        if chars[i] == "/" {
+            isClosing = true
+            i += 1
+            guard i < count else { return nil }
+        }
+
+        guard isASCIILetter(chars[i]) else { return nil }
+        let nameStart = i
+        i += 1
+        while i < count && (isASCIILetter(chars[i]) || isASCIIDigit(chars[i])) {
+            i += 1
+        }
+        let name = String(chars[nameStart..<i]).lowercased()
+
+        guard i < count else { return nil }
+        if !chars[i].isWhitespace && chars[i] != ">" && chars[i] != "/" {
+            return nil
+        }
+
+        if isClosing {
+            while i < count && chars[i].isWhitespace {
+                i += 1
+            }
+            guard i < count && chars[i] == ">" else { return nil }
+            return ParsedHTMLTag(name: name, isClosing: true, isSelfClosing: false, attributes: [], nextIndex: i + 1)
+        }
+
+        var attributes: [HTMLAttribute] = []
+        while i < count {
+            while i < count && chars[i].isWhitespace {
+                i += 1
+            }
+            guard i < count else { return nil }
+
+            if chars[i] == ">" {
+                return ParsedHTMLTag(
+                    name: name,
+                    isClosing: false,
+                    isSelfClosing: false,
+                    attributes: attributes,
+                    nextIndex: i + 1
+                )
+            }
+
+            if chars[i] == "/" {
+                guard i + 1 < count && chars[i + 1] == ">" else { return nil }
+                return ParsedHTMLTag(
+                    name: name,
+                    isClosing: false,
+                    isSelfClosing: true,
+                    attributes: attributes,
+                    nextIndex: i + 2
+                )
+            }
+
+            guard isASCIILetter(chars[i]) || chars[i] == "_" else { return nil }
+            let attrStart = i
+            i += 1
+            while i < count && (isASCIILetter(chars[i]) || isASCIIDigit(chars[i]) || chars[i] == "-" || chars[i] == "_" || chars[i] == ":") {
+                i += 1
+            }
+            let attrName = String(chars[attrStart..<i]).lowercased()
+
+            while i < count && chars[i].isWhitespace {
+                i += 1
+            }
+
+            var attrValue: String?
+            if i < count && chars[i] == "=" {
+                i += 1
+                while i < count && chars[i].isWhitespace {
+                    i += 1
+                }
+                guard i < count else { return nil }
+
+                if chars[i] == "\"" || chars[i] == "'" {
+                    let quote = chars[i]
+                    i += 1
+                    let valStart = i
+                    while i < count && chars[i] != quote {
+                        i += 1
+                    }
+                    guard i < count else { return nil }
+                    attrValue = String(chars[valStart..<i])
+                    i += 1
+                } else {
+                    let valStart = i
+                    while i < count && !chars[i].isWhitespace && chars[i] != ">" {
+                        if chars[i] == "/" && i + 1 < count && chars[i + 1] == ">" {
+                            break
+                        }
+                        i += 1
+                    }
+                    guard i > valStart else { return nil }
+                    attrValue = String(chars[valStart..<i])
+                }
+            }
+
+            attributes.append(HTMLAttribute(name: attrName, value: attrValue))
+        }
+
+        return nil
+    }
+
+    private static func renderSanitizedTag(_ tag: ParsedHTMLTag) -> String {
+        if tag.isClosing {
+            if voidHTMLTags.contains(tag.name) {
+                return ""
+            }
+            return "</\(tag.name)>"
+        }
+
+        var renderedAttrs: [String] = []
+        var seenAttrs: Set<String> = []
+
+        for attr in tag.attributes {
+            if seenAttrs.contains(attr.name) { continue }
+            guard let sanitized = sanitizeAttribute(name: attr.name, value: attr.value, forTag: tag.name) else {
+                continue
+            }
+            seenAttrs.insert(attr.name)
+            if let val = sanitized {
+                renderedAttrs.append("\(attr.name)=\"\(escapeHTML(val))\"")
+            } else {
+                renderedAttrs.append(attr.name)
+            }
+        }
+
+        if renderedAttrs.isEmpty {
+            return "<\(tag.name)>"
+        }
+        return "<\(tag.name) \(renderedAttrs.joined(separator: " "))>"
+    }
+
+    /// Returns `.some(value)` for a sanitized value attribute, `.some(nil)` for a boolean attribute,
+    /// or `nil` if the attribute should be dropped.
+    private static func sanitizeAttribute(name: String, value: String?, forTag tag: String) -> String?? {
+        if name.hasPrefix("on") || name == "style" {
+            return nil
+        }
+
+        let decoded = value.map(decodeHTMLEntities)
+
+        switch name {
+        case "align":
+            guard let raw = decoded?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+                  allowedAlignValues.contains(raw)
+            else { return nil }
+            return .some(raw)
+
+        case "dir":
+            guard let raw = decoded?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+                  allowedDirValues.contains(raw)
+            else { return nil }
+            return .some(raw)
+
+        case "title", "lang":
+            guard let raw = decoded else { return nil }
+            return .some(raw)
+
+        case "href":
+            guard tag == "a", let raw = decoded,
+                  let safeURL = sanitizeURL(raw, allowDataImage: false)
+            else { return nil }
+            return .some(safeURL)
+
+        case "src":
+            guard tag == "img", let raw = decoded,
+                  let safeURL = sanitizeURL(raw, allowDataImage: true)
+            else { return nil }
+            return .some(safeURL)
+
+        case "alt":
+            guard tag == "img", let raw = decoded else { return nil }
+            return .some(raw)
+
+        case "width":
+            guard tag == "img" || tableCellAndRowTags.contains(tag),
+                  let raw = decoded,
+                  let safeDim = sanitizeDimension(raw)
+            else { return nil }
+            return .some(safeDim)
+
+        case "height":
+            guard tag == "img",
+                  let raw = decoded,
+                  let safeDim = sanitizeDimension(raw)
+            else { return nil }
+            return .some(safeDim)
+
+        case "srcset":
+            guard tag == "source", let raw = decoded,
+                  let safeSrcset = sanitizeSrcset(raw)
+            else { return nil }
+            return .some(safeSrcset)
+
+        case "media":
+            guard tag == "source", let raw = decoded else { return nil }
+            return .some(raw)
+
+        case "type":
+            guard let raw = decoded?.trimmingCharacters(in: .whitespacesAndNewlines) else { return nil }
+            if tag == "ol" {
+                guard allowedOLTypes.contains(raw) else { return nil }
+                return .some(raw)
+            }
+            if tag == "source" {
+                guard !raw.isEmpty,
+                      raw.allSatisfy({ isASCIILetter($0) || isASCIIDigit($0) || $0 == "/" || $0 == "+" || $0 == "-" || $0 == "." })
+                else { return nil }
+                return .some(raw)
+            }
+            return nil
+
+        case "valign":
+            guard tableCellAndRowTags.contains(tag),
+                  let raw = decoded?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+                  allowedValignValues.contains(raw)
+            else { return nil }
+            return .some(raw)
+
+        case "colspan", "rowspan":
+            guard tag == "th" || tag == "td",
+                  let raw = decoded?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !raw.isEmpty,
+                  raw.allSatisfy(isASCIIDigit)
+            else { return nil }
+            return .some(raw)
+
+        case "open":
+            guard tag == "details" else { return nil }
+            return .some(nil)
+
+        case "start":
+            guard tag == "ol",
+                  let raw = decoded?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !raw.isEmpty
+            else { return nil }
+            let digits = raw.hasPrefix("-") ? Substring(raw.dropFirst()) : Substring(raw)
+            guard !digits.isEmpty, digits.allSatisfy(isASCIIDigit) else { return nil }
+            return .some(raw)
+
+        default:
+            return nil
+        }
+    }
+
+    private static func sanitizeDimension(_ raw: String) -> String? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !trimmed.isEmpty else { return nil }
+
+        let numberPart: Substring
+        let suffix: String
+        if trimmed.hasSuffix("%") {
+            numberPart = trimmed.dropLast()
+            suffix = "%"
+        } else if trimmed.hasSuffix("px") {
+            numberPart = trimmed.dropLast(2)
+            suffix = "px"
+        } else {
+            numberPart = Substring(trimmed)
+            suffix = ""
+        }
+
+        guard !numberPart.isEmpty, numberPart.allSatisfy(isASCIIDigit) else { return nil }
+        return String(numberPart) + suffix
+    }
+
+    private static func sanitizeSrcset(_ raw: String) -> String? {
+        let entries = raw.split(separator: ",")
+        var safeEntries: [String] = []
+        for entry in entries {
+            let trimmed = entry.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { continue }
+            let parts = trimmed.split(maxSplits: 1, whereSeparator: { $0.isWhitespace })
+            guard let urlPart = parts.first,
+                  let safeURL = sanitizeURL(String(urlPart), allowDataImage: true)
+            else { continue }
+            if parts.count > 1 {
+                let descriptor = String(parts[1]).trimmingCharacters(in: .whitespacesAndNewlines)
+                safeEntries.append("\(safeURL) \(descriptor)")
+            } else {
+                safeEntries.append(safeURL)
+            }
+        }
+        return safeEntries.isEmpty ? nil : safeEntries.joined(separator: ", ")
+    }
+
+    private static func parseHTMLEntity(_ chars: [Character], from start: Int) -> Int? {
+        let count = chars.count
+        guard start + 2 < count && chars[start] == "&" else { return nil }
+        var i = start + 1
+
+        if chars[i] == "#" {
+            i += 1
+            guard i < count else { return nil }
+            if chars[i] == "x" || chars[i] == "X" {
+                i += 1
+                let hexStart = i
+                while i < count && isASCIIHexDigit(chars[i]) && (i - hexStart) < 6 {
+                    i += 1
+                }
+                guard i > hexStart, i < count, chars[i] == ";" else { return nil }
+                return i + 1
+            } else {
+                let decStart = i
+                while i < count && isASCIIDigit(chars[i]) && (i - decStart) < 7 {
+                    i += 1
+                }
+                guard i > decStart, i < count, chars[i] == ";" else { return nil }
+                return i + 1
+            }
+        } else {
+            guard isASCIILetter(chars[i]) else { return nil }
+            let nameStart = i
+            i += 1
+            while i < count && (isASCIILetter(chars[i]) || isASCIIDigit(chars[i])) && (i - nameStart) < 32 {
+                i += 1
+            }
+            guard (i - nameStart) >= 2, i < count, chars[i] == ";" else { return nil }
+            return i + 1
+        }
+    }
+
+    private static func decodeHTMLEntities(_ text: String) -> String {
+        guard text.contains("&") else { return text }
+        let chars = Array(text)
+        var result = ""
+        result.reserveCapacity(chars.count)
+        var i = 0
+
+        while i < chars.count {
+            if chars[i] == "&", let end = parseHTMLEntity(chars, from: i) {
+                let inner = String(chars[(i + 1)..<(end - 1)])
+                if inner.hasPrefix("#x") || inner.hasPrefix("#X"),
+                   let code = UInt32(inner.dropFirst(2), radix: 16),
+                   let scalar = UnicodeScalar(code)
+                {
+                    result.append(Character(scalar))
+                } else if inner.hasPrefix("#"),
+                          let code = UInt32(inner.dropFirst(1), radix: 10),
+                          let scalar = UnicodeScalar(code)
+                {
+                    result.append(Character(scalar))
+                } else {
+                    switch inner {
+                    case "amp": result.append("&")
+                    case "lt": result.append("<")
+                    case "gt": result.append(">")
+                    case "quot": result.append("\"")
+                    case "apos": result.append("'")
+                    case "nbsp": result.append("\u{00A0}")
+                    case "colon": result.append(":")
+                    case "tab": result.append("\t")
+                    case "newline": result.append("\n")
+                    default: result.append(String(chars[i..<end]))
+                    }
+                }
+                i = end
+            } else {
+                result.append(chars[i])
+                i += 1
+            }
+        }
+        return result
+    }
+
+    private static func isASCIILetter(_ ch: Character) -> Bool {
+        guard let scalar = ch.unicodeScalars.first, ch.unicodeScalars.count == 1 else { return false }
+        return (scalar.value >= 65 && scalar.value <= 90) || (scalar.value >= 97 && scalar.value <= 122)
+    }
+
+    private static func isASCIIDigit(_ ch: Character) -> Bool {
+        guard let scalar = ch.unicodeScalars.first, ch.unicodeScalars.count == 1 else { return false }
+        return scalar.value >= 48 && scalar.value <= 57
+    }
+
+    private static func isASCIIHexDigit(_ ch: Character) -> Bool {
+        guard let scalar = ch.unicodeScalars.first, ch.unicodeScalars.count == 1 else { return false }
+        return (scalar.value >= 48 && scalar.value <= 57)
+            || (scalar.value >= 65 && scalar.value <= 70)
+            || (scalar.value >= 97 && scalar.value <= 102)
     }
 
     private static func isWordChar(_ ch: Character) -> Bool {
