@@ -83,6 +83,7 @@ final class TerminalSurfaceCoordinator {
     private(set) var syncedViewSize: (width: Double, height: Double)?
 
     private var isDisplayVisible = true
+    private var isWindowVisible = true
     /// The last visibility the SwiftUI host declared through
     /// `TerminalViewState.isSurfaceVisible`. The representable forwards only
     /// changes to this value, so an imperative `setSurfaceVisible` call made
@@ -439,6 +440,22 @@ final class TerminalSurfaceCoordinator {
         }
     }
 
+    func setWindowVisible(_ visible: Bool) {
+        guard isWindowVisible != visible else {
+            surface?.setOcclusion(effectiveSurfaceVisible)
+            return
+        }
+
+        isWindowVisible = visible
+        surface?.setOcclusion(effectiveSurfaceVisible)
+
+        if canRenderFrame {
+            requestImmediateTick()
+        } else {
+            stopDisplayLink()
+        }
+    }
+
     func setApplicationActive(_ active: Bool) {
         guard isApplicationActive != active else {
             // Same state, but not necessarily the same surface: one built
@@ -596,7 +613,7 @@ final class TerminalSurfaceCoordinator {
     }
 
     private var effectiveSurfaceVisible: Bool {
-        isDisplayVisible && isApplicationActive
+        isDisplayVisible && isWindowVisible && isApplicationActive
     }
 
     private var canRenderFrame: Bool {

@@ -57,7 +57,9 @@
         override open func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             removeWindowObservers()
-            if window != nil {
+            if let window {
+                core.setWindowVisible(window.occlusionState.contains(.visible))
+
                 // SwiftUI/AppKit can temporarily detach and reattach the terminal view while
                 // diffing the view hierarchy. Rebuilding on every reattach discards Ghostty's
                 // scrollback/state, so only create a new surface when one does not already exist.
@@ -80,6 +82,12 @@
                     self,
                     selector: #selector(windowDidResignKey),
                     name: NSWindow.didResignKeyNotification,
+                    object: window
+                )
+                NotificationCenter.default.addObserver(
+                    self,
+                    selector: #selector(windowDidChangeOcclusionState),
+                    name: NSWindow.didChangeOcclusionStateNotification,
                     object: window
                 )
                 // Cross-display rescue: AppKit posts didChangeScreen when the
@@ -105,6 +113,7 @@
                     (delegate as? TerminalViewState)?.replayPendingFocusIfNeeded()
                 }
             } else {
+                core.setWindowVisible(false)
                 core.stopDisplayLink()
                 core.setFocus(false)
             }
@@ -114,6 +123,7 @@
         // through the focus bridge flips the host's FocusState, whose
         // synchronizeFocus then resigns a view that is still first responder.
         @objc func windowDidBecomeKey(_: Notification) {
+            core.setWindowVisible(window?.occlusionState.contains(.visible) ?? false)
             let focused = window?.isKeyWindow == true
                 && window?.firstResponder === self
             core.setFocus(focused)
@@ -121,6 +131,10 @@
 
         @objc func windowDidResignKey(_: Notification) {
             core.setFocus(false)
+        }
+
+        @objc func windowDidChangeOcclusionState(_: Notification) {
+            core.setWindowVisible(window?.occlusionState.contains(.visible) ?? false)
         }
 
         @objc func windowDidChangeScreen(_: Notification) {
@@ -148,6 +162,11 @@
             NotificationCenter.default.removeObserver(
                 self,
                 name: NSWindow.didResignKeyNotification,
+                object: nil
+            )
+            NotificationCenter.default.removeObserver(
+                self,
+                name: NSWindow.didChangeOcclusionStateNotification,
                 object: nil
             )
             NotificationCenter.default.removeObserver(
