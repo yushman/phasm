@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.4.10] - 2026-12-01
+
+### Added
+- Previous/Next file navigation buttons (`↑` / `↓`) in the diff view header to switch files in-place within the current Staged or Changes section.
+- Git sidebar branch actions, live file filter, and collapsible directory tree view.
+
+### Fixed
+- Eliminated main-thread hangs caused by unbounded `AgentChangeTracker` growth and repeated `resolvingSymlinksInPath()` syscalls on every `syncUI()` during file watcher bursts.
+- Offloaded TextMate grammar loading/tokenization, diff hunk tokenization/parsing, Git gutter calculation, project tree scanning and file mutations, editor file I/O and image decoding, Quick Open / Search Everywhere fuzzy filtering, Markdown preview rendering, config/project store persistence, and Ghostty theme parsing off the main thread.
+
 ## [0.4.9] - 2026-12-01
 
 ### Added
