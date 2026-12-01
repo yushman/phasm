@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.4.12] - 2026-12-02
+
+### Fixed
+- Render safe block and inline HTML (with allowlist sanitization and HTML entities) in Markdown preview.
+- Support opening HTTP/HTTPS URLs and arbitrary deeplinks (`slack://`, `vscode://`, `cursor://`, `mailto:`, etc.) on `⌘`-click from the embedded terminal.
+- Skip redundant syntax highlighting passes in the visible editor range.
+
 ## [0.4.11] - 2026-12-01
 
 ### Added
