@@ -40,6 +40,7 @@ final class MainAreaViewController: NSViewController {
     var onUnstageHunk: ((GitFileDiff, Int) -> Void)?
     var onRevertHunk: ((GitFileDiff, Int) -> Void)?
     var onOpenFileAtLine: ((URL, Int) -> Void)?
+    var onNavigateDiffFile: ((UUID, Int) -> Void)?
     var onAddReviewComment: ((InlineReviewComment) -> Void)?
     var onUpdateReviewComment: ((UUID, String) -> Void)?
     var onDeleteReviewComment: ((UUID) -> Void)?
@@ -244,7 +245,7 @@ final class MainAreaViewController: NSViewController {
         let groups = workspace.mainPaneRoot.allTabGroups
         let totalGroups = groups.count
         let topLeftGroupID = groups.first?.id
-        let touchedSet = Set(workspace.agentTracker.agentTouchedURLs.map { $0.standardizedFileURL.resolvingSymlinksInPath().path })
+        let touchedSet = workspace.agentTracker.agentTouchedPaths
 
         for group in groups {
             let groupController = ensureGroupController(for: group.id)
@@ -258,7 +259,7 @@ final class MainAreaViewController: NSViewController {
                     treeController.update(
                         rootURL: workspace.rootURL,
                         gitStatus: gitStatus,
-                        agentTouchedURLs: workspace.agentTracker.agentTouchedURLs,
+                        agentTouchedPaths: touchedSet,
                         ignoredNames: Set(config.ignoredDirectories),
                         workspaceName: workspace.name,
                         branchName: gitStatus?.branch.head,
@@ -283,6 +284,11 @@ final class MainAreaViewController: NSViewController {
                     let diffView = ensureDiffView(for: tab.id)
                     let cached = diffCache[tab.id]
                     let fileURL = tab.fileURL ?? workspace.rootURL
+                    let neighbors = gitStatus?.diffFileNeighbors(
+                        for: fileURL,
+                        rootURL: workspace.rootURL,
+                        staged: staged
+                    )
                     let terminalTargets = workspace.terminalTabs().map {
                         DiffTerminalTarget(tabID: $0.id, title: $0.title)
                     }
@@ -294,6 +300,8 @@ final class MainAreaViewController: NSViewController {
                         diff: cached?.diff,
                         staged: staged,
                         isUntracked: cached?.isUntracked ?? false,
+                        canSelectPreviousFile: neighbors?.previous != nil,
+                        canSelectNextFile: neighbors?.next != nil,
                         fileReviewComments: workspace.reviewComments(for: fileURL),
                         totalWorkspaceReviewCommentCount: workspace.reviewComments.count,
                         availableTerminals: terminalTargets,
@@ -706,6 +714,12 @@ final class MainAreaViewController: NSViewController {
         }
         diffView.onOpenFileAtLine = { [weak self] url, line in
             self?.onOpenFileAtLine?(url, line)
+        }
+        diffView.onSelectPreviousFile = { [weak self] in
+            self?.onNavigateDiffFile?(tabID, -1)
+        }
+        diffView.onSelectNextFile = { [weak self] in
+            self?.onNavigateDiffFile?(tabID, 1)
         }
         diffView.onAddReviewComment = { [weak self] comment in
             self?.onAddReviewComment?(comment)

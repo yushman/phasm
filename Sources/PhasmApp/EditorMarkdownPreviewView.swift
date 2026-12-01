@@ -4,9 +4,19 @@ import WebKit
 
 @MainActor
 final class EditorMarkdownPreviewView: NSView, WKNavigationDelegate {
+    private struct RenderRequest: Equatable {
+        let markdown: String
+        let baseURL: URL?
+        let isDark: Bool
+        let palette: PhasmColorPalette?
+    }
+
     private let webView: WKWebView
+    private var lastRenderRequest: RenderRequest?
     private var lastRenderedHTML: String?
     private var lastBaseURL: URL?
+    private var renderGeneration: UInt64 = 0
+    private var renderTask: Task<Void, Never>?
 
     override init(frame frameRect: NSRect) {
         let config = WKWebViewConfiguration()
@@ -38,14 +48,36 @@ final class EditorMarkdownPreviewView: NSView, WKNavigationDelegate {
     }
 
     func render(markdown: String, baseURL: URL?, isDark: Bool, palette: PhasmColorPalette?) {
-        let html = MarkdownRenderer.renderDocumentHTML(from: markdown, isDark: isDark, palette: palette)
         let resolvedBase = baseURL?.deletingLastPathComponent()
-        if html == lastRenderedHTML && resolvedBase == lastBaseURL {
+        let request = RenderRequest(
+            markdown: markdown,
+            baseURL: resolvedBase,
+            isDark: isDark,
+            palette: palette
+        )
+        if request == lastRenderRequest {
             return
         }
-        lastRenderedHTML = html
-        lastBaseURL = resolvedBase
-        webView.loadHTMLString(html, baseURL: resolvedBase)
+        lastRenderRequest = request
+
+        renderTask?.cancel()
+        renderGeneration &+= 1
+        let generation = renderGeneration
+
+        renderTask = Task.detached(priority: .userInitiated) { [weak self] in
+            let html = MarkdownRenderer.renderDocumentHTML(from: markdown, isDark: isDark, palette: palette)
+            guard !Task.isCancelled else { return }
+            await MainActor.run { [weak self] in
+                guard let self, self.renderGeneration == generation else { return }
+                self.renderTask = nil
+                if html == self.lastRenderedHTML && resolvedBase == self.lastBaseURL {
+                    return
+                }
+                self.lastRenderedHTML = html
+                self.lastBaseURL = resolvedBase
+                self.webView.loadHTMLString(html, baseURL: resolvedBase)
+            }
+        }
     }
 
     func refreshTheme() {

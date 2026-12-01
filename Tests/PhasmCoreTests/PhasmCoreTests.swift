@@ -202,6 +202,57 @@ struct PhasmCoreTests {
         #expect(tracker.agentTouchedURLs.isEmpty)
     }
 
+    @Test("AgentChangeTracker exposes resolved agentTouchedPaths and evicts oldest entries past maxTrackedEntries")
+    func agentChangeTrackerPathsAndBoundedEviction() {
+        final class MutableClock: @unchecked Sendable {
+            var now: Date
+            init(_ now: Date) { self.now = now }
+        }
+
+        let clock = MutableClock(Date(timeIntervalSince1970: 3000))
+        var tracker = AgentChangeTracker(
+            suppressionWindow: 0.5,
+            maxTrackedEntries: 3,
+            clock: { clock.now }
+        )
+
+        let url1 = URL(fileURLWithPath: "/tmp/file1.swift")
+        let url2 = URL(fileURLWithPath: "/tmp/file2.swift")
+        let url3 = URL(fileURLWithPath: "/tmp/file3.swift")
+        let url4 = URL(fileURLWithPath: "/tmp/file4.swift")
+
+        _ = tracker.handleFileSystemEvent(for: url1)
+        clock.now = clock.now.addingTimeInterval(1)
+        _ = tracker.handleFileSystemEvent(for: url2)
+        clock.now = clock.now.addingTimeInterval(1)
+        _ = tracker.handleFileSystemEvent(for: url3)
+
+        let expectedInitialPaths: Set<String> = [
+            url1.standardizedFileURL.resolvingSymlinksInPath().path,
+            url2.standardizedFileURL.resolvingSymlinksInPath().path,
+            url3.standardizedFileURL.resolvingSymlinksInPath().path,
+        ]
+        #expect(tracker.agentTouchedPaths == expectedInitialPaths)
+        #expect(tracker.agentTouchedURLs == [url3, url2, url1].map(\.standardizedFileURL))
+
+        // Refresh url1 timestamp so url2 becomes the oldest entry.
+        clock.now = clock.now.addingTimeInterval(1)
+        _ = tracker.handleFileSystemEvent(for: url1)
+
+        // Adding a 4th distinct file should evict url2 (the oldest).
+        clock.now = clock.now.addingTimeInterval(1)
+        _ = tracker.handleFileSystemEvent(for: url4)
+
+        let expectedAfterEviction: Set<String> = [
+            url1.standardizedFileURL.resolvingSymlinksInPath().path,
+            url3.standardizedFileURL.resolvingSymlinksInPath().path,
+            url4.standardizedFileURL.resolvingSymlinksInPath().path,
+        ]
+        #expect(tracker.agentTouchedPaths == expectedAfterEviction)
+        #expect(!tracker.isAgentTouched(url2))
+        #expect(tracker.agentTouchedURLs == [url4, url1, url3].map(\.standardizedFileURL))
+    }
+
     @Test("WorkspaceState toggles panes and auto-expands center on openFile")
     func workspaceStatePaneTogglesAndFileOpen() {
         var workspace = WorkspaceState(rootURL: URL(fileURLWithPath: "/tmp/project"))
@@ -2075,6 +2126,146 @@ struct PhasmCoreTests {
         let movedInvalid = context.moveTab(id: tabB.id, from: firstGroupID, to: UUID(), at: 0)
         #expect(!movedInvalid)
         #expect(context.mainPaneRoot == beforeInvalid)
+    }
+
+    @Test("PhasmProjectStore saveProjectAsync, flushPendingWrites, and listProjectsAsync persist and order projects")
+    func testProjectStoreAsyncPersistenceAndListing() async throws {
+        let fm = FileManager.default
+        let tempDir = fm.temporaryDirectory.appendingPathComponent("phasm-store-async-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tempDir) }
+
+        let store = PhasmProjectStore(baseDirectory: tempDir)
+        let older = PhasmProject(name: "Older", updatedAt: Date(timeIntervalSince1970: 1_700_000_000))
+        let newer = PhasmProject(name: "Newer", updatedAt: Date(timeIntervalSince1970: 1_700_000_100))
+
+        store.saveProjectAsync(older)
+        store.saveProjectAsync(newer)
+        store.flushPendingWrites()
+
+        #expect(store.loadProject(id: older.id) == older)
+        #expect(store.loadProject(id: newer.id) == newer)
+
+        let listed = await store.listProjectsAsync()
+        #expect(listed.map(\.id) == [newer.id, older.id])
+    }
+
+    @Test("GhosttyThemeParser caches loaded palette and invalidates when theme or config changes on disk")
+    func testGhosttyThemeParserCacheAndInvalidation() throws {
+        let fm = FileManager.default
+        let tempDir = fm.temporaryDirectory.appendingPathComponent("phasm-ghostty-cache-\(UUID().uuidString)", isDirectory: true)
+        let themesDir = tempDir.appendingPathComponent("themes", isDirectory: true)
+        try fm.createDirectory(at: themesDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tempDir) }
+
+        let configURL = tempDir.appendingPathComponent("config", isDirectory: false)
+        let themeURL = themesDir.appendingPathComponent("Custom", isDirectory: false)
+
+        try "background = #112233\nforeground = #eeeeee\n".write(to: themeURL, atomically: true, encoding: .utf8)
+        try "theme = Custom\n".write(to: configURL, atomically: true, encoding: .utf8)
+
+        let first = try #require(GhosttyThemeParser.loadPalette(configURL: configURL, themesDirectories: [themesDir]))
+        let cached = try #require(GhosttyThemeParser.loadPalette(configURL: configURL, themesDirectories: [themesDir]))
+        #expect(first.background == "#112233")
+        #expect(cached == first)
+
+        try "background = #445566\nforeground = #dddddd\n# updated theme\n".write(to: themeURL, atomically: true, encoding: .utf8)
+        let afterThemeEdit = try #require(GhosttyThemeParser.loadPalette(configURL: configURL, themesDirectories: [themesDir]))
+        #expect(afterThemeEdit.background == "#445566")
+
+        try "theme = Custom\nbackground = #778899\n".write(to: configURL, atomically: true, encoding: .utf8)
+        let afterConfigEdit = try #require(GhosttyThemeParser.loadPalette(configURL: configURL, themesDirectories: [themesDir]))
+        #expect(afterConfigEdit.background == "#778899")
+    }
+
+    @Test("MainTabItem.resolvedFilePath and WorkspaceContext.resolvedRootPath cache on init and update on mutation")
+    func testResolvedPathCachingOnInitAndUpdate() throws {
+        let fm = FileManager.default
+        let tempDir = fm.temporaryDirectory.appendingPathComponent("phasm-resolved-paths-\(UUID().uuidString)", isDirectory: true)
+        let realDirA = tempDir.appendingPathComponent("real-a", isDirectory: true)
+        let realDirB = tempDir.appendingPathComponent("real-b", isDirectory: true)
+        let linkDir = tempDir.appendingPathComponent("link-a", isDirectory: true)
+        try fm.createDirectory(at: realDirA, withIntermediateDirectories: true)
+        try fm.createDirectory(at: realDirB, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tempDir) }
+
+        try fm.createSymbolicLink(at: linkDir, withDestinationURL: realDirA)
+        let realFileA = realDirA.appendingPathComponent("a.swift")
+        let realFileB = realDirB.appendingPathComponent("b.swift")
+        try "let a = 1\n".write(to: realFileA, atomically: true, encoding: .utf8)
+        try "let b = 2\n".write(to: realFileB, atomically: true, encoding: .utf8)
+
+        let linkFileA = linkDir.appendingPathComponent("a.swift")
+        var tab = MainTabItem(fileURL: linkFileA, kind: .file())
+        #expect(tab.resolvedFilePath == realFileA.standardizedFileURL.resolvingSymlinksInPath().path)
+
+        tab.fileURL = realFileB
+        #expect(tab.resolvedFilePath == realFileB.standardizedFileURL.resolvingSymlinksInPath().path)
+
+        tab.fileURL = nil
+        #expect(tab.resolvedFilePath == nil)
+
+        var workspace = WorkspaceContext(rootURL: linkDir)
+        #expect(workspace.resolvedRootPath == realDirA.standardizedFileURL.resolvingSymlinksInPath().path)
+
+        workspace.rootURL = realDirB
+        #expect(workspace.resolvedRootPath == realDirB.standardizedFileURL.resolvingSymlinksInPath().path)
+    }
+
+    @Test("GitRepositoryStatus diff file navigation resolves neighbors per section")
+    func testGitRepositoryStatusDiffFileNavigation() {
+        let root = URL(fileURLWithPath: "/tmp/phasm-diff-nav-repo", isDirectory: true)
+        let status = GitRepositoryStatus(
+            branch: GitBranchStatus(head: "main"),
+            entries: [
+                GitStatusEntry(path: "Sources/A.swift", stagedStatus: .modified, unstagedStatus: .modified),
+                GitStatusEntry(path: "Sources/B.swift", stagedStatus: .added, unstagedStatus: nil),
+                GitStatusEntry(path: "Sources/C.swift", stagedStatus: nil, unstagedStatus: .modified),
+                GitStatusEntry(path: "Sources/D.swift", stagedStatus: nil, unstagedStatus: .untracked),
+            ]
+        )
+
+        // Staged section: [A, B]
+        let urlA = root.appendingPathComponent("Sources/A.swift")
+        let urlB = root.appendingPathComponent("Sources/B.swift")
+        let urlC = root.appendingPathComponent("Sources/C.swift")
+        let urlD = root.appendingPathComponent("Sources/D.swift")
+
+        let stagedA = status.diffFileNeighbors(for: urlA, rootURL: root, staged: true)
+        #expect(stagedA.previous == nil)
+        #expect(stagedA.next?.path == "Sources/B.swift")
+
+        let stagedB = status.diffFileNeighbors(for: urlB, rootURL: root, staged: true)
+        #expect(stagedB.previous?.path == "Sources/A.swift")
+        #expect(stagedB.next == nil)
+
+        #expect(status.adjacentDiffEntry(for: urlA, rootURL: root, staged: true, delta: 1)?.path == "Sources/B.swift")
+        #expect(status.adjacentDiffEntry(for: urlA, rootURL: root, staged: true, delta: -1) == nil)
+        #expect(status.adjacentDiffEntry(for: urlB, rootURL: root, staged: true, delta: -1)?.path == "Sources/A.swift")
+        #expect(status.adjacentDiffEntry(for: urlB, rootURL: root, staged: true, delta: 1) == nil)
+
+        // Unstaged + untracked section: [A, C, D]
+        let unstagedA = status.diffFileNeighbors(for: urlA, rootURL: root, staged: false)
+        #expect(unstagedA.previous == nil)
+        #expect(unstagedA.next?.path == "Sources/C.swift")
+
+        let unstagedC = status.diffFileNeighbors(for: urlC, rootURL: root, staged: false)
+        #expect(unstagedC.previous?.path == "Sources/A.swift")
+        #expect(unstagedC.next?.path == "Sources/D.swift")
+
+        let unstagedD = status.diffFileNeighbors(for: urlD, rootURL: root, staged: false)
+        #expect(unstagedD.previous?.path == "Sources/C.swift")
+        #expect(unstagedD.next == nil)
+
+        #expect(status.adjacentDiffEntry(for: urlC, rootURL: root, staged: false, delta: -1)?.path == "Sources/A.swift")
+        #expect(status.adjacentDiffEntry(for: urlC, rootURL: root, staged: false, delta: 1)?.path == "Sources/D.swift")
+        #expect(status.adjacentDiffEntry(for: urlC, rootURL: root, staged: false, delta: 0) == nil)
+
+        // Outside root or missing file
+        let outside = URL(fileURLWithPath: "/tmp/other/A.swift")
+        #expect(status.adjacentDiffEntry(for: outside, rootURL: root, staged: false, delta: 1) == nil)
+        #expect(status.diffFileNeighbors(for: urlB, rootURL: root, staged: false).previous == nil)
+        #expect(status.diffFileNeighbors(for: urlB, rootURL: root, staged: false).next == nil)
     }
 }
 

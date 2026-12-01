@@ -1,4 +1,6 @@
+import Darwin
 import Foundation
+import os
 
 public enum PhasmTheme: RawRepresentable, Sendable, Equatable, Hashable {
     case system
@@ -487,35 +489,113 @@ public enum GhosttyThemeParser {
         ]
     }
 
+    private struct CacheKey: Hashable, Sendable {
+        let configPath: String
+        let themeDirectoryPaths: [String]
+    }
+
+    private struct FileStamp: Equatable, Sendable {
+        let mtimeSec: Int
+        let mtimeNsec: Int
+        let size: Int64
+        let inode: UInt64
+    }
+
+    private struct WatchedFile: Equatable, Sendable {
+        let path: String
+        let stamp: FileStamp?
+    }
+
+    private struct CachedPaletteEntry: Sendable {
+        let watchedFiles: [WatchedFile]
+        let palette: PhasmColorPalette?
+    }
+
+    private static let paletteCache = OSAllocatedUnfairLock<[CacheKey: CachedPaletteEntry]>(initialState: [:])
+
+    private static func fileStamp(atPath path: String) -> FileStamp? {
+        var st = Darwin.stat()
+        guard stat(path, &st) == 0 else { return nil }
+        return FileStamp(
+            mtimeSec: Int(st.st_mtimespec.tv_sec),
+            mtimeNsec: Int(st.st_mtimespec.tv_nsec),
+            size: Int64(st.st_size),
+            inode: UInt64(st.st_ino)
+        )
+    }
+
     public static func loadPalette(
         configURL: URL = defaultConfigURL,
         themesDirectories: [URL] = defaultThemesDirectories
     ) -> PhasmColorPalette? {
-        guard let contents = try? String(contentsOf: configURL, encoding: .utf8) else {
+        let configPath = configURL.standardizedFileURL.path
+        let key = CacheKey(
+            configPath: configPath,
+            themeDirectoryPaths: themesDirectories.map { $0.standardizedFileURL.path }
+        )
+
+        if let cached = paletteCache.withLock({ $0[key] }),
+           cached.watchedFiles.allSatisfy({ fileStamp(atPath: $0.path) == $0.stamp }) {
+            return cached.palette
+        }
+
+        let configStamp = fileStamp(atPath: configPath)
+        guard configStamp != nil,
+              let contents = try? String(contentsOf: configURL, encoding: .utf8) else {
+            let entry = CachedPaletteEntry(
+                watchedFiles: [WatchedFile(path: configPath, stamp: configStamp)],
+                palette: nil
+            )
+            storeCacheEntry(entry, for: key)
             return nil
         }
-        return parse(configText: contents, themesDirectories: themesDirectories)
+
+        let parsed = parseWithWatchedThemes(configText: contents, themesDirectories: themesDirectories)
+        var watchedFiles = [WatchedFile(path: configPath, stamp: configStamp)]
+        watchedFiles.append(contentsOf: parsed.watchedFiles)
+        storeCacheEntry(CachedPaletteEntry(watchedFiles: watchedFiles, palette: parsed.palette), for: key)
+        return parsed.palette
+    }
+
+    private static func storeCacheEntry(_ entry: CachedPaletteEntry, for key: CacheKey) {
+        paletteCache.withLock { cache in
+            if cache.count >= 32, cache[key] == nil {
+                cache.removeAll(keepingCapacity: true)
+            }
+            cache[key] = entry
+        }
     }
 
     public static func parse(
         configText: String,
         themesDirectories: [URL] = defaultThemesDirectories
     ) -> PhasmColorPalette? {
+        parseWithWatchedThemes(configText: configText, themesDirectories: themesDirectories).palette
+    }
+
+    private static func parseWithWatchedThemes(
+        configText: String,
+        themesDirectories: [URL]
+    ) -> (palette: PhasmColorPalette?, watchedFiles: [WatchedFile]) {
         let directValues = parseKeyValues(from: configText)
 
         var merged = ParsedGhosttyColors()
         var themeDisplayName: String?
+        var watchedThemeFiles: [WatchedFile] = []
 
         if let rawThemeName = directValues.themeName,
-           let resolvedName = resolveThemeName(rawThemeName),
-           let themeText = loadThemeFile(named: resolvedName, in: themesDirectories) {
-            let themeValues = parseKeyValues(from: themeText)
-            merged.merge(themeValues.colors)
-            themeDisplayName = resolvedName
+           let resolvedName = resolveThemeName(rawThemeName) {
+            let loaded = loadThemeFile(named: resolvedName, in: themesDirectories)
+            watchedThemeFiles = loaded.watchedFiles
+            if let themeText = loaded.contents {
+                let themeValues = parseKeyValues(from: themeText)
+                merged.merge(themeValues.colors)
+                themeDisplayName = resolvedName
+            }
         }
 
         merged.merge(directValues.colors)
-        guard merged.hasAnyColor else { return nil }
+        guard merged.hasAnyColor else { return (nil, watchedThemeFiles) }
 
         let background = merged.background ?? "#0b0e14"
         let appearance = PhasmColorPalette.inferredAppearance(forBackgroundHex: background)
@@ -554,28 +634,31 @@ public enum GhosttyThemeParser {
 
         let displayName = themeDisplayName.map { "Ghostty (\($0))" } ?? "Ghostty"
 
-        return PhasmColorPalette(
-            id: "ghostty",
-            name: displayName,
-            appearance: appearance,
-            background: background,
-            elevatedBackground: elevated,
-            foreground: foreground,
-            secondaryForeground: secondaryForeground,
-            tertiaryForeground: tertiaryForeground,
-            accent: accent,
-            selectionBackground: selectionBackground,
-            cursor: cursor,
-            keyword: keyword,
-            string: string,
-            comment: comment,
-            number: number,
-            type: type,
-            function: function,
-            property: property,
-            constant: constant,
-            punctuation: punctuation,
-            ansiPalette: ansi
+        return (
+            PhasmColorPalette(
+                id: "ghostty",
+                name: displayName,
+                appearance: appearance,
+                background: background,
+                elevatedBackground: elevated,
+                foreground: foreground,
+                secondaryForeground: secondaryForeground,
+                tertiaryForeground: tertiaryForeground,
+                accent: accent,
+                selectionBackground: selectionBackground,
+                cursor: cursor,
+                keyword: keyword,
+                string: string,
+                comment: comment,
+                number: number,
+                type: type,
+                function: function,
+                property: property,
+                constant: constant,
+                punctuation: punctuation,
+                ansiPalette: ansi
+            ),
+            watchedThemeFiles
         )
     }
 
@@ -689,8 +772,12 @@ public enum GhosttyThemeParser {
         return candidate.path.hasPrefix(prefix)
     }
 
-    private static func loadThemeFile(named name: String, in directories: [URL]) -> String? {
-        guard !name.isEmpty, !name.hasPrefix("/") else { return nil }
+    private static func loadThemeFile(
+        named name: String,
+        in directories: [URL]
+    ) -> (contents: String?, watchedFiles: [WatchedFile]) {
+        guard !name.isEmpty, !name.hasPrefix("/") else { return (nil, []) }
+        var watchedFiles: [WatchedFile] = []
         for dir in directories {
             let standardizedDir = dir.standardizedFileURL
             let candidate = standardizedDir.appendingPathComponent(name).standardizedFileURL
@@ -702,11 +789,14 @@ public enum GhosttyThemeParser {
             guard isStrictlyInside(resolvedCandidate, directory: resolvedDir) else {
                 continue
             }
-            if let contents = try? String(contentsOf: resolvedCandidate, encoding: .utf8) {
-                return contents
+            let path = resolvedCandidate.path
+            let stamp = fileStamp(atPath: path)
+            watchedFiles.append(WatchedFile(path: path, stamp: stamp))
+            if stamp != nil, let contents = try? String(contentsOf: resolvedCandidate, encoding: .utf8) {
+                return (contents, watchedFiles)
             }
         }
-        return nil
+        return (nil, watchedFiles)
     }
 
     private static func unquote(_ value: String) -> String {

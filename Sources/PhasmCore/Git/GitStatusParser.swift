@@ -88,6 +88,69 @@ public struct GitRepositoryStatus: Sendable, Equatable {
     public var unstagedEntries: [GitStatusEntry] { entries.filter(\.isUnstaged) }
     public var untrackedEntries: [GitStatusEntry] { entries.filter(\.isUntracked) }
     public var totalChangesCount: Int { entries.count }
+
+    public func diffSectionEntries(staged: Bool) -> [GitStatusEntry] {
+        staged ? stagedEntries : entries.filter { $0.isUnstaged || $0.isUntracked }
+    }
+
+    public func diffFileNeighbors(
+        for fileURL: URL,
+        rootURL: URL,
+        staged: Bool
+    ) -> (previous: GitStatusEntry?, next: GitStatusEntry?) {
+        guard let relPath = Self.relativePath(for: fileURL, rootURL: rootURL) else {
+            return (nil, nil)
+        }
+        return diffFileNeighbors(forRelativePath: relPath, staged: staged)
+    }
+
+    public func diffFileNeighbors(
+        forRelativePath relativePath: String,
+        staged: Bool
+    ) -> (previous: GitStatusEntry?, next: GitStatusEntry?) {
+        let section = diffSectionEntries(staged: staged)
+        guard let currentIndex = section.firstIndex(where: { $0.path == relativePath }) else {
+            return (nil, nil)
+        }
+        let previous = currentIndex > 0 ? section[currentIndex - 1] : nil
+        let next = currentIndex + 1 < section.count ? section[currentIndex + 1] : nil
+        return (previous, next)
+    }
+
+    public func adjacentDiffEntry(
+        for fileURL: URL,
+        rootURL: URL,
+        staged: Bool,
+        delta: Int
+    ) -> GitStatusEntry? {
+        guard let relPath = Self.relativePath(for: fileURL, rootURL: rootURL) else {
+            return nil
+        }
+        return adjacentDiffEntry(forRelativePath: relPath, staged: staged, delta: delta)
+    }
+
+    public func adjacentDiffEntry(
+        forRelativePath relativePath: String,
+        staged: Bool,
+        delta: Int
+    ) -> GitStatusEntry? {
+        guard delta != 0 else { return nil }
+        let section = diffSectionEntries(staged: staged)
+        guard let currentIndex = section.firstIndex(where: { $0.path == relativePath }) else {
+            return nil
+        }
+        let targetIndex = currentIndex + delta
+        guard section.indices.contains(targetIndex) else { return nil }
+        return section[targetIndex]
+    }
+
+    public static func relativePath(for fileURL: URL, rootURL: URL) -> String? {
+        let rootPath = rootURL.standardizedFileURL.resolvingSymlinksInPath().path
+        let filePath = fileURL.standardizedFileURL.resolvingSymlinksInPath().path
+        let prefix = rootPath.hasSuffix("/") ? rootPath : rootPath + "/"
+        guard filePath.hasPrefix(prefix) else { return nil }
+        return String(filePath.dropFirst(prefix.count))
+    }
 }
 
 public enum GitStatusParser {

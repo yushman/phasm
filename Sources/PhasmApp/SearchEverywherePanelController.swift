@@ -1,7 +1,7 @@
 import AppKit
 import PhasmCore
 
-enum SearchEverywhereTab: Int, CaseIterable {
+enum SearchEverywhereTab: Int, CaseIterable, Sendable {
     case all = 0
     case classes = 1
     case files = 2
@@ -33,7 +33,7 @@ enum SearchEverywhereTab: Int, CaseIterable {
     }
 }
 
-private enum SearchEverywhereItem {
+private enum SearchEverywhereItem: Sendable {
     case symbol(ProjectSymbolEntry)
     case file(ProjectFileEntry, isAgentTouched: Bool)
 }
@@ -59,6 +59,8 @@ final class SearchEverywherePanelController: NSWindowController, NSWindowDelegat
     private var allSymbols: [ProjectSymbolEntry] = []
     private var agentTouchedPaths: Set<String> = []
     private var displayedItems: [SearchEverywhereItem] = []
+    private var filterTask: Task<Void, Never>?
+    private var filterGeneration: UInt64 = 0
 
     init() {
         let panel = SearchEverywherePanel(
@@ -102,13 +104,13 @@ final class SearchEverywherePanelController: NSWindowController, NSWindowDelegat
         rootURL: URL?,
         files: [ProjectFileEntry],
         symbols: [ProjectSymbolEntry],
-        agentTouchedURLs: [URL],
+        agentTouchedPaths: Set<String>,
         isIndexing: Bool = false
     ) {
         self.rootURL = rootURL?.standardizedFileURL
         self.allFiles = files
         self.allSymbols = symbols
-        self.agentTouchedPaths = Set(agentTouchedURLs.map { $0.standardizedFileURL.resolvingSymlinksInPath().path })
+        self.agentTouchedPaths = agentTouchedPaths
         self.isIndexing = isIndexing
 
         searchField.stringValue = ""
@@ -163,6 +165,9 @@ final class SearchEverywherePanelController: NSWindowController, NSWindowDelegat
     }
 
     func closePanel() {
+        filterTask?.cancel()
+        filterTask = nil
+        filterGeneration &+= 1
         let wasVisible = window?.isVisible ?? false
         window?.orderOut(nil)
         if wasVisible {
@@ -341,54 +346,90 @@ final class SearchEverywherePanelController: NSWindowController, NSWindowDelegat
     }
 
     private func applyFilter() {
+        filterTask?.cancel()
+        filterGeneration &+= 1
+        let generation = filterGeneration
+
         let query = searchField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        let tab = activeTab
+        let files = allFiles
+        let symbols = allSymbols
+        let touchedPaths = agentTouchedPaths
+        let indexing = isIndexing
 
-        switch activeTab {
+        let emptyMessage: String
+        switch tab {
         case .all:
-            displayedItems = buildAllTabItems(query: query)
-            if allFiles.isEmpty && allSymbols.isEmpty {
-                emptyLabel.stringValue = isIndexing ? "Indexing project..." : "No project items indexed"
+            if files.isEmpty && symbols.isEmpty {
+                emptyMessage = indexing ? "Indexing project..." : "No project items indexed"
             } else {
-                emptyLabel.stringValue = "No matching results"
+                emptyMessage = "No matching results"
             }
-
         case .classes:
-            let ranked = ProjectSymbolIndex.filterAndRank(query: query, symbols: allSymbols, limit: 100)
-            displayedItems = ranked.map { .symbol($0) }
-            if allSymbols.isEmpty {
-                emptyLabel.stringValue = isIndexing ? "Indexing classes and types..." : "No classes or types found"
+            if symbols.isEmpty {
+                emptyMessage = indexing ? "Indexing classes and types..." : "No classes or types found"
             } else {
-                emptyLabel.stringValue = "No matching classes or types"
+                emptyMessage = "No matching classes or types"
             }
-
         case .files:
-            let ranked = FuzzyMatcher.filterAndRank(query: query, entries: allFiles, limit: 100)
-            displayedItems = ranked.map { makeFileItem($0) }
-            if allFiles.isEmpty {
-                emptyLabel.stringValue = isIndexing ? "Indexing project files..." : "No project files indexed"
+            if files.isEmpty {
+                emptyMessage = indexing ? "Indexing project files..." : "No project files indexed"
             } else {
-                emptyLabel.stringValue = "No matching files"
+                emptyMessage = "No matching files"
             }
         }
 
-        emptyLabel.isHidden = !displayedItems.isEmpty
-        tableView.reloadData()
+        filterTask = Task.detached(priority: .userInitiated) { [weak self] in
+            guard !Task.isCancelled else { return }
 
-        if !displayedItems.isEmpty {
-            tableView.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
-            tableView.scrollRowToVisible(0)
+            let items: [SearchEverywhereItem]
+            switch tab {
+            case .all:
+                items = Self.buildAllTabItems(
+                    query: query,
+                    files: files,
+                    symbols: symbols,
+                    agentTouchedPaths: touchedPaths
+                )
+            case .classes:
+                let ranked = ProjectSymbolIndex.filterAndRank(query: query, symbols: symbols, limit: 100)
+                items = ranked.map { .symbol($0) }
+            case .files:
+                let ranked = FuzzyMatcher.filterAndRank(query: query, entries: files, limit: 100)
+                items = ranked.map { Self.makeFileItem($0, agentTouchedPaths: touchedPaths) }
+            }
+
+            guard !Task.isCancelled else { return }
+
+            await MainActor.run {
+                guard let self, self.filterGeneration == generation else { return }
+                self.displayedItems = items
+                self.emptyLabel.stringValue = emptyMessage
+                self.emptyLabel.isHidden = !items.isEmpty
+                self.tableView.reloadData()
+
+                if !items.isEmpty {
+                    self.tableView.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+                    self.tableView.scrollRowToVisible(0)
+                }
+            }
         }
     }
 
-    private func buildAllTabItems(query: String) -> [SearchEverywhereItem] {
+    nonisolated private static func buildAllTabItems(
+        query: String,
+        files: [ProjectFileEntry],
+        symbols: [ProjectSymbolEntry],
+        agentTouchedPaths: Set<String>
+    ) -> [SearchEverywhereItem] {
         if query.isEmpty {
             var items: [SearchEverywhereItem] = []
             items.reserveCapacity(100)
-            for symbol in allSymbols.prefix(30) {
+            for symbol in symbols.prefix(30) {
                 items.append(.symbol(symbol))
             }
-            for file in allFiles.prefix(70) {
-                items.append(makeFileItem(file))
+            for file in files.prefix(70) {
+                items.append(makeFileItem(file, agentTouchedPaths: agentTouchedPaths))
             }
             return items
         }
@@ -396,17 +437,21 @@ final class SearchEverywherePanelController: NSWindowController, NSWindowDelegat
         var scored: [(item: SearchEverywhereItem, score: Int, isSymbol: Bool, nameLength: Int, sortKey: String)] = []
         scored.reserveCapacity(160)
 
-        for symbol in allSymbols {
+        for symbol in symbols {
             if let s = ProjectSymbolIndex.score(query: query, symbol: symbol) {
                 scored.append((.symbol(symbol), s, true, symbol.name.count, symbol.relativePath))
             }
         }
 
-        for file in allFiles {
+        guard !Task.isCancelled else { return [] }
+
+        for file in files {
             if let s = FuzzyMatcher.score(query: query, entry: file) {
-                scored.append((makeFileItem(file), s, false, file.fileName.count, file.relativePath))
+                scored.append((makeFileItem(file, agentTouchedPaths: agentTouchedPaths), s, false, file.fileName.count, file.relativePath))
             }
         }
+
+        guard !Task.isCancelled else { return [] }
 
         scored.sort { lhs, rhs in
             if lhs.score != rhs.score {
@@ -424,12 +469,14 @@ final class SearchEverywherePanelController: NSWindowController, NSWindowDelegat
         return scored.prefix(100).map(\.item)
     }
 
-    private func makeFileItem(_ entry: ProjectFileEntry) -> SearchEverywhereItem {
+    nonisolated private static func makeFileItem(
+        _ entry: ProjectFileEntry,
+        agentTouchedPaths: Set<String>
+    ) -> SearchEverywhereItem {
         if agentTouchedPaths.isEmpty {
             return .file(entry, isAgentTouched: false)
         }
-        let key = entry.url.standardizedFileURL.resolvingSymlinksInPath().path
-        return .file(entry, isAgentTouched: agentTouchedPaths.contains(key))
+        return .file(entry, isAgentTouched: agentTouchedPaths.contains(entry.resolvedPath))
     }
 
     private func moveSelection(delta: Int) {

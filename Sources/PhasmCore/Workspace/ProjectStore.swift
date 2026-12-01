@@ -449,6 +449,7 @@ public final class PhasmProjectStore: Sendable {
     }
 
     public let baseDirectory: URL
+    private let ioQueue = DispatchQueue(label: "dev.phasm.project-store", qos: .utility)
 
     public var projectsDirectory: URL {
         baseDirectory.appendingPathComponent("projects", isDirectory: true)
@@ -469,6 +470,78 @@ public final class PhasmProjectStore: Sendable {
     }
 
     public func listProjects() -> [PhasmProject] {
+        ioQueue.sync {
+            listProjectsOnQueue()
+        }
+    }
+
+    public func listProjectsAsync() async -> [PhasmProject] {
+        await withCheckedContinuation { continuation in
+            ioQueue.async {
+                continuation.resume(returning: self.listProjectsOnQueue())
+            }
+        }
+    }
+
+    public func loadProject(id: UUID) -> PhasmProject? {
+        ioQueue.sync {
+            loadProjectOnQueue(id: id)
+        }
+    }
+
+    public func saveProject(_ project: PhasmProject) throws {
+        try ioQueue.sync {
+            try saveProjectOnQueue(project)
+        }
+    }
+
+    public func saveProjectAsync(_ project: PhasmProject) {
+        ioQueue.async {
+            try? self.saveProjectOnQueue(project)
+        }
+    }
+
+    public func deleteProject(id: UUID) throws {
+        try ioQueue.sync {
+            try deleteProjectOnQueue(id: id)
+        }
+    }
+
+    public func loadLastProject() -> PhasmProject? {
+        ioQueue.sync {
+            loadLastProjectOnQueue()
+        }
+    }
+
+    public func setLastProjectID(_ id: UUID?) throws {
+        try ioQueue.sync {
+            try setLastProjectIDOnQueue(id)
+        }
+    }
+
+    public func saveMultiWindow(_ state: MultiWindowState) throws {
+        try ioQueue.sync {
+            try saveMultiWindowOnQueue(state)
+        }
+    }
+
+    public func saveMultiWindowAsync(_ state: MultiWindowState) {
+        ioQueue.async {
+            try? self.saveMultiWindowOnQueue(state)
+        }
+    }
+
+    public func loadMultiWindow() -> MultiWindowState? {
+        ioQueue.sync {
+            loadMultiWindowOnQueue()
+        }
+    }
+
+    public func flushPendingWrites() {
+        ioQueue.sync {}
+    }
+
+    private func listProjectsOnQueue() -> [PhasmProject] {
         let fm = FileManager.default
         guard let urls = try? fm.contentsOfDirectory(
             at: projectsDirectory,
@@ -497,7 +570,7 @@ public final class PhasmProjectStore: Sendable {
         }
     }
 
-    public func loadProject(id: UUID) -> PhasmProject? {
+    private func loadProjectOnQueue(id: UUID) -> PhasmProject? {
         let url = projectFileURL(for: id)
         guard let data = try? Data(contentsOf: url) else {
             return nil
@@ -505,14 +578,14 @@ public final class PhasmProjectStore: Sendable {
         return try? Self.makeDecoder().decode(PhasmProject.self, from: data)
     }
 
-    public func saveProject(_ project: PhasmProject) throws {
+    private func saveProjectOnQueue(_ project: PhasmProject) throws {
         let fm = FileManager.default
         try fm.createDirectory(at: projectsDirectory, withIntermediateDirectories: true)
         let data = try Self.makeEncoder().encode(project)
         try data.write(to: projectFileURL(for: project.id), options: .atomic)
     }
 
-    public func deleteProject(id: UUID) throws {
+    private func deleteProjectOnQueue(id: UUID) throws {
         let fm = FileManager.default
         let url = projectFileURL(for: id)
         if fm.fileExists(atPath: url.path) {
@@ -527,40 +600,40 @@ public final class PhasmProjectStore: Sendable {
                     windows: remaining,
                     activeWindowID: multiWindow.activeWindowID
                 )
-                try saveMultiWindow(updated)
+                try saveMultiWindowOnQueue(updated)
             }
-        } else if let pointer = readSessionPointer(), pointer.lastProjectID == id {
-            try setLastProjectID(nil)
+        } else if let pointer = readSessionPointerOnQueue(), pointer.lastProjectID == id {
+            try setLastProjectIDOnQueue(nil)
         }
     }
 
-    public func loadLastProject() -> PhasmProject? {
-        if let multiWindow = loadMultiWindow() {
+    private func loadLastProjectOnQueue() -> PhasmProject? {
+        if let multiWindow = loadMultiWindowOnQueue() {
             let activeWindow = multiWindow.windows.first { $0.id == multiWindow.activeWindowID }
                 ?? multiWindow.windows.first
             guard let projectID = activeWindow?.projectID else {
                 return nil
             }
-            return loadProject(id: projectID)
+            return loadProjectOnQueue(id: projectID)
         }
         return nil
     }
 
-    public func setLastProjectID(_ id: UUID?) throws {
+    private func setLastProjectIDOnQueue(_ id: UUID?) throws {
         let fm = FileManager.default
         try fm.createDirectory(at: baseDirectory, withIntermediateDirectories: true)
         let data = try Self.makeEncoder().encode(SessionPointer(lastProjectID: id))
         try data.write(to: sessionFileURL, options: .atomic)
     }
 
-    public func saveMultiWindow(_ state: MultiWindowState) throws {
+    private func saveMultiWindowOnQueue(_ state: MultiWindowState) throws {
         let fm = FileManager.default
         try fm.createDirectory(at: baseDirectory, withIntermediateDirectories: true)
         let data = try Self.makeEncoder().encode(state)
         try data.write(to: sessionFileURL, options: .atomic)
     }
 
-    public func loadMultiWindow() -> MultiWindowState? {
+    private func loadMultiWindowOnQueue() -> MultiWindowState? {
         guard let data = try? Data(contentsOf: sessionFileURL) else {
             return nil
         }
@@ -580,7 +653,7 @@ public final class PhasmProjectStore: Sendable {
         projectsDirectory.appendingPathComponent("\(id.uuidString).json", isDirectory: false)
     }
 
-    private func readSessionPointer() -> SessionPointer? {
+    private func readSessionPointerOnQueue() -> SessionPointer? {
         guard let data = try? Data(contentsOf: sessionFileURL) else {
             return nil
         }

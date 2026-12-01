@@ -153,6 +153,9 @@ final class LeftSidebarViewController: NSViewController {
     private var collapsedTerminalTabIDs: Set<UUID> = []
     private var showAgentStatus: Bool = false
     private var gitRows: [GitSidebarRow] = []
+    private var lastGitRowsInput: GitRowsInput?
+    private var gitRowsBuildGeneration: UInt64 = 0
+    private var gitRowsBuildTask: Task<Void, Never>?
     private var currentGitStatus: GitRepositoryStatus?
     private var gitStashes: [GitStashEntry] = []
     private var isGitRemoteBusy = false
@@ -1002,6 +1005,10 @@ final class LeftSidebarViewController: NSViewController {
         guard let gitStatus else {
             availableBranches = []
             selectedBranchName = ""
+            gitRowsBuildTask?.cancel()
+            gitRowsBuildTask = nil
+            gitRowsBuildGeneration &+= 1
+            lastGitRowsInput = nil
             if !gitRows.isEmpty {
                 gitRows = []
                 isReloadingTables = true
@@ -1038,34 +1045,38 @@ final class LeftSidebarViewController: NSViewController {
     private func rebuildGitRowsAndReload() {
         guard let gitStatus = currentGitStatus else { return }
 
-        var rows: [GitSidebarRow] = []
-        let stagedAll = gitStatus.stagedEntries
-        let changesAll = gitStatus.entries.filter { $0.isUnstaged || $0.isUntracked }
-        let trimmedQuery = gitFilterQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        let isFiltering = !trimmedQuery.isEmpty
-        let staged = GitFileTreeBuilder.filter(stagedAll, query: trimmedQuery)
-        let changes = GitFileTreeBuilder.filter(changesAll, query: trimmedQuery)
+        let input = GitRowsInput(
+            entries: gitStatus.entries,
+            stashes: gitStashes,
+            filterQuery: gitFilterQuery.trimmingCharacters(in: .whitespacesAndNewlines),
+            isTreeMode: isGitTreeMode,
+            collapsedDirectoryKeys: collapsedGitDirectoryKeys
+        )
+        guard input != lastGitRowsInput else { return }
+        lastGitRowsInput = input
 
-        if !staged.isEmpty {
-            let countLabel = isFiltering ? "\(staged.count)/\(stagedAll.count)" : "\(staged.count)"
-            rows.append(.header("Staged (\(countLabel))"))
-            appendGitFileRows(from: staged, staged: true, sectionKey: "staged", into: &rows)
-        }
-        if !changes.isEmpty {
-            let countLabel = isFiltering ? "\(changes.count)/\(changesAll.count)" : "\(changes.count)"
-            rows.append(.header("Changes (\(countLabel))"))
-            appendGitFileRows(from: changes, staged: false, sectionKey: "changes", into: &rows)
-        }
-        if stagedAll.isEmpty && changesAll.isEmpty {
-            rows.append(.header("Working tree clean"))
-        } else if staged.isEmpty && changes.isEmpty {
-            rows.append(.header("No matching files"))
-        }
-        if !gitStashes.isEmpty {
-            rows.append(.header("Stashes (\(gitStashes.count))"))
-            rows.append(contentsOf: gitStashes.map { .stash($0) })
+        gitRowsBuildTask?.cancel()
+        gitRowsBuildTask = nil
+        gitRowsBuildGeneration &+= 1
+        let generation = gitRowsBuildGeneration
+
+        if input.entries.count <= 200 {
+            applyBuiltGitRows(Self.buildGitRows(for: input))
+            return
         }
 
+        gitRowsBuildTask = Task.detached(priority: .userInitiated) { [weak self] in
+            let rows = Self.buildGitRows(for: input)
+            guard !Task.isCancelled else { return }
+            await MainActor.run { [weak self] in
+                guard let self, self.gitRowsBuildGeneration == generation else { return }
+                self.gitRowsBuildTask = nil
+                self.applyBuiltGitRows(rows)
+            }
+        }
+    }
+
+    private func applyBuiltGitRows(_ rows: [GitSidebarRow]) {
         let rowsChanged = gitRows != rows
         gitRows = rows
         if rowsChanged {
@@ -1075,17 +1086,63 @@ final class LeftSidebarViewController: NSViewController {
         }
     }
 
-    private func appendGitFileRows(
+    nonisolated private static func buildGitRows(for input: GitRowsInput) -> [GitSidebarRow] {
+        var rows: [GitSidebarRow] = []
+        let stagedAll = input.entries.filter(\.isStaged)
+        let changesAll = input.entries.filter { $0.isUnstaged || $0.isUntracked }
+        let isFiltering = !input.filterQuery.isEmpty
+        let staged = GitFileTreeBuilder.filter(stagedAll, query: input.filterQuery)
+        let changes = GitFileTreeBuilder.filter(changesAll, query: input.filterQuery)
+
+        if !staged.isEmpty {
+            let countLabel = isFiltering ? "\(staged.count)/\(stagedAll.count)" : "\(staged.count)"
+            rows.append(.header("Staged (\(countLabel))"))
+            appendGitFileRows(
+                from: staged,
+                staged: true,
+                sectionKey: "staged",
+                isTreeMode: input.isTreeMode,
+                collapsedDirectoryKeys: input.collapsedDirectoryKeys,
+                into: &rows
+            )
+        }
+        if !changes.isEmpty {
+            let countLabel = isFiltering ? "\(changes.count)/\(changesAll.count)" : "\(changes.count)"
+            rows.append(.header("Changes (\(countLabel))"))
+            appendGitFileRows(
+                from: changes,
+                staged: false,
+                sectionKey: "changes",
+                isTreeMode: input.isTreeMode,
+                collapsedDirectoryKeys: input.collapsedDirectoryKeys,
+                into: &rows
+            )
+        }
+        if stagedAll.isEmpty && changesAll.isEmpty {
+            rows.append(.header("Working tree clean"))
+        } else if staged.isEmpty && changes.isEmpty {
+            rows.append(.header("No matching files"))
+        }
+        if !input.stashes.isEmpty {
+            rows.append(.header("Stashes (\(input.stashes.count))"))
+            rows.append(contentsOf: input.stashes.map { .stash($0) })
+        }
+        return rows
+    }
+
+    nonisolated private static func appendGitFileRows(
         from entries: [GitStatusEntry],
         staged: Bool,
         sectionKey: String,
+        isTreeMode: Bool,
+        collapsedDirectoryKeys: Set<String>,
         into rows: inout [GitSidebarRow]
     ) {
-        if isGitTreeMode {
+        if isTreeMode {
             let treeRows = GitFileTreeBuilder.buildRows(
                 from: entries,
                 sectionKey: sectionKey,
-                collapsedDirectoryKeys: collapsedGitDirectoryKeys
+                collapsedDirectoryKeys: collapsedDirectoryKeys
             )
             for treeRow in treeRows {
                 switch treeRow {
@@ -1919,7 +1976,15 @@ private enum TerminalSidebarRow: Equatable {
     case subagent(parentTabID: UUID, workspaceID: UUID, subagent: AgentSubagentState)
 }
 
-private enum GitSidebarRow: Equatable {
+private struct GitRowsInput: Equatable, Sendable {
+    let entries: [GitStatusEntry]
+    let stashes: [GitStashEntry]
+    let filterQuery: String
+    let isTreeMode: Bool
+    let collapsedDirectoryKeys: Set<String>
+}
+
+private enum GitSidebarRow: Equatable, Sendable {
     case header(String)
     case directory(key: String, displayName: String, fullPath: String, depth: Int, fileCount: Int, isCollapsed: Bool)
     case entry(GitStatusEntry, staged: Bool, displayName: String, depth: Int)

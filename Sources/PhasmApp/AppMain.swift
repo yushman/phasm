@@ -37,6 +37,7 @@ final class PhasmAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidat
     private var scratchFilesMenu: NSMenu?
 
     private var globalConfig: PhasmConfig = PhasmConfigLoader.load()
+    private let configWriteQueue = DispatchQueue(label: "dev.phasm.config-writer", qos: .userInitiated)
     private var controlServer: ControlSocketServer?
     private let notificationManager = AgentNotificationManager()
     private var onboardingController: OnboardingSheetController?
@@ -110,7 +111,9 @@ final class PhasmAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidat
         applyAppTheme(currentTheme)
 
         let openURLs = Set(windowControllers.flatMap { $0.openFileURLs() })
-        ScratchFileStore.pruneExpired(excludingOpenURLs: openURLs)
+        Task.detached(priority: .utility) {
+            ScratchFileStore.pruneExpired(excludingOpenURLs: openURLs)
+        }
 
         let launchURLs = pendingOpenURLs + parseCLIURLs()
         pendingOpenURLs.removeAll()
@@ -229,6 +232,8 @@ final class PhasmAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidat
             controller.saveStateImmediately()
         }
         saveMultiWindowSession()
+        projectStore.flushPendingWrites()
+        configWriteQueue.sync {}
         hasSavedSessionForTermination = true
         return .terminateNow
     }
@@ -243,6 +248,8 @@ final class PhasmAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidat
             }
             saveMultiWindowSession()
         }
+        projectStore.flushPendingWrites()
+        configWriteQueue.sync {}
         for controller in windowControllers {
             controller.shutdownServices()
         }
@@ -321,7 +328,7 @@ final class PhasmAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidat
             appState: initialState,
             sectionHeightRatios: defaultRatios
         )
-        try? projectStore.saveProject(created)
+        projectStore.saveProjectAsync(created)
         for controller in windowControllers {
             controller.invalidateProjectsCache()
         }
@@ -443,7 +450,7 @@ final class PhasmAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidat
             windows: snapshots,
             activeWindowID: activeWindowController?.windowID
         )
-        try? projectStore.saveMultiWindow(state)
+        projectStore.saveMultiWindowAsync(state)
     }
 
     // MARK: - App-level Agent Control & Notifications
@@ -606,13 +613,6 @@ final class PhasmAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidat
     }
 
     private func applyGlobalSettingsUpdate(_ editable: PhasmConfigWriter.EditableSettings) {
-        do {
-            try PhasmConfigWriter.updateGlobalSettings(editable)
-        } catch {
-            showAppErrorAlert(error)
-            return
-        }
-
         let clampedTabLimit = max(0, min(editable.tabLimit, 100))
         globalConfig.theme = editable.theme
         globalConfig.editorFontName = editable.editorFontName
@@ -629,32 +629,44 @@ final class PhasmAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidat
         syncAgentControlServer()
         applyAppTheme(editable.theme)
         refreshSettingsWindow()
+
+        configWriteQueue.async { [weak self] in
+            do {
+                try PhasmConfigWriter.updateGlobalSettings(editable)
+            } catch {
+                Task { @MainActor [weak self] in
+                    self?.showAppErrorAlert(error)
+                }
+            }
+        }
     }
 
     private func applyGlobalAgentsUpdate(_ agents: [AgentPreset]) {
-        do {
-            try PhasmConfigWriter.updateGlobalAgents(agents)
-        } catch {
-            showAppErrorAlert(error)
-            return
-        }
-
         globalConfig.agents = agents
-        for controller in windowControllers {
-            controller.applyBroadcastAgentsUpdate(agents)
-        }
         refreshSettingsWindow()
+
+        configWriteQueue.async { [weak self] in
+            do {
+                try PhasmConfigWriter.updateGlobalAgents(agents)
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    for controller in self.windowControllers {
+                        controller.applyBroadcastAgentsUpdate(agents)
+                    }
+                    self.refreshSettingsWindow()
+                }
+            } catch {
+                Task { @MainActor [weak self] in
+                    self?.showAppErrorAlert(error)
+                }
+            }
+        }
     }
 
     private func selectTheme(_ theme: PhasmTheme) {
         var editable = PhasmConfigWriter.EditableSettings(config: globalConfig)
         editable.theme = theme
-        do {
-            try PhasmConfigWriter.updateGlobalSettings(editable)
-        } catch {
-            showAppErrorAlert(error)
-            return
-        }
+        let updatedEditable = editable
 
         globalConfig.theme = theme
         for controller in windowControllers {
@@ -662,24 +674,40 @@ final class PhasmAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidat
         }
         applyAppTheme(theme)
         refreshSettingsWindow()
+
+        configWriteQueue.async { [weak self] in
+            do {
+                try PhasmConfigWriter.updateGlobalSettings(updatedEditable)
+            } catch {
+                Task { @MainActor [weak self] in
+                    self?.showAppErrorAlert(error)
+                }
+            }
+        }
     }
 
     @discardableResult
     private func saveAndApplyCustomTheme(_ palette: PhasmColorPalette) -> Bool {
-        do {
-            try PhasmConfigWriter.saveCustomTheme(palette, selectAsActive: true)
-        } catch {
-            showAppErrorAlert(error)
-            return false
+        configWriteQueue.async { [weak self] in
+            do {
+                try PhasmConfigWriter.saveCustomTheme(palette, selectAsActive: true)
+                let reloadedGlobal = PhasmConfigLoader.load()
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    self.globalConfig = reloadedGlobal
+                    let theme = PhasmTheme(rawValue: palette.id) ?? .preset(palette.id.lowercased())
+                    for controller in self.windowControllers {
+                        controller.applyBroadcastCustomTheme(palette, globalThemes: self.globalConfig.themes)
+                    }
+                    self.applyAppTheme(theme)
+                    self.refreshSettingsWindow()
+                }
+            } catch {
+                Task { @MainActor [weak self] in
+                    self?.showAppErrorAlert(error)
+                }
+            }
         }
-
-        globalConfig = PhasmConfigLoader.load()
-        let theme = PhasmTheme(rawValue: palette.id) ?? .preset(palette.id.lowercased())
-        for controller in windowControllers {
-            controller.applyBroadcastCustomTheme(palette, globalThemes: globalConfig.themes)
-        }
-        applyAppTheme(theme)
-        refreshSettingsWindow()
         return true
     }
 
@@ -718,11 +746,18 @@ final class PhasmAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidat
     }
 
     private func openGlobalConfigFile() {
-        do {
-            let url = try PhasmConfigWriter.ensureGlobalConfigFile(defaults: globalConfig)
-            ensureActiveWindowController().openFileInMainWindow(url)
-        } catch {
-            showAppErrorAlert(error)
+        let defaults = globalConfig
+        configWriteQueue.async { [weak self] in
+            do {
+                let url = try PhasmConfigWriter.ensureGlobalConfigFile(defaults: defaults)
+                Task { @MainActor [weak self] in
+                    self?.ensureActiveWindowController().openFileInMainWindow(url)
+                }
+            } catch {
+                Task { @MainActor [weak self] in
+                    self?.showAppErrorAlert(error)
+                }
+            }
         }
     }
 
@@ -1829,6 +1864,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     var hasConfirmedTermination = false
 
     private var fileWatchers: [UUID: FileWatcher] = [:]
+    private var pendingWatchedChanges: [UUID: [URL]] = [:]
+    private var pendingWatchedChangeTasks: [UUID: Task<Void, Never>] = [:]
     private var gitStatuses: [UUID: GitRepositoryStatus] = [:]
     private var gitBranches: [UUID: [String]] = [:]
     private var gitStashes: [UUID: [GitStashEntry]] = [:]
@@ -1836,6 +1873,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     private var gitRefreshGenerations: [UUID: UInt64] = [:]
     private var diffLoadGenerations: [UUID: UInt64] = [:]
     private var gitGutterGenerations: [UUID: UInt64] = [:]
+    private var configLoadGenerations: [UUID: UInt64] = [:]
     private var configs: [UUID: PhasmConfig] = [:]
     private var diffCache: [UUID: (diff: GitFileDiff?, isUntracked: Bool)] = [:]
     private var formattingTabIDs: Set<UUID> = []
@@ -1909,14 +1947,14 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 
         let restored = initialProject.restoreAppState()
         self.currentProject = initialProject
+        self.cachedProjects = [initialProject]
         self.appState = restored.appState
         self.sectionHeightRatios = restored.sectionHeightRatios
 
         for index in self.appState.workspaces.indices {
             let workspace = self.appState.workspaces[index]
-            let wsConfig = PhasmConfigLoader.load(projectRoot: workspace.rootURL)
-            self.configs[workspace.id] = wsConfig
-            self.appState.workspaces[index].tabLimit = wsConfig.tabLimit
+            self.configs[workspace.id] = globalConfig
+            self.appState.workspaces[index].tabLimit = globalConfig.tabLimit
         }
 
         let defaultSize = NSSize(width: 1360, height: 840)
@@ -1945,6 +1983,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         startWatchersAndRefreshWorkspaces()
         hasFinishedInit = true
         syncUI()
+        reloadWorkspaceConfigsAsync(for: appState.workspaces.map { ($0.id, $0.rootURL) })
+        refreshProjectsCacheAsync()
     }
 
     @available(*, unavailable)
@@ -2025,6 +2065,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 
     func windowWillClose(_ notification: Notification) {
         saveStateImmediately()
+        projectStore.flushPendingWrites()
         shutdownServices()
         onWillClose?(self)
     }
@@ -2156,6 +2197,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             NSEvent.removeMonitor(monitor)
             shiftEventMonitor = nil
         }
+
+        for task in pendingWatchedChangeTasks.values {
+            task.cancel()
+        }
+        pendingWatchedChangeTasks.removeAll()
+        pendingWatchedChanges.removeAll()
 
         for watcher in fileWatchers.values {
             watcher.stop()
@@ -2411,6 +2458,42 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         appState.workspaces[workspaceIndex].markTabDirty(id: tabID, isDirty: false)
     }
 
+    private func writeTabContentAsync(
+        _ content: String,
+        to fileURL: URL,
+        tabID: UUID,
+        workspaceIndex: Int,
+        onSuccess: (@MainActor @Sendable () -> Void)? = nil,
+        onError: (@MainActor @Sendable (Error) -> Void)? = nil
+    ) {
+        let wsID = appState.workspaces[workspaceIndex].id
+        appState.workspaces[workspaceIndex].agentTracker.recordEditorSave(for: fileURL)
+        appState.workspaces[workspaceIndex].agentTracker.clearAgentTouch(for: fileURL)
+
+        Task.detached(priority: .userInitiated) { [weak self] in
+            do {
+                try content.write(to: fileURL, atomically: true, encoding: .utf8)
+                await MainActor.run { [weak self] in
+                    guard let self else { return }
+                    if let currentWSIndex = self.appState.workspaces.firstIndex(where: { $0.id == wsID }) {
+                        let currentText = self.mainAreaController.currentText(for: tabID)
+                        if currentText == nil || currentText == content {
+                            self.appState.workspaces[currentWSIndex].markTabDirty(id: tabID, isDirty: false)
+                        }
+                    }
+                    self.pendingSaveTabIDs.remove(tabID)
+                    onSuccess?()
+                }
+            } catch {
+                await MainActor.run { [weak self] in
+                    guard let self else { return }
+                    self.pendingSaveTabIDs.remove(tabID)
+                    onError?(error)
+                }
+            }
+        }
+    }
+
     private var activeConfig: PhasmConfig {
         guard let wsID = appState.activeWorkspaceID else { return globalConfig }
         return configs[wsID] ?? globalConfig
@@ -2572,7 +2655,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             rootURL: rootURL,
             entries: [],
             recentAndAgentFiles: workspace.recentAndAgentFiles(),
-            agentTouchedURLs: workspace.agentTracker.agentTouchedURLs,
+            agentTouchedPaths: workspace.agentTracker.agentTouchedPaths,
             isIndexing: true
         )
         quickOpenIndexTask = Task { [weak self] in
@@ -2609,7 +2692,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             rootURL: rootURL,
             files: [],
             symbols: [],
-            agentTouchedURLs: workspace.agentTracker.agentTouchedURLs,
+            agentTouchedPaths: workspace.agentTracker.agentTouchedPaths,
             isIndexing: true
         )
         searchEverywhereIndexTask = Task { [weak self] in
@@ -2704,7 +2787,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             rootURL: workspace.rootURL,
             entries: [],
             recentAndAgentFiles: workspace.recentAndAgentFiles(),
-            agentTouchedURLs: workspace.agentTracker.agentTouchedURLs
+            agentTouchedPaths: workspace.agentTracker.agentTouchedPaths
         )
     }
 
@@ -3129,14 +3212,14 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     private func openOrSelectWorkspace(_ url: URL, openDefaultTreeIfEmpty: Bool) -> WorkspaceContext {
         let normalized = url.standardizedFileURL
         let context = appState.addOrSelectWorkspace(rootURL: normalized)
-        let wsConfig = PhasmConfigLoader.load(projectRoot: context.rootURL)
-        configs[context.id] = wsConfig
+        let immediateConfig = configs[context.id] ?? globalConfig
+        configs[context.id] = immediateConfig
         appState.updateWorkspace(id: context.id) { ws in
-            ws.tabLimit = wsConfig.tabLimit
+            ws.tabLimit = immediateConfig.tabLimit
         }
 
         if context.id == appState.activeWorkspaceID {
-            applyTheme(wsConfig.theme)
+            applyTheme(immediateConfig.theme)
         }
 
         if openDefaultTreeIfEmpty {
@@ -3150,12 +3233,15 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 
         startWatcherIfNeeded(for: context.id, rootURL: context.rootURL)
         refreshGitState(for: context.id)
+        reloadWorkspaceConfigsAsync(for: [(context.id, context.rootURL)])
         onAgentControlConfigChanged?()
         return appState.workspaces.first(where: { $0.id == context.id }) ?? context
     }
 
     private func closeWorkspace(id workspaceID: UUID) {
         guard confirmCloseWorkspace(id: workspaceID) else { return }
+        pendingWatchedChangeTasks.removeValue(forKey: workspaceID)?.cancel()
+        pendingWatchedChanges.removeValue(forKey: workspaceID)
         if let watcher = fileWatchers.removeValue(forKey: workspaceID) {
             watcher.stop()
         }
@@ -3174,6 +3260,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         gitStashes.removeValue(forKey: workspaceID)
         busyGitRemoteWorkspaces.remove(workspaceID)
         gitRefreshGenerations.removeValue(forKey: workspaceID)
+        configLoadGenerations.removeValue(forKey: workspaceID)
         configs.removeValue(forKey: workspaceID)
         appState.removeWorkspace(id: workspaceID)
         applyTheme(activeConfig.theme)
@@ -3236,15 +3323,19 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 
     func applyBroadcastAgentsUpdate(_ agents: [AgentPreset]) {
         globalConfig.agents = agents
-        for workspace in appState.workspaces {
-            if agents.isEmpty {
+        if agents.isEmpty {
+            for workspace in appState.workspaces {
                 configs[workspace.id]?.agents = []
-            } else {
-                let wsConfig = PhasmConfigLoader.load(projectRoot: workspace.rootURL)
-                configs[workspace.id]?.agents = wsConfig.agents
             }
+            syncUI()
+            return
+        }
+
+        for workspace in appState.workspaces {
+            configs[workspace.id]?.agents = agents
         }
         syncUI()
+        reloadWorkspaceAgentsAsync(for: appState.workspaces.map { ($0.id, $0.rootURL) })
     }
 
     func applyBroadcastTheme(_ theme: PhasmTheme) {
@@ -3260,11 +3351,106 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         globalConfig.theme = theme
         globalConfig.themes = globalThemes
         for workspace in appState.workspaces {
-            var wsConfig = PhasmConfigLoader.load(projectRoot: workspace.rootURL)
+            var wsConfig = configs[workspace.id] ?? globalConfig
             wsConfig.theme = theme
+            wsConfig.themes = globalThemes
             configs[workspace.id] = wsConfig
         }
         syncUI()
+        reloadWorkspaceConfigsAsync(
+            for: appState.workspaces.map { ($0.id, $0.rootURL) },
+            overrideTheme: theme
+        )
+    }
+
+    private func reloadWorkspaceConfigsAsync(
+        for targets: [(id: UUID, rootURL: URL)],
+        overrideTheme: PhasmTheme? = nil
+    ) {
+        guard !targets.isEmpty else { return }
+        var requests: [(id: UUID, rootURL: URL, generation: UInt64)] = []
+        requests.reserveCapacity(targets.count)
+        for target in targets {
+            let generation = (configLoadGenerations[target.id] ?? 0) &+ 1
+            configLoadGenerations[target.id] = generation
+            requests.append((target.id, target.rootURL, generation))
+        }
+
+        let pendingRequests = requests
+        Task.detached(priority: .userInitiated) { [weak self] in
+            var loaded: [(id: UUID, generation: UInt64, config: PhasmConfig)] = []
+            loaded.reserveCapacity(pendingRequests.count)
+            for req in pendingRequests {
+                let wsConfig = PhasmConfigLoader.load(projectRoot: req.rootURL)
+                loaded.append((req.id, req.generation, wsConfig))
+            }
+            let loadedConfigs = loaded
+            await MainActor.run { [weak self] in
+                guard let self else { return }
+                var didUpdate = false
+                var activeThemeChanged = false
+                for item in loadedConfigs {
+                    guard self.configLoadGenerations[item.id] == item.generation,
+                          let wsIndex = self.appState.workspaces.firstIndex(where: { $0.id == item.id })
+                    else { continue }
+                    var wsConfig = item.config
+                    if let overrideTheme {
+                        wsConfig.theme = overrideTheme
+                    }
+                    let previousTheme = self.configs[item.id]?.theme
+                    self.configs[item.id] = wsConfig
+                    self.appState.workspaces[wsIndex].tabLimit = wsConfig.tabLimit
+                    self.mainAreaController.applyConfig(wsConfig, to: self.appState.workspaces[wsIndex])
+                    didUpdate = true
+                    if item.id == self.appState.activeWorkspaceID && previousTheme != wsConfig.theme {
+                        activeThemeChanged = true
+                    }
+                }
+                if activeThemeChanged {
+                    self.applyTheme(self.activeConfig.theme)
+                }
+                if didUpdate {
+                    self.onAgentControlConfigChanged?()
+                    self.syncUI()
+                }
+            }
+        }
+    }
+
+    private func reloadWorkspaceAgentsAsync(for targets: [(id: UUID, rootURL: URL)]) {
+        guard !targets.isEmpty else { return }
+        var requests: [(id: UUID, rootURL: URL, generation: UInt64)] = []
+        requests.reserveCapacity(targets.count)
+        for target in targets {
+            let generation = (configLoadGenerations[target.id] ?? 0) &+ 1
+            configLoadGenerations[target.id] = generation
+            requests.append((target.id, target.rootURL, generation))
+        }
+
+        let pendingRequests = requests
+        Task.detached(priority: .userInitiated) { [weak self] in
+            var loaded: [(id: UUID, generation: UInt64, agents: [AgentPreset])] = []
+            loaded.reserveCapacity(pendingRequests.count)
+            for req in pendingRequests {
+                let wsConfig = PhasmConfigLoader.load(projectRoot: req.rootURL)
+                loaded.append((req.id, req.generation, wsConfig.agents))
+            }
+            let loadedAgents = loaded
+            await MainActor.run { [weak self] in
+                guard let self else { return }
+                var didUpdate = false
+                for item in loadedAgents {
+                    guard self.configLoadGenerations[item.id] == item.generation,
+                          self.appState.workspaces.contains(where: { $0.id == item.id })
+                    else { continue }
+                    self.configs[item.id]?.agents = item.agents
+                    didUpdate = true
+                }
+                if didUpdate {
+                    self.syncUI()
+                }
+            }
+        }
     }
 
     func refreshWindowTheme(theme: PhasmTheme, palette: PhasmColorPalette?) {
@@ -3345,7 +3531,17 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     }
 
     func invalidateProjectsCache() {
-        cachedProjects = nil
+        refreshProjectsCacheAsync()
+    }
+
+    private func refreshProjectsCacheAsync() {
+        let store = projectStore
+        Task { @MainActor [weak self] in
+            let loaded = await store.listProjectsAsync()
+            guard let self else { return }
+            self.cachedProjects = loaded
+            self.syncUI()
+        }
     }
 
     private func listProjectsCached() -> [PhasmProject] {
@@ -3374,13 +3570,13 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         }
 
         currentProject = snapshot
-        try? projectStore.saveProject(snapshot)
+        projectStore.saveProjectAsync(snapshot)
         if var projects = cachedProjects,
            let idx = projects.firstIndex(where: { $0.id == snapshot.id }) {
             projects[idx] = snapshot
             cachedProjects = projects
         } else {
-            cachedProjects = nil
+            refreshProjectsCacheAsync()
         }
     }
 
@@ -3392,6 +3588,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     }
 
     private func applyLoadedProject(_ project: PhasmProject) {
+        for task in pendingWatchedChangeTasks.values {
+            task.cancel()
+        }
+        pendingWatchedChangeTasks.removeAll()
+        pendingWatchedChanges.removeAll()
         for watcher in fileWatchers.values {
             watcher.stop()
         }
@@ -3403,6 +3604,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         gitRefreshGenerations.removeAll()
         diffLoadGenerations.removeAll()
         gitGutterGenerations.removeAll()
+        configLoadGenerations.removeAll()
         configs.removeAll()
         diffCache.removeAll()
         pendingSaveTabIDs.removeAll()
@@ -3415,15 +3617,15 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         sectionHeightRatios = restored.sectionHeightRatios
         for index in appState.workspaces.indices {
             let workspace = appState.workspaces[index]
-            let wsConfig = PhasmConfigLoader.load(projectRoot: workspace.rootURL)
-            configs[workspace.id] = wsConfig
-            appState.workspaces[index].tabLimit = wsConfig.tabLimit
+            configs[workspace.id] = globalConfig
+            appState.workspaces[index].tabLimit = globalConfig.tabLimit
         }
 
         applyTheme(activeConfig.theme)
         leftController.applySectionHeightRatios(sectionHeightRatios)
         applyConfiguredSidebarWidth()
         startWatchersAndRefreshWorkspaces()
+        reloadWorkspaceConfigsAsync(for: appState.workspaces.map { ($0.id, $0.rootURL) })
         onAgentControlConfigChanged?()
         onProjectIdentityChanged?()
         syncUI()
@@ -3462,7 +3664,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             appState: newState,
             sectionHeightRatios: sectionHeightRatios
         )
-        try? projectStore.saveProject(newProject)
+        projectStore.saveProjectAsync(newProject)
+        if var projects = cachedProjects {
+            projects.insert(newProject, at: 0)
+            cachedProjects = projects
+        }
         invalidateProjectsCache()
         onProjectsListChanged?()
         applyLoadedProject(newProject)
@@ -3498,6 +3704,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 
         let deletedID = currentProject.id
         try? projectStore.deleteProject(id: deletedID)
+        cachedProjects?.removeAll { $0.id == deletedID }
         invalidateProjectsCache()
         onProjectsListChanged?()
 
@@ -3519,7 +3726,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             },
             onChange: { [weak self] changedURLs in
                 Task { @MainActor [weak self] in
-                    self?.handleWatchedChanges(changedURLs, in: workspaceID)
+                    self?.enqueueWatchedChanges(changedURLs, in: workspaceID)
                 }
             }
         )
@@ -3534,30 +3741,79 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         }
     }
 
+    private func enqueueWatchedChanges(_ urls: [URL], in workspaceID: UUID) {
+        guard !urls.isEmpty else { return }
+        pendingWatchedChanges[workspaceID, default: []].append(contentsOf: urls)
+        guard pendingWatchedChangeTasks[workspaceID] == nil else { return }
+        pendingWatchedChangeTasks[workspaceID] = Task { @MainActor [weak self] in
+            await Task.yield()
+            guard let self, !Task.isCancelled else { return }
+            self.flushWatchedChanges(in: workspaceID)
+        }
+    }
+
+    private func flushWatchedChanges(in workspaceID: UUID) {
+        pendingWatchedChangeTasks.removeValue(forKey: workspaceID)
+        guard let pendingURLs = pendingWatchedChanges.removeValue(forKey: workspaceID), !pendingURLs.isEmpty else {
+            return
+        }
+        var seen: Set<URL> = []
+        var uniqueURLs: [URL] = []
+        uniqueURLs.reserveCapacity(pendingURLs.count)
+        for url in pendingURLs {
+            let normalized = url.standardizedFileURL
+            if seen.insert(normalized).inserted {
+                uniqueURLs.append(normalized)
+            }
+        }
+        handleWatchedChanges(uniqueURLs, in: workspaceID)
+    }
+
     private func handleWatchedChanges(_ urls: [URL], in workspaceID: UUID) {
-        var reloadPairs: [(tabID: UUID, content: String?)] = []
+        var reloadTargets: [(tabID: UUID, url: URL)] = []
         appState.updateWorkspace(id: workspaceID) { context in
             for url in urls {
                 let action = context.applyExternalFileChange(at: url)
                 if case .autoReload(let tabID) = action {
-                    if FileContentClassifier.classifyFile(at: url) == .text {
-                        if let content = self.readFileText(at: url) {
-                            reloadPairs.append((tabID, content))
+                    reloadTargets.append((tabID, url))
+                }
+            }
+        }
+        if !reloadTargets.isEmpty {
+            let targets = reloadTargets
+            Task.detached(priority: .userInitiated) { [weak self] in
+                var loaded: [(tabID: UUID, content: String?)] = []
+                loaded.reserveCapacity(targets.count)
+                for target in targets {
+                    if FileContentClassifier.classifyFile(at: target.url) == .text {
+                        if let content = try? String(contentsOf: target.url, encoding: .utf8) {
+                            loaded.append((target.tabID, content))
                         }
                     } else {
-                        reloadPairs.append((tabID, nil))
+                        loaded.append((target.tabID, nil))
+                    }
+                }
+                let reloadPairs = loaded
+                await MainActor.run { [weak self] in
+                    guard let self,
+                          let workspace = self.appState.workspaces.first(where: { $0.id == workspaceID })
+                    else { return }
+                    for pair in reloadPairs {
+                        guard let tab = workspace.mainPaneRoot.tab(withID: pair.tabID),
+                              !tab.isDirty
+                        else { continue }
+                        self.mainAreaController.reloadBuffer(for: pair.tabID, content: pair.content)
                     }
                 }
             }
         }
-        for pair in reloadPairs {
-            mainAreaController.reloadBuffer(for: pair.tabID, content: pair.content)
+        if workspaceID == appState.activeWorkspaceID {
+            if let workspace = appState.workspaces.first(where: { $0.id == workspaceID }) {
+                mainAreaController.refreshProjectTrees(in: workspace)
+                refreshOpenDiffTabs(in: workspace)
+            }
+            syncUI()
         }
-        if let workspace = appState.workspaces.first(where: { $0.id == workspaceID }) {
-            mainAreaController.refreshProjectTrees(in: workspace)
-            refreshOpenDiffTabs(in: workspace)
-        }
-        syncUI()
         refreshGitState(for: workspaceID)
     }
 
@@ -3907,6 +4163,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             }
             self?.syncUI()
         }
+        mainAreaController.onNavigateDiffFile = { [weak self] tabID, delta in
+            self?.navigateDiffFile(tabID: tabID, delta: delta)
+        }
         mainAreaController.onAddReviewComment = { [weak self] comment in
             self?.appState.updateActiveWorkspace { context in
                 context.addReviewComment(comment)
@@ -4027,35 +4286,46 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     }
 
     private func openHTMLFileInBrowser(tabID: UUID, fileURL: URL) {
+        let openInBrowser: @MainActor @Sendable () -> Void = {
+            if let probeURL = URL(string: "https://example.com"),
+               let browserURL = NSWorkspace.shared.urlForApplication(toOpen: probeURL)
+            {
+                NSWorkspace.shared.open(
+                    [fileURL],
+                    withApplicationAt: browserURL,
+                    configuration: NSWorkspace.OpenConfiguration()
+                )
+            } else {
+                NSWorkspace.shared.open(fileURL)
+            }
+        }
+
         if let wsIndex = appState.workspaces.firstIndex(where: { $0.mainPaneRoot.tab(withID: tabID) != nil }),
            let tab = appState.workspaces[wsIndex].mainPaneRoot.tab(withID: tabID),
            tab.isDirty,
            let content = mainAreaController.currentText(for: tabID)
         {
-            do {
-                try writeTabContent(content, to: fileURL, tabID: tabID, workspaceIndex: wsIndex)
-                syncUI()
-            } catch {
-                showAlert(
-                    title: "Unable to Save File",
-                    message: error.localizedDescription,
-                    style: .warning
-                )
-                return
-            }
+            writeTabContentAsync(
+                content,
+                to: fileURL,
+                tabID: tabID,
+                workspaceIndex: wsIndex,
+                onSuccess: { [weak self] in
+                    self?.syncUI()
+                    openInBrowser()
+                },
+                onError: { [weak self] error in
+                    self?.showAlert(
+                        title: "Unable to Save File",
+                        message: error.localizedDescription,
+                        style: .warning
+                    )
+                }
+            )
+            return
         }
 
-        if let probeURL = URL(string: "https://example.com"),
-           let browserURL = NSWorkspace.shared.urlForApplication(toOpen: probeURL)
-        {
-            NSWorkspace.shared.open(
-                [fileURL],
-                withApplicationAt: browserURL,
-                configuration: NSWorkspace.OpenConfiguration()
-            )
-        } else {
-            NSWorkspace.shared.open(fileURL)
-        }
+        openInBrowser()
     }
 
     private func closeTab(groupID: UUID, tabID: UUID) {
@@ -4069,12 +4339,14 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             case .file:
                 if let fileURL = tab.fileURL, ScratchFileStore.isScratchFile(fileURL) {
                     let liveText = mainAreaController.currentText(for: tab.id)
-                    if !ScratchFileStore.deleteIfEmpty(fileURL, content: liveText),
-                       tab.isDirty,
-                       let content = liveText,
-                       let wsIndex = appState.workspaces.firstIndex(where: { $0.id == workspace.id })
-                    {
-                        try? writeTabContent(content, to: fileURL, tabID: tab.id, workspaceIndex: wsIndex)
+                    if let liveText, !liveText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        if tab.isDirty,
+                           let wsIndex = appState.workspaces.firstIndex(where: { $0.id == workspace.id })
+                        {
+                            writeTabContentAsync(liveText, to: fileURL, tabID: tab.id, workspaceIndex: wsIndex)
+                        }
+                    } else {
+                        ScratchFileStore.deleteIfEmptyAsync(at: fileURL, content: liveText)
                     }
                 } else if tab.isDirty, let fileURL = tab.fileURL {
                     guard confirmCloseDirtyFileTab(
@@ -4222,14 +4494,23 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 
     private func finishSavingTab(content: String, to fileURL: URL, tabID: UUID, workspaceIndex: Int) {
         let wsID = appState.workspaces[workspaceIndex].id
-        do {
-            try writeTabContent(content, to: fileURL, tabID: tabID, workspaceIndex: workspaceIndex)
-            syncUI()
-            refreshGitState(for: wsID)
-            refreshOpenDiffTabs(in: appState.workspaces[workspaceIndex])
-        } catch {
-            showErrorAlert(error)
-        }
+        writeTabContentAsync(
+            content,
+            to: fileURL,
+            tabID: tabID,
+            workspaceIndex: workspaceIndex,
+            onSuccess: { [weak self] in
+                guard let self else { return }
+                self.syncUI()
+                self.refreshGitState(for: wsID)
+                if let workspace = self.appState.workspaces.first(where: { $0.id == wsID }) {
+                    self.refreshOpenDiffTabs(in: workspace)
+                }
+            },
+            onError: { [weak self] error in
+                self?.showErrorAlert(error)
+            }
+        )
     }
 
     private func reloadExternalChange(tabID: UUID) {
@@ -4238,18 +4519,26 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
               let fileURL = tab.fileURL
         else { return }
 
-        let content: String?
-        if FileContentClassifier.classifyFile(at: fileURL) == .text {
-            guard let text = readFileText(at: fileURL) else { return }
-            content = text
-        } else {
-            content = nil
+        let wsID = appState.workspaces[wsIndex].id
+        Task.detached(priority: .userInitiated) { [weak self] in
+            let content: String?
+            if FileContentClassifier.classifyFile(at: fileURL) == .text {
+                guard let text = try? String(contentsOf: fileURL, encoding: .utf8) else { return }
+                content = text
+            } else {
+                content = nil
+            }
+            await MainActor.run { [weak self] in
+                guard let self,
+                      let currentWSIndex = self.appState.workspaces.firstIndex(where: { $0.id == wsID }),
+                      self.appState.workspaces[currentWSIndex].mainPaneRoot.tab(withID: tabID) != nil
+                else { return }
+                self.appState.workspaces[currentWSIndex].markTabDirty(id: tabID, isDirty: false)
+                self.mainAreaController.reloadBuffer(for: tabID, content: content)
+                self.refreshGitGutter(for: tabID)
+                self.syncUI()
+            }
         }
-
-        appState.workspaces[wsIndex].markTabDirty(id: tabID, isDirty: false)
-        mainAreaController.reloadBuffer(for: tabID, content: content)
-        refreshGitGutter(for: tabID)
-        syncUI()
     }
 
     private func applyHunk(diff: GitFileDiff, hunkIndex: Int, cached: Bool, reverse: Bool) {
@@ -4595,7 +4884,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         let service = gitService
         let generation = (gitGutterGenerations[tabID] ?? 0) &+ 1
         gitGutterGenerations[tabID] = generation
-        Task { [weak self] in
+        Task.detached(priority: .userInitiated) { [weak self] in
             let diffOutput = await service.diffAgainstHead(in: rootURL, path: relPath)
             let markers: [Int: GitGutterLineKind]
             if let diffOutput, let fileDiff = GitDiffParser.parseSingle(diffOutput) {
@@ -4624,18 +4913,88 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     }
 
     private func reloadCleanOpenFiles(in workspace: WorkspaceContext) {
+        var targets: [(tabID: UUID, url: URL)] = []
         for group in workspace.mainPaneRoot.allTabGroups {
             for tab in group.tabs where !tab.isDirty {
                 if case .file = tab.kind, let fileURL = tab.fileURL {
-                    if FileContentClassifier.classifyFile(at: fileURL) == .text {
-                        if let text = readFileText(at: fileURL) {
-                            mainAreaController.reloadBuffer(for: tab.id, content: text)
-                        }
-                    } else {
-                        mainAreaController.reloadBuffer(for: tab.id, content: nil)
-                    }
+                    targets.append((tab.id, fileURL))
                 }
             }
+        }
+        guard !targets.isEmpty else { return }
+        let wsID = workspace.id
+        let reloadTargets = targets
+        Task.detached(priority: .userInitiated) { [weak self] in
+            var loaded: [(tabID: UUID, content: String?)] = []
+            loaded.reserveCapacity(reloadTargets.count)
+            for target in reloadTargets {
+                if FileContentClassifier.classifyFile(at: target.url) == .text {
+                    if let text = try? String(contentsOf: target.url, encoding: .utf8) {
+                        loaded.append((target.tabID, text))
+                    }
+                } else {
+                    loaded.append((target.tabID, nil))
+                }
+            }
+            let reloadPairs = loaded
+            await MainActor.run { [weak self] in
+                guard let self,
+                      let currentWorkspace = self.appState.workspaces.first(where: { $0.id == wsID })
+                else { return }
+                for pair in reloadPairs {
+                    guard let tab = currentWorkspace.mainPaneRoot.tab(withID: pair.tabID),
+                          !tab.isDirty
+                    else { continue }
+                    self.mainAreaController.reloadBuffer(for: pair.tabID, content: pair.content)
+                }
+            }
+        }
+    }
+
+    private func navigateDiffFile(tabID: UUID, delta: Int) {
+        guard let wsIndex = appState.workspaces.firstIndex(where: { $0.mainPaneRoot.tab(withID: tabID) != nil }) else {
+            return
+        }
+        let workspace = appState.workspaces[wsIndex]
+        guard let tab = workspace.mainPaneRoot.tab(withID: tabID),
+              case .diff(let staged) = tab.kind,
+              let fileURL = tab.fileURL,
+              let targetEntry = gitStatuses[workspace.id]?.adjacentDiffEntry(
+                  for: fileURL,
+                  rootURL: workspace.rootURL,
+                  staged: staged,
+                  delta: delta
+              )
+        else { return }
+
+        let targetURL = workspace.rootURL.appendingPathComponent(targetEntry.path).standardizedFileURL
+        let targetResolvedPath = targetURL.resolvingSymlinksInPath().path
+
+        if let group = workspace.mainPaneRoot.allTabGroups.first(where: { $0.tabs.contains(where: { $0.id == tabID }) }),
+           let existing = group.tabs.first(where: {
+               $0.id != tabID
+                   && $0.resolvedFilePath == targetResolvedPath
+                   && $0.kind == .diff(staged: staged)
+           }) {
+            appState.workspaces[wsIndex].activeGroupID = group.id
+            appState.workspaces[wsIndex].mainPaneRoot.selectTab(id: existing.id, in: group.id)
+            syncUI()
+            if diffCache[existing.id] == nil {
+                loadDiff(for: existing, in: workspace.id)
+            }
+            return
+        }
+
+        var updatedTab: MainTabItem?
+        appState.workspaces[wsIndex].mainPaneRoot.updateTab(id: tabID) { item in
+            item.fileURL = targetURL
+            item.title = MainTabItem.defaultTitle(for: item.kind, fileURL: targetURL)
+            updatedTab = item
+        }
+        diffCache.removeValue(forKey: tabID)
+        syncUI()
+        if let updatedTab {
+            loadDiff(for: updatedTab, in: workspace.id)
         }
     }
 
@@ -4653,7 +5012,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         let generation = (diffLoadGenerations[tabID] ?? 0) &+ 1
         diffLoadGenerations[tabID] = generation
 
-        Task { [weak self] in
+        Task.detached(priority: .userInitiated) { [weak self] in
             do {
                 let rawDiff: String
                 if isUntracked {
@@ -4689,10 +5048,6 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         let prefix = rootPath.hasSuffix("/") ? rootPath : rootPath + "/"
         guard filePath.hasPrefix(prefix) else { return nil }
         return String(filePath.dropFirst(prefix.count))
-    }
-
-    private func readFileText(at url: URL) -> String? {
-        try? String(contentsOf: url, encoding: .utf8)
     }
 
     private func recordUserFileMutations(_ urls: [URL]) {
@@ -5054,9 +5409,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             terminalEnvProvider: { [weak self] workspace, session in
                 self?.terminalControlEnvironment(for: workspace, session: session) ?? [:]
             },
-            fileContentProvider: { [weak self] _, tab in
-                guard let url = tab.fileURL else { return nil }
-                return self?.readFileText(at: url)
+            fileContentProvider: { _, _ in
+                nil
             }
         )
 

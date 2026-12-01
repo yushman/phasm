@@ -216,15 +216,18 @@ public struct AgentChangeTracker: Sendable {
     }
 
     public let suppressionWindow: TimeInterval
+    public let maxTrackedEntries: Int
     private let clock: @Sendable () -> Date
     private var recentEditorSaves: [String: Date] = [:]
     private var agentTouchedTimestamps: [String: AgentTouchEntry] = [:]
 
     public init(
         suppressionWindow: TimeInterval = 0.5,
+        maxTrackedEntries: Int = 500,
         clock: @escaping @Sendable () -> Date = { Date() }
     ) {
         self.suppressionWindow = suppressionWindow
+        self.maxTrackedEntries = max(1, maxTrackedEntries)
         self.clock = clock
     }
 
@@ -253,11 +256,19 @@ public struct AgentChangeTracker: Sendable {
         }
 
         agentTouchedTimestamps[key] = AgentTouchEntry(url: normalized, timestamp: now)
+        if agentTouchedTimestamps.count > maxTrackedEntries,
+           let oldestKey = agentTouchedTimestamps.min(by: { $0.value.timestamp < $1.value.timestamp })?.key {
+            agentTouchedTimestamps.removeValue(forKey: oldestKey)
+        }
         return .externalAgentChange
     }
 
     public func isAgentTouched(_ url: URL) -> Bool {
         agentTouchedTimestamps[Self.normalizedKey(for: url)] != nil
+    }
+
+    public var agentTouchedPaths: Set<String> {
+        Set(agentTouchedTimestamps.keys)
     }
 
     public var agentTouchedURLs: [URL] {

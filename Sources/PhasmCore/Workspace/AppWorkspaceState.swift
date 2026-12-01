@@ -16,7 +16,14 @@ public enum MainTabKind: Sendable, Equatable {
 public struct MainTabItem: Identifiable, Sendable, Equatable {
     public let id: UUID
     public var title: String
-    public var fileURL: URL?
+    public var fileURL: URL? {
+        didSet {
+            if fileURL != oldValue {
+                resolvedFilePath = fileURL?.standardizedFileURL.resolvingSymlinksInPath().path
+            }
+        }
+    }
+    public private(set) var resolvedFilePath: String?
     public var kind: MainTabKind
     public var isDirty: Bool
     public var hasExternalUpdate: Bool
@@ -34,6 +41,7 @@ public struct MainTabItem: Identifiable, Sendable, Equatable {
         let normalizedURL = fileURL?.standardizedFileURL
         self.id = id
         self.fileURL = normalizedURL
+        self.resolvedFilePath = normalizedURL?.resolvingSymlinksInPath().path
         self.kind = kind
         self.isDirty = isDirty
         self.hasExternalUpdate = hasExternalUpdate
@@ -41,7 +49,7 @@ public struct MainTabItem: Identifiable, Sendable, Equatable {
         self.title = title ?? Self.defaultTitle(for: kind, fileURL: normalizedURL)
     }
 
-    private static func defaultTitle(for kind: MainTabKind, fileURL: URL?) -> String {
+    public static func defaultTitle(for kind: MainTabKind, fileURL: URL?) -> String {
         switch kind {
         case .file:
             return fileURL?.lastPathComponent ?? "Untitled"
@@ -429,7 +437,14 @@ public indirect enum MainPaneNode: Sendable, Equatable {
 
 public struct WorkspaceContext: Identifiable, Sendable {
     public let id: UUID
-    public var rootURL: URL
+    public var rootURL: URL {
+        didSet {
+            if rootURL != oldValue {
+                resolvedRootPath = rootURL.standardizedFileURL.resolvingSymlinksInPath().path
+            }
+        }
+    }
+    public private(set) var resolvedRootPath: String
     public var name: String
     public var mainPaneRoot: MainPaneNode
     public var activeGroupID: UUID
@@ -438,6 +453,7 @@ public struct WorkspaceContext: Identifiable, Sendable {
     public var reviewComments: [InlineReviewComment]
     public var lastFocusedTerminalTabID: UUID?
     public var tabLimit: Int
+    private var resolvedPathCache: [URL: String]
 
     public init(
         id: UUID = UUID(),
@@ -454,6 +470,7 @@ public struct WorkspaceContext: Identifiable, Sendable {
         let normalizedRoot = rootURL.standardizedFileURL
         self.id = id
         self.rootURL = normalizedRoot
+        self.resolvedRootPath = normalizedRoot.resolvingSymlinksInPath().path
         self.name = name ?? (normalizedRoot.lastPathComponent.isEmpty ? normalizedRoot.path : normalizedRoot.lastPathComponent)
 
         if let mainPaneRoot {
@@ -473,7 +490,14 @@ public struct WorkspaceContext: Identifiable, Sendable {
             self.activeGroupID = initialGroup.id
         }
 
-        self.recentFileURLs = recentFileURLs.map(\.standardizedFileURL)
+        let normalizedRecents = recentFileURLs.map(\.standardizedFileURL)
+        self.recentFileURLs = normalizedRecents
+        var cache: [URL: String] = [:]
+        cache.reserveCapacity(normalizedRecents.count)
+        for url in normalizedRecents {
+            cache[url] = url.resolvingSymlinksInPath().path
+        }
+        self.resolvedPathCache = cache
         self.agentTracker = agentTracker
         self.reviewComments = reviewComments
         self.lastFocusedTerminalTabID = lastFocusedTerminalTabID
@@ -488,15 +512,16 @@ public struct WorkspaceContext: Identifiable, Sendable {
         inGroup groupID: UUID? = nil
     ) -> MainTabItem {
         let normalized = url.standardizedFileURL
-        let targetPath = normalized.resolvingSymlinksInPath().path
-        recordRecentFile(normalized)
+        let targetPath = resolvedPath(for: normalized)
+        resolvedPathCache[normalized] = targetPath
+        recordRecentFile(normalized, resolvedPath: targetPath)
         let targetGroupID = resolvedGroupID(groupID)
         activeGroupID = targetGroupID
 
         if let group = mainPaneRoot.group(for: targetGroupID),
            let existing = group.tabs.first(where: {
                if case .file = $0.kind {
-                   return $0.fileURL?.standardizedFileURL.resolvingSymlinksInPath().path == targetPath
+                   return $0.resolvedFilePath == targetPath
                }
                return false
            }) {
@@ -524,13 +549,14 @@ public struct WorkspaceContext: Identifiable, Sendable {
         inGroup groupID: UUID? = nil
     ) -> MainTabItem {
         let normalized = url.standardizedFileURL
-        let targetPath = normalized.resolvingSymlinksInPath().path
+        let targetPath = resolvedPath(for: normalized)
+        resolvedPathCache[normalized] = targetPath
         let targetGroupID = resolvedGroupID(groupID)
         activeGroupID = targetGroupID
 
         if let group = mainPaneRoot.group(for: targetGroupID),
            let existing = group.tabs.first(where: {
-               $0.fileURL?.standardizedFileURL.resolvingSymlinksInPath().path == targetPath
+               $0.resolvedFilePath == targetPath
                    && $0.kind == .diff(staged: staged)
            }) {
             mainPaneRoot.selectTab(id: existing.id, in: targetGroupID)
@@ -639,11 +665,13 @@ public struct WorkspaceContext: Identifiable, Sendable {
             return .suppressed
         }
 
-        let targetPath = url.standardizedFileURL.resolvingSymlinksInPath().path
+        let normalized = url.standardizedFileURL
+        let targetPath = normalized.resolvingSymlinksInPath().path
+        resolvedPathCache[normalized] = targetPath
         var firstAction: ExternalReloadAction = .noOpenTab
 
         for group in mainPaneRoot.allTabGroups {
-            for tab in group.tabs where tab.fileURL?.standardizedFileURL.resolvingSymlinksInPath().path == targetPath {
+            for tab in group.tabs where tab.resolvedFilePath == targetPath {
                 guard case .file = tab.kind else { continue }
                 if tab.isDirty {
                     mainPaneRoot.updateTab(id: tab.id) { $0.hasExternalUpdate = true }
@@ -668,7 +696,7 @@ public struct WorkspaceContext: Identifiable, Sendable {
 
         for url in agentTracker.agentTouchedURLs {
             let normalized = url.standardizedFileURL
-            let key = normalized.resolvingSymlinksInPath().path
+            let key = resolvedPath(for: normalized)
             if seen.insert(key).inserted {
                 result.append((url: normalized, isAgentTouched: true))
             }
@@ -676,7 +704,7 @@ public struct WorkspaceContext: Identifiable, Sendable {
 
         for url in recentFileURLs {
             let normalized = url.standardizedFileURL
-            let key = normalized.resolvingSymlinksInPath().path
+            let key = resolvedPath(for: normalized)
             if seen.insert(key).inserted {
                 result.append((url: normalized, isAgentTouched: false))
             }
@@ -767,7 +795,10 @@ public struct WorkspaceContext: Identifiable, Sendable {
             transform(&session)
             tab.kind = .terminal(session)
             tab.title = session.title
-            tab.fileURL = session.workingDirectory
+            let workingDir = session.workingDirectory.standardizedFileURL
+            if tab.fileURL != workingDir {
+                tab.fileURL = workingDir
+            }
         }
     }
 
@@ -827,18 +858,19 @@ public struct WorkspaceContext: Identifiable, Sendable {
     public mutating func handleRenamedItem(from oldURL: URL, to newURL: URL) -> [UUID] {
         let normalizedOld = oldURL.standardizedFileURL
         let normalizedNew = newURL.standardizedFileURL
+        let oldPath = resolvedPath(for: normalizedOld)
         var updatedTabIDs: [UUID] = []
 
         for group in mainPaneRoot.allTabGroups {
             for tab in group.tabs {
-                guard let tabURL = tab.fileURL else { continue }
+                guard let tabPath = tab.resolvedFilePath else { continue }
                 switch tab.kind {
                 case .file, .diff:
                     break
                 case .projectTree, .terminal:
                     continue
                 }
-                guard let remapped = Self.remappedURL(tabURL, from: normalizedOld, to: normalizedNew) else {
+                guard let remapped = Self.remappedURL(itemPath: tabPath, fromOldPath: oldPath, to: normalizedNew) else {
                     continue
                 }
                 mainPaneRoot.updateTab(id: tab.id) { item in
@@ -852,12 +884,19 @@ public struct WorkspaceContext: Identifiable, Sendable {
                         break
                     }
                 }
+                resolvedPathCache[remapped] = remapped.resolvingSymlinksInPath().path
                 updatedTabIDs.append(tab.id)
             }
         }
 
         recentFileURLs = recentFileURLs.map { url in
-            Self.remappedURL(url, from: normalizedOld, to: normalizedNew) ?? url
+            let itemPath = resolvedPath(for: url)
+            guard let remapped = Self.remappedURL(itemPath: itemPath, fromOldPath: oldPath, to: normalizedNew) else {
+                return url
+            }
+            resolvedPathCache.removeValue(forKey: url.standardizedFileURL)
+            resolvedPathCache[remapped] = remapped.resolvingSymlinksInPath().path
+            return remapped
         }
 
         return updatedTabIDs
@@ -867,18 +906,19 @@ public struct WorkspaceContext: Identifiable, Sendable {
     public mutating func handleDeletedItems(at deletedURLs: [URL]) -> [UUID] {
         let normalizedDeleted = deletedURLs.map(\.standardizedFileURL)
         guard !normalizedDeleted.isEmpty else { return [] }
+        let targetPaths = normalizedDeleted.map { resolvedPath(for: $0) }
 
         var tabsToClose: [(groupID: UUID, tabID: UUID)] = []
         for group in mainPaneRoot.allTabGroups {
             for tab in group.tabs {
-                guard let tabURL = tab.fileURL else { continue }
+                guard let tabPath = tab.resolvedFilePath else { continue }
                 switch tab.kind {
                 case .file, .diff:
                     break
                 case .projectTree, .terminal:
                     continue
                 }
-                if Self.matchesAnyPath(tabURL, targets: normalizedDeleted) {
+                if Self.matchesAnyPath(tabPath, targetPaths: targetPaths) {
                     tabsToClose.append((group.id, tab.id))
                 }
             }
@@ -891,7 +931,16 @@ public struct WorkspaceContext: Identifiable, Sendable {
             }
         }
 
-        recentFileURLs.removeAll { Self.matchesAnyPath($0, targets: normalizedDeleted) }
+        var remainingRecentURLs: [URL] = []
+        remainingRecentURLs.reserveCapacity(recentFileURLs.count)
+        for url in recentFileURLs {
+            if Self.matchesAnyPath(resolvedPath(for: url), targetPaths: targetPaths) {
+                resolvedPathCache.removeValue(forKey: url.standardizedFileURL)
+            } else {
+                remainingRecentURLs.append(url)
+            }
+        }
+        recentFileURLs = remainingRecentURLs
 
         return closedTabIDs
     }
@@ -925,9 +974,9 @@ public struct WorkspaceContext: Identifiable, Sendable {
     }
 
     public func reviewComments(for fileURL: URL) -> [InlineReviewComment] {
-        let targetPath = fileURL.standardizedFileURL.resolvingSymlinksInPath().path
+        let targetPath = resolvedPath(for: fileURL.standardizedFileURL)
         return reviewComments.filter {
-            $0.fileURL.standardizedFileURL.resolvingSymlinksInPath().path == targetPath
+            resolvedPath(for: $0.fileURL.standardizedFileURL) == targetPath
         }
     }
 
@@ -967,9 +1016,7 @@ public struct WorkspaceContext: Identifiable, Sendable {
         return terminalTabs().first?.id
     }
 
-    private static func remappedURL(_ url: URL, from oldURL: URL, to newURL: URL) -> URL? {
-        let itemPath = url.standardizedFileURL.resolvingSymlinksInPath().path
-        let oldPath = oldURL.standardizedFileURL.resolvingSymlinksInPath().path
+    private static func remappedURL(itemPath: String, fromOldPath oldPath: String, to newURL: URL) -> URL? {
         if itemPath == oldPath {
             return newURL.standardizedFileURL
         }
@@ -981,10 +1028,8 @@ public struct WorkspaceContext: Identifiable, Sendable {
         return nil
     }
 
-    private static func matchesAnyPath(_ url: URL, targets: [URL]) -> Bool {
-        let itemPath = url.standardizedFileURL.resolvingSymlinksInPath().path
-        for target in targets {
-            let targetPath = target.standardizedFileURL.resolvingSymlinksInPath().path
+    private static func matchesAnyPath(_ itemPath: String, targetPaths: [String]) -> Bool {
+        for targetPath in targetPaths {
             if itemPath == targetPath {
                 return true
             }
@@ -994,6 +1039,11 @@ public struct WorkspaceContext: Identifiable, Sendable {
             }
         }
         return false
+    }
+
+    private func resolvedPath(for url: URL) -> String {
+        let normalized = url.standardizedFileURL
+        return resolvedPathCache[normalized] ?? normalized.resolvingSymlinksInPath().path
     }
 
     private func resolvedGroupID(_ groupID: UUID?) -> UUID {
@@ -1006,12 +1056,24 @@ public struct WorkspaceContext: Identifiable, Sendable {
         return mainPaneRoot.allTabGroups.first?.id ?? activeGroupID
     }
 
-    private mutating func recordRecentFile(_ url: URL) {
-        let key = url.standardizedFileURL.resolvingSymlinksInPath().path
-        recentFileURLs.removeAll { $0.standardizedFileURL.resolvingSymlinksInPath().path == key }
-        recentFileURLs.insert(url.standardizedFileURL, at: 0)
+    private mutating func recordRecentFile(_ url: URL, resolvedPath key: String? = nil) {
+        let normalized = url.standardizedFileURL
+        let resolvedKey = key ?? resolvedPath(for: normalized)
+        resolvedPathCache[normalized] = resolvedKey
+        var filteredRecentURLs: [URL] = []
+        filteredRecentURLs.reserveCapacity(recentFileURLs.count + 1)
+        filteredRecentURLs.append(normalized)
+        for existingURL in recentFileURLs where resolvedPath(for: existingURL) != resolvedKey {
+            filteredRecentURLs.append(existingURL)
+        }
+        recentFileURLs = filteredRecentURLs
         if recentFileURLs.count > 100 {
+            let evicted = recentFileURLs.suffix(from: 100)
             recentFileURLs.removeLast(recentFileURLs.count - 100)
+            let remaining = Set(recentFileURLs)
+            for evictedURL in evicted where !remaining.contains(evictedURL) {
+                resolvedPathCache.removeValue(forKey: evictedURL)
+            }
         }
     }
 }
@@ -1084,7 +1146,7 @@ public struct AppWorkspaceState: Sendable {
         let resolvedPath = normalized.resolvingSymlinksInPath().path
 
         if let existing = workspaces.first(where: {
-            $0.rootURL.resolvingSymlinksInPath().path == resolvedPath
+            $0.resolvedRootPath == resolvedPath
         }) {
             activeWorkspaceID = existing.id
             return existing
@@ -1259,7 +1321,7 @@ public struct AppWorkspaceState: Sendable {
         var candidates: [Candidate] = []
 
         for (wsIndex, workspace) in workspaces.enumerated() {
-            let rootPath = workspace.rootURL.standardizedFileURL.resolvingSymlinksInPath().path
+            let rootPath = workspace.resolvedRootPath
             let workspaceMatches = Self.isSameOrSubpath(normalizedCWD, of: rootPath)
             let isActiveWorkspace = workspace.id == activeWorkspaceID
             let activeTabID = workspace.activeTab?.id
@@ -1267,7 +1329,13 @@ public struct AppWorkspaceState: Sendable {
             for group in workspace.mainPaneRoot.allTabGroups {
                 for tab in group.tabs {
                     guard case .terminal(let session) = tab.kind else { continue }
-                    let sessionPath = session.workingDirectory.standardizedFileURL.resolvingSymlinksInPath().path
+                    let sessionPath: String
+                    if let cachedPath = tab.resolvedFilePath,
+                       tab.fileURL?.standardizedFileURL == session.workingDirectory.standardizedFileURL {
+                        sessionPath = cachedPath
+                    } else {
+                        sessionPath = session.workingDirectory.standardizedFileURL.resolvingSymlinksInPath().path
+                    }
                     let exactCWD = normalizedCWD == sessionPath
                     let cwdMatches = exactCWD || Self.isSameOrSubpath(normalizedCWD, of: sessionPath)
                     guard cwdMatches || workspaceMatches else { continue }

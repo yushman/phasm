@@ -1,4 +1,5 @@
 import AppKit
+import ImageIO
 import PhasmCore
 import STTextView
 import STTextViewCommon
@@ -86,6 +87,17 @@ final class EditorDocumentViewController: NSViewController {
     private var isMarkdownPreviewActive = false
     private var manualLanguageOverride: EditorLanguageInfo?
     private var hasLoadedInitialContent = false
+    private var contentLoadGeneration: UInt64 = 0
+    private var contentLoadTask: Task<Void, Never>?
+    private var isLoadingContent = false
+    private var pendingNavigation: (line: Int, column: Int?)?
+
+    private enum LoadedDisplayContent: Sendable {
+        case cgImage(CGImage, byteCount: Int)
+        case imageData(Data, byteCount: Int)
+        case binary(byteCount: Int)
+        case text(String, byteCount: Int)
+    }
 
     var isEditableTextDocument: Bool {
         displayKind == .text
@@ -290,12 +302,24 @@ final class EditorDocumentViewController: NSViewController {
 
         if !hasLoadedInitialContent {
             hasLoadedInitialContent = true
-            loadDisplayContent(resetImageZoom: true, textProvider: fileContentProvider)
-        }
-
-        if isEditableTextDocument {
+            if case .file(let line, let column) = tab.kind, let line {
+                pendingNavigation = (line, column)
+            }
+            let preloaded = fileContentProvider()
+            loadDisplayContent(
+                resetImageZoom: true,
+                preloadedText: preloaded,
+                forceReattachSyntax: false,
+                refreshMarkdownOnComplete: false
+            )
+        } else if isLoadingContent {
+            if case .file(let line, let column) = tab.kind, let line {
+                pendingNavigation = (line, column)
+            }
+            updatePathBar()
+        } else if isEditableTextDocument {
             let currentText = textView.text ?? ""
-            byteCount = fileURL.map { fileByteSize(for: $0, fallbackText: currentText) } ?? currentText.utf8.count
+            byteCount = currentText.utf8.count
             let isLarge = byteCount > largeFileThresholdBytes
             applyLargeFileBehavior(byteCount: byteCount, hasExternalUpdate: tab.hasExternalUpdate)
             updatePathBar()
@@ -325,25 +349,12 @@ final class EditorDocumentViewController: NSViewController {
         hasExternalUpdate = false
         removeSyntaxHighlightingPlugin()
         let wasImage = (displayKind == .image)
-        loadDisplayContent(resetImageZoom: !wasImage) {
-            content ?? self.fileURL.flatMap { try? String(contentsOf: $0, encoding: .utf8) }
-        }
-
-        if isEditableTextDocument {
-            let currentText = textView.text ?? ""
-            byteCount = fileURL.map { fileByteSize(for: $0, fallbackText: currentText) } ?? currentText.utf8.count
-            let isLarge = byteCount > largeFileThresholdBytes
-            applyLargeFileBehavior(byteCount: byteCount, hasExternalUpdate: false)
-            updatePathBar()
-            syncSyntaxHighlighting(isLarge: isLarge, forceReattach: true)
-            updateCursorPosition()
-            if isShowingMarkdownPreview {
-                refreshMarkdownPreview()
-            }
-        } else {
-            updatePathBar()
-            setBannerVisible(false)
-        }
+        loadDisplayContent(
+            resetImageZoom: !wasImage,
+            preloadedText: content,
+            forceReattachSyntax: true,
+            refreshMarkdownOnComplete: true
+        )
     }
 
     func replaceTextPreservingCursor(_ newText: String, markDirty: Bool) {
@@ -650,35 +661,146 @@ final class EditorDocumentViewController: NSViewController {
         }
     }
 
-    private func loadDisplayContent(resetImageZoom: Bool, textProvider: () -> String?) {
+    private func loadDisplayContent(
+        resetImageZoom: Bool,
+        preloadedText: String?,
+        forceReattachSyntax: Bool,
+        refreshMarkdownOnComplete: Bool
+    ) {
+        contentLoadTask?.cancel()
+        contentLoadTask = nil
+        contentLoadGeneration &+= 1
+        let generation = contentLoadGeneration
+
         guard let url = fileURL else {
+            isLoadingContent = false
             applyDisplayMode(.text)
-            let loaded = textProvider() ?? ""
+            let loaded = preloadedText ?? ""
             setTextProgrammatically(loaded)
             byteCount = loaded.utf8.count
+            finishApplyingLoadedText(
+                forceReattachSyntax: forceReattachSyntax,
+                refreshMarkdown: refreshMarkdownOnComplete
+            )
             return
         }
 
+        if let preloadedText {
+            isLoadingContent = false
+            applyDisplayMode(.text)
+            setTextProgrammatically(preloadedText)
+            byteCount = preloadedText.utf8.count
+            finishApplyingLoadedText(
+                forceReattachSyntax: forceReattachSyntax,
+                refreshMarkdown: refreshMarkdownOnComplete
+            )
+            return
+        }
+
+        isLoadingContent = true
+        updatePathBar()
+        let expectedTabID = tabID
+        contentLoadTask = Task.detached(priority: .userInitiated) { [weak self] in
+            let loaded = Self.loadFileContentFromDisk(at: url)
+            guard !Task.isCancelled else { return }
+            await MainActor.run { [weak self] in
+                guard let self,
+                      self.contentLoadGeneration == generation,
+                      self.tabID == expectedTabID,
+                      self.fileURL == url
+                else { return }
+                self.contentLoadTask = nil
+                self.isLoadingContent = false
+                self.applyLoadedDisplayContent(
+                    loaded,
+                    url: url,
+                    resetImageZoom: resetImageZoom,
+                    forceReattachSyntax: forceReattachSyntax,
+                    refreshMarkdownOnComplete: refreshMarkdownOnComplete
+                )
+            }
+        }
+    }
+
+    private nonisolated static func loadFileContentFromDisk(at url: URL) -> LoadedDisplayContent {
+        let fileSize = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize
         switch FileContentClassifier.classifyFile(at: url) {
         case .image:
-            if let image = NSImage(contentsOf: url) {
+            if let data = try? Data(contentsOf: url) {
+                if let source = CGImageSourceCreateWithData(data as CFData, nil),
+                   let cgImage = CGImageSourceCreateImageAtIndex(source, 0, nil) {
+                    return .cgImage(cgImage, byteCount: fileSize ?? data.count)
+                }
+                return .imageData(data, byteCount: fileSize ?? data.count)
+            }
+            return .binary(byteCount: fileSize ?? 0)
+        case .binary:
+            return .binary(byteCount: fileSize ?? 0)
+        case .text:
+            let text = (try? String(contentsOf: url, encoding: .utf8)) ?? ""
+            return .text(text, byteCount: fileSize ?? text.utf8.count)
+        }
+    }
+
+    private func applyLoadedDisplayContent(
+        _ loaded: LoadedDisplayContent,
+        url: URL,
+        resetImageZoom: Bool,
+        forceReattachSyntax: Bool,
+        refreshMarkdownOnComplete: Bool
+    ) {
+        switch loaded {
+        case .cgImage(let cgImage, let size):
+            let image = NSImage(
+                cgImage: cgImage,
+                size: NSSize(width: cgImage.width, height: cgImage.height)
+            )
+            applyDisplayMode(.image)
+            imagePreviewView.configure(url: url, image: image, resetZoom: resetImageZoom)
+            byteCount = size
+            updatePathBar()
+            setBannerVisible(false)
+        case .imageData(let data, let size):
+            if let image = NSImage(data: data) {
                 applyDisplayMode(.image)
                 imagePreviewView.configure(url: url, image: image, resetZoom: resetImageZoom)
-                byteCount = fileByteSize(for: url, fallbackText: "")
             } else {
                 applyDisplayMode(.binary)
                 binaryFallbackView.configure(url: url)
-                byteCount = fileByteSize(for: url, fallbackText: "")
             }
-        case .binary:
+            byteCount = size
+            updatePathBar()
+            setBannerVisible(false)
+        case .binary(let size):
             applyDisplayMode(.binary)
             binaryFallbackView.configure(url: url)
-            byteCount = fileByteSize(for: url, fallbackText: "")
-        case .text:
+            byteCount = size
+            updatePathBar()
+            setBannerVisible(false)
+        case .text(let text, let size):
             applyDisplayMode(.text)
-            let loaded = textProvider() ?? ""
-            setTextProgrammatically(loaded)
-            byteCount = fileByteSize(for: url, fallbackText: loaded)
+            setTextProgrammatically(text)
+            byteCount = size
+            finishApplyingLoadedText(
+                forceReattachSyntax: forceReattachSyntax,
+                refreshMarkdown: refreshMarkdownOnComplete
+            )
+        }
+    }
+
+    private func finishApplyingLoadedText(forceReattachSyntax: Bool, refreshMarkdown: Bool) {
+        let isLarge = byteCount > largeFileThresholdBytes
+        applyLargeFileBehavior(byteCount: byteCount, hasExternalUpdate: hasExternalUpdate)
+        updatePathBar()
+        syncSyntaxHighlighting(isLarge: isLarge, forceReattach: forceReattachSyntax)
+        if let nav = pendingNavigation {
+            pendingNavigation = nil
+            lastAppliedNavigation = (nav.line, nav.column)
+            scrollTo(line: nav.line, column: nav.column ?? 1)
+        }
+        updateCursorPosition()
+        if refreshMarkdown && isShowingMarkdownPreview {
+            refreshMarkdownPreview()
         }
     }
 
@@ -938,13 +1060,6 @@ final class EditorDocumentViewController: NSViewController {
         }
         activeSyntaxLanguage = nil
         isSyntaxHighlightingActive = false
-    }
-
-    private func fileByteSize(for url: URL, fallbackText: String) -> Int {
-        if let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize {
-            return size
-        }
-        return fallbackText.utf8.count
     }
 
     private func applyLargeFileBehavior(byteCount: Int, hasExternalUpdate: Bool) {

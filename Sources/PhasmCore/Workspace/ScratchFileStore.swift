@@ -15,6 +15,7 @@ public struct ScratchFileItem: Identifiable, Sendable, Equatable {
 
 public enum ScratchFileStore {
     public static let defaultTTL: TimeInterval = 30 * 24 * 60 * 60
+    private static let ioQueue = DispatchQueue(label: "dev.phasm.scratch-file-store", qos: .utility)
 
     public static func defaultDirectory(fileManager: FileManager = .default) -> URL {
         let appSupport = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
@@ -119,6 +120,23 @@ public enum ScratchFileStore {
             return true
         } catch {
             return false
+        }
+    }
+
+    public static func deleteIfEmptyAsync(
+        at url: URL,
+        content: String? = nil,
+        directory: URL = defaultDirectory()
+    ) {
+        let standardizedURL = url.standardizedFileURL
+        let standardizedDir = directory.standardizedFileURL
+        ioQueue.async {
+            _ = deleteIfEmpty(
+                standardizedURL,
+                content: content,
+                directory: standardizedDir,
+                fileManager: FileManager()
+            )
         }
     }
 

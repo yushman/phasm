@@ -70,8 +70,14 @@ final class ProjectTreeViewController: NSViewController {
     private var cachedResolvedRootPath: String?
     private var rootNodes: [ProjectOutlineNode] = []
     private var isReloadingTree = false
+    private var treeGeneration: UInt64 = 0
+    private var reloadTask: Task<Void, Never>?
+    private var expandTask: Task<Void, Never>?
+    private var revealTask: Task<Void, Never>?
+    private var loadingChildURLs: Set<URL> = []
     private var ignoredNames: Set<String> = FileTreeScanner.defaultIgnoredNames
     private var agentTouchedPaths: Set<String> = []
+    private var lastGitStatusEntries: [GitStatusEntry] = []
     private var statusByRelativePath: [String: GitStatusEntry] = [:]
     private var directoryStatusByRelativePath: [String: GitFileChangeKind] = [:]
     private var cutURLs: [URL] = []
@@ -235,7 +241,7 @@ final class ProjectTreeViewController: NSViewController {
     func update(
         rootURL: URL?,
         gitStatus: GitRepositoryStatus?,
-        agentTouchedURLs: [URL],
+        agentTouchedPaths newAgentTouchedPaths: Set<String>,
         ignoredNames: Set<String> = FileTreeScanner.defaultIgnoredNames,
         forceTreeReload: Bool = false,
         workspaceName: String? = nil,
@@ -261,19 +267,25 @@ final class ProjectTreeViewController: NSViewController {
         collapseAllButton.isEnabled = hasRoot
         refreshButton.isEnabled = hasRoot
 
-        let newAgentTouchedPaths = Set(agentTouchedURLs.map { $0.standardizedFileURL.resolvingSymlinksInPath().path })
         let entries = gitStatus?.entries ?? []
-        let newStatusByRelativePath = Dictionary(
-            entries.map { ($0.path, $0) },
-            uniquingKeysWith: { first, _ in first }
-        )
-        let newDirectoryStatusByRelativePath = computeDirectoryStatuses(from: entries)
-        let metadataChanged = agentTouchedPaths != newAgentTouchedPaths
-            || statusByRelativePath != newStatusByRelativePath
-            || directoryStatusByRelativePath != newDirectoryStatusByRelativePath
+        var metadataChanged = agentTouchedPaths != newAgentTouchedPaths
         agentTouchedPaths = newAgentTouchedPaths
-        statusByRelativePath = newStatusByRelativePath
-        directoryStatusByRelativePath = newDirectoryStatusByRelativePath
+
+        if lastGitStatusEntries != entries {
+            lastGitStatusEntries = entries
+            let newStatusByRelativePath = Dictionary(
+                entries.map { ($0.path, $0) },
+                uniquingKeysWith: { first, _ in first }
+            )
+            let newDirectoryStatusByRelativePath = computeDirectoryStatuses(from: entries)
+            if statusByRelativePath != newStatusByRelativePath
+                || directoryStatusByRelativePath != newDirectoryStatusByRelativePath
+            {
+                metadataChanged = true
+            }
+            statusByRelativePath = newStatusByRelativePath
+            directoryStatusByRelativePath = newDirectoryStatusByRelativePath
+        }
 
         if rootChanged || ignoredChanged || forceTreeReload {
             reloadProjectTree(preserveExpansion: !rootChanged)
@@ -296,44 +308,91 @@ final class ProjectTreeViewController: NSViewController {
 
     func revealFile(at url: URL) {
         loadViewIfNeeded()
-        guard currentRootURL != nil else { return }
-        if rootNodes.isEmpty {
-            reloadProjectTree(preserveExpansion: false)
-        }
+        guard let rootURL = currentRootURL else { return }
+        let ignored = ignoredNames
+        let pendingReload = reloadTask
+        let needsRootScan = rootNodes.isEmpty && pendingReload == nil
 
-        let targetResolved = url.standardizedFileURL.resolvingSymlinksInPath().path
-        guard let rootResolved = resolvedRootPath() else { return }
-        let prefix = rootResolved.hasSuffix("/") ? rootResolved : rootResolved + "/"
-        guard targetResolved.hasPrefix(prefix) else { return }
-
-        let relPath = String(targetResolved.dropFirst(prefix.count))
-        let components = relPath.split(separator: "/").map(String.init)
-        guard !components.isEmpty else { return }
-
-        var candidates = rootNodes
-        var matchedNode: ProjectOutlineNode?
-
-        for (index, component) in components.enumerated() {
-            let isLast = index == components.count - 1
-            guard let node = candidates.first(where: { $0.node.name == component }) else {
-                return
+        revealTask?.cancel()
+        revealTask = Task { @MainActor [weak self] in
+            if let pendingReload {
+                await pendingReload.value
             }
-            if isLast {
-                matchedNode = node
-            } else {
-                guard node.node.isDirectory else { return }
-                node.loadChildrenIfNeeded(ignoredNames: ignoredNames)
-                outlineView.expandItem(node)
-                candidates = node.children ?? []
-            }
-        }
+            guard let self, !Task.isCancelled, self.currentRootURL == rootURL else { return }
 
-        guard let targetNode = matchedNode else { return }
-        let row = outlineView.row(forItem: targetNode)
-        guard row >= 0 else { return }
-        outlineView.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
-        outlineView.scrollRowToVisible(row)
-        view.window?.makeFirstResponder(outlineView)
+            let generation = self.treeGeneration
+            let rootResolved = self.resolvedRootPath()
+            let targetURL = url.standardizedFileURL
+
+            let scanResult = await Task.detached(priority: .userInitiated) {
+                let resolvedRoot = rootResolved ?? rootURL.resolvingSymlinksInPath().path
+                let targetResolved = targetURL.resolvingSymlinksInPath().path
+                let prefix = resolvedRoot.hasSuffix("/") ? resolvedRoot : resolvedRoot + "/"
+                guard targetResolved.hasPrefix(prefix) else {
+                    return (
+                        components: [String](),
+                        scannedByURL: [URL: [FileTreeNode]](),
+                        rootScanned: [FileTreeNode]?.none
+                    )
+                }
+
+                let relPath = String(targetResolved.dropFirst(prefix.count))
+                let components = relPath.split(separator: "/").map(String.init)
+                guard !components.isEmpty else {
+                    return (components: [], scannedByURL: [:], rootScanned: nil)
+                }
+
+                let rootScanned: [FileTreeNode]? = needsRootScan
+                    ? FileTreeScanner.scanDirectory(at: rootURL, ignoredNames: ignored)
+                    : nil
+
+                var scannedByURL: [URL: [FileTreeNode]] = [:]
+                var currentDir = rootURL
+                for component in components.dropLast() {
+                    if Task.isCancelled { break }
+                    currentDir = currentDir.appendingPathComponent(component).standardizedFileURL
+                    scannedByURL[currentDir] = FileTreeScanner.scanDirectory(at: currentDir, ignoredNames: ignored)
+                }
+                return (components: components, scannedByURL: scannedByURL, rootScanned: rootScanned)
+            }.value
+
+            guard !Task.isCancelled, self.treeGeneration == generation else { return }
+            if let rootScanned = scanResult.rootScanned, self.rootNodes.isEmpty {
+                self.rootNodes = rootScanned.map(ProjectOutlineNode.init)
+                self.outlineView.reloadData()
+            }
+            guard !scanResult.components.isEmpty else { return }
+
+            var candidates = self.rootNodes
+            var matchedNode: ProjectOutlineNode?
+
+            for (index, component) in scanResult.components.enumerated() {
+                let isLast = index == scanResult.components.count - 1
+                guard let node = candidates.first(where: { $0.node.name == component }) else {
+                    return
+                }
+                if isLast {
+                    matchedNode = node
+                } else {
+                    guard node.node.isDirectory else { return }
+                    if node.children == nil, let scanned = scanResult.scannedByURL[node.node.url] {
+                        node.applyLoadedChildren(scanned)
+                        if self.outlineView.isItemExpanded(node) {
+                            self.outlineView.reloadItem(node, reloadChildren: true)
+                        }
+                    }
+                    self.outlineView.expandItem(node)
+                    candidates = node.children ?? []
+                }
+            }
+
+            guard let targetNode = matchedNode else { return }
+            let row = self.outlineView.row(forItem: targetNode)
+            guard row >= 0 else { return }
+            self.outlineView.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+            self.outlineView.scrollRowToVisible(row)
+            self.view.window?.makeFirstResponder(self.outlineView)
+        }
     }
 
     @objc private func newFileTapped() {
@@ -420,8 +479,33 @@ final class ProjectTreeViewController: NSViewController {
     }
 
     private func expandSubtree(_ nodes: [ProjectOutlineNode]) {
-        var expandedCount = 0
-        expandNodesRecursively(nodes, depth: 0, maxDepth: 8, maxExpanded: 500, expandedCount: &expandedCount)
+        let targetNodes = nodes.filter(\.node.isDirectory)
+        guard !targetNodes.isEmpty else { return }
+        let generation = treeGeneration
+        let ignored = ignoredNames
+        let seedURLs = targetNodes.map(\.node.url)
+
+        expandTask?.cancel()
+        expandTask = Task { @MainActor [weak self] in
+            let scannedByURL = await Task.detached(priority: .userInitiated) {
+                Self.scanSubtreeChildren(
+                    for: seedURLs,
+                    ignoredNames: ignored,
+                    maxDepth: 8,
+                    maxExpanded: 500
+                )
+            }.value
+            guard let self, !Task.isCancelled, self.treeGeneration == generation else { return }
+            var expandedCount = 0
+            self.applyScannedSubtreeAndExpand(
+                targetNodes,
+                scannedByURL: scannedByURL,
+                depth: 0,
+                maxDepth: 8,
+                maxExpanded: 500,
+                expandedCount: &expandedCount
+            )
+        }
     }
 
     private func promptForName(
@@ -517,8 +601,36 @@ final class ProjectTreeViewController: NSViewController {
         return result
     }
 
-    private func expandNodesRecursively(
+    private nonisolated static func scanSubtreeChildren(
+        for directoryURLs: [URL],
+        ignoredNames: Set<String>,
+        maxDepth: Int,
+        maxExpanded: Int
+    ) -> [URL: [FileTreeNode]] {
+        var result: [URL: [FileTreeNode]] = [:]
+        var expandedCount = 0
+
+        func visit(_ urls: [URL], depth: Int) {
+            guard depth < maxDepth else { return }
+            for url in urls {
+                guard !Task.isCancelled, expandedCount < maxExpanded else { return }
+                let children = FileTreeScanner.scanDirectory(at: url, ignoredNames: ignoredNames)
+                result[url] = children
+                expandedCount += 1
+                let childDirs = children.filter(\.isDirectory).map(\.url)
+                if !childDirs.isEmpty {
+                    visit(childDirs, depth: depth + 1)
+                }
+            }
+        }
+
+        visit(directoryURLs, depth: 0)
+        return result
+    }
+
+    private func applyScannedSubtreeAndExpand(
         _ nodes: [ProjectOutlineNode],
+        scannedByURL: [URL: [FileTreeNode]],
         depth: Int,
         maxDepth: Int,
         maxExpanded: Int,
@@ -527,12 +639,18 @@ final class ProjectTreeViewController: NSViewController {
         guard depth < maxDepth else { return }
         for node in nodes where node.node.isDirectory {
             guard expandedCount < maxExpanded else { return }
-            node.loadChildrenIfNeeded(ignoredNames: ignoredNames)
+            if node.children == nil, let scanned = scannedByURL[node.node.url] {
+                node.applyLoadedChildren(scanned)
+                if outlineView.isItemExpanded(node) {
+                    outlineView.reloadItem(node, reloadChildren: true)
+                }
+            }
             outlineView.expandItem(node)
             expandedCount += 1
             if let children = node.children {
-                expandNodesRecursively(
+                applyScannedSubtreeAndExpand(
                     children,
+                    scannedByURL: scannedByURL,
                     depth: depth + 1,
                     maxDepth: maxDepth,
                     maxExpanded: maxExpanded,
@@ -559,7 +677,6 @@ final class ProjectTreeViewController: NSViewController {
             if outlineView.isItemExpanded(node) {
                 outlineView.collapseItem(node)
             } else {
-                node.loadChildrenIfNeeded(ignoredNames: ignoredNames)
                 outlineView.expandItem(node)
             }
         } else {
@@ -615,7 +732,6 @@ final class ProjectTreeViewController: NSViewController {
                 if outlineView.isItemExpanded(node) {
                     outlineView.collapseItem(node)
                 } else {
-                    node.loadChildrenIfNeeded(ignoredNames: ignoredNames)
                     outlineView.expandItem(node)
                 }
             } else {
@@ -677,86 +793,117 @@ final class ProjectTreeViewController: NSViewController {
 
         let normalizedCut = Set(cutURLs.map(\.standardizedFileURL))
         let isMove = !normalizedCut.isEmpty && normalizedCut == Set(sourceURLs)
-        let fileManager = FileManager.default
-        let destResolvedPath = destinationDir.resolvingSymlinksInPath().path
-        var movedPairs: [(URL, URL)] = []
-        var movedSources: Set<URL> = []
-        var didMutate = false
-        var firstError: Error?
+        let destDir = destinationDir.standardizedFileURL
 
-        for sourceURL in sourceURLs {
-            let sourceResolvedPath = sourceURL.resolvingSymlinksInPath().path
-            if sourceResolvedPath == destResolvedPath || destResolvedPath.hasPrefix(sourceResolvedPath + "/") {
-                continue
-            }
-            if isMove && sourceURL.deletingLastPathComponent().standardizedFileURL == destinationDir.standardizedFileURL {
-                continue
-            }
+        Task { @MainActor [weak self] in
+            let result = await Task.detached(priority: .userInitiated) { [weak self] in
+                let fileManager = FileManager.default
+                let destResolvedPath = destDir.resolvingSymlinksInPath().path
+                var movedPairs: [(URL, URL)] = []
+                var movedSources: Set<URL> = []
+                var didMutate = false
+                var firstError: Error?
 
-            let targetURL = FileTreeOperations.uniqueDestinationURL(for: sourceURL, in: destinationDir)
-            do {
-                if isMove {
-                    onWillMutatePaths?([sourceURL, targetURL])
-                    try fileManager.moveItem(at: sourceURL, to: targetURL)
-                    movedPairs.append((sourceURL, targetURL))
-                    movedSources.insert(sourceURL.standardizedFileURL)
-                } else {
-                    onWillMutatePaths?([targetURL])
-                    try fileManager.copyItem(at: sourceURL, to: targetURL)
+                for sourceURL in sourceURLs {
+                    let sourceResolvedPath = sourceURL.resolvingSymlinksInPath().path
+                    if sourceResolvedPath == destResolvedPath || destResolvedPath.hasPrefix(sourceResolvedPath + "/") {
+                        continue
+                    }
+                    if isMove && sourceURL.deletingLastPathComponent().standardizedFileURL == destDir {
+                        continue
+                    }
+
+                    let targetURL = FileTreeOperations.uniqueDestinationURL(for: sourceURL, in: destDir)
+                    do {
+                        if isMove {
+                            await MainActor.run {
+                                self?.onWillMutatePaths?([sourceURL, targetURL])
+                            }
+                            try fileManager.moveItem(at: sourceURL, to: targetURL)
+                            movedPairs.append((sourceURL, targetURL))
+                            movedSources.insert(sourceURL.standardizedFileURL)
+                        } else {
+                            await MainActor.run {
+                                self?.onWillMutatePaths?([targetURL])
+                            }
+                            try fileManager.copyItem(at: sourceURL, to: targetURL)
+                        }
+                        didMutate = true
+                    } catch {
+                        if firstError == nil {
+                            firstError = error
+                        }
+                    }
                 }
-                didMutate = true
-            } catch {
-                if firstError == nil {
-                    firstError = error
+
+                return (
+                    movedPairs: movedPairs,
+                    movedSources: movedSources,
+                    didMutate: didMutate,
+                    firstError: firstError
+                )
+            }.value
+
+            guard let self else { return }
+            if isMove {
+                if result.firstError == nil {
+                    self.cutURLs.removeAll()
+                } else if !result.movedSources.isEmpty {
+                    self.cutURLs.removeAll { result.movedSources.contains($0.standardizedFileURL) }
                 }
             }
-        }
 
-        if isMove {
-            if firstError == nil {
-                cutURLs.removeAll()
-            } else if !movedSources.isEmpty {
-                cutURLs.removeAll { movedSources.contains($0.standardizedFileURL) }
+            if result.didMutate {
+                self.reloadProjectTree(
+                    preserveExpansion: true,
+                    additionalExpandedURLs: self.ancestorDirectories(of: destDir)
+                )
+                for (oldURL, newURL) in result.movedPairs {
+                    self.onDidRenameItem?(oldURL, newURL)
+                }
             }
-        }
 
-        if didMutate {
-            reloadProjectTree(preserveExpansion: true, additionalExpandedURLs: ancestorDirectories(of: destinationDir))
-            for (oldURL, newURL) in movedPairs {
-                onDidRenameItem?(oldURL, newURL)
+            if let firstError = result.firstError {
+                self.showErrorAlert(firstError)
             }
-        }
-
-        if let firstError {
-            showErrorAlert(firstError)
         }
     }
 
     private func duplicateItems(_ urls: [URL]) {
         guard !urls.isEmpty else { return }
-        let fileManager = FileManager.default
-        var didMutate = false
-        var firstError: Error?
 
-        for sourceURL in urls {
-            let parentDir = sourceURL.deletingLastPathComponent().standardizedFileURL
-            let destinationURL = FileTreeOperations.uniqueDestinationURL(for: sourceURL, in: parentDir)
-            do {
-                onWillMutatePaths?([destinationURL])
-                try fileManager.copyItem(at: sourceURL, to: destinationURL)
-                didMutate = true
-            } catch {
-                if firstError == nil {
-                    firstError = error
+        Task { @MainActor [weak self] in
+            let result = await Task.detached(priority: .userInitiated) { [weak self] in
+                let fileManager = FileManager.default
+                var didMutate = false
+                var firstError: Error?
+
+                for sourceURL in urls {
+                    let parentDir = sourceURL.deletingLastPathComponent().standardizedFileURL
+                    let destinationURL = FileTreeOperations.uniqueDestinationURL(for: sourceURL, in: parentDir)
+                    do {
+                        await MainActor.run {
+                            self?.onWillMutatePaths?([destinationURL])
+                        }
+                        try fileManager.copyItem(at: sourceURL, to: destinationURL)
+                        didMutate = true
+                    } catch {
+                        if firstError == nil {
+                            firstError = error
+                        }
+                    }
                 }
-            }
-        }
 
-        if didMutate {
-            refreshTree()
-        }
-        if let firstError {
-            showErrorAlert(firstError)
+                return (didMutate: didMutate, firstError: firstError)
+            }.value
+
+            guard let self else { return }
+            if result.didMutate {
+                self.refreshTree()
+            }
+            if let firstError = result.firstError {
+                self.showErrorAlert(firstError)
+            }
         }
     }
 
@@ -821,26 +968,34 @@ final class ProjectTreeViewController: NSViewController {
 
         guard alert.runModal() == .alertFirstButtonReturn else { return }
 
-        var trashedURLs: [URL] = []
-        var firstError: Error?
-        for url in urls {
-            do {
-                onWillMutatePaths?([url])
-                try FileManager.default.trashItem(at: url, resultingItemURL: nil)
-                trashedURLs.append(url)
-            } catch {
-                if firstError == nil {
-                    firstError = error
-                }
-            }
-        }
+        onWillMutatePaths?(urls)
 
-        if !trashedURLs.isEmpty {
-            refreshTree()
-            onDidDeleteItems?(trashedURLs)
-        }
-        if let firstError {
-            showErrorAlert(firstError)
+        Task { @MainActor [weak self] in
+            let result = await Task.detached(priority: .userInitiated) {
+                let fileManager = FileManager.default
+                var trashedURLs: [URL] = []
+                var firstError: Error?
+                for url in urls {
+                    do {
+                        try fileManager.trashItem(at: url, resultingItemURL: nil)
+                        trashedURLs.append(url)
+                    } catch {
+                        if firstError == nil {
+                            firstError = error
+                        }
+                    }
+                }
+                return (trashedURLs: trashedURLs, firstError: firstError)
+            }.value
+
+            guard let self else { return }
+            if !result.trashedURLs.isEmpty {
+                self.refreshTree()
+                self.onDidDeleteItems?(result.trashedURLs)
+            }
+            if let firstError = result.firstError {
+                self.showErrorAlert(firstError)
+            }
         }
     }
 
@@ -968,10 +1123,13 @@ final class ProjectTreeViewController: NSViewController {
     }
 
     private func reloadProjectTree(preserveExpansion: Bool, additionalExpandedURLs: Set<URL> = []) {
-        isReloadingTree = true
-        defer { isReloadingTree = false }
+        treeGeneration &+= 1
+        let generation = treeGeneration
+        reloadTask?.cancel()
+        expandTask?.cancel()
+        loadingChildURLs.removeAll()
 
-        guard let currentRootURL else {
+        guard let rootURL = currentRootURL else {
             rootNodes = []
             outlineView.reloadData()
             return
@@ -979,12 +1137,60 @@ final class ProjectTreeViewController: NSViewController {
 
         var expandedURLs = preserveExpansion ? collectExpandedURLs() : []
         expandedURLs.formUnion(additionalExpandedURLs)
-        rootNodes = FileTreeScanner.scanDirectory(at: currentRootURL, ignoredNames: ignoredNames)
-            .map(ProjectOutlineNode.init)
-        outlineView.reloadData()
+        let expandedSnapshot = expandedURLs
+        let ignored = ignoredNames
 
-        if !expandedURLs.isEmpty {
-            restoreExpansion(for: rootNodes, expandedURLs: expandedURLs)
+        reloadTask = Task { @MainActor [weak self] in
+            let scanned = await Task.detached(priority: .userInitiated) {
+                Self.scanTree(at: rootURL, ignoredNames: ignored, expandedURLs: expandedSnapshot)
+            }.value
+            guard let self, !Task.isCancelled, self.treeGeneration == generation else { return }
+            self.isReloadingTree = true
+            defer { self.isReloadingTree = false }
+            self.rootNodes = scanned.map(ProjectOutlineNode.init)
+            self.outlineView.reloadData()
+            if !expandedSnapshot.isEmpty {
+                self.restoreExpansion(for: self.rootNodes, expandedURLs: expandedSnapshot)
+            }
+        }
+    }
+
+    private nonisolated static func scanTree(
+        at directoryURL: URL,
+        ignoredNames: Set<String>,
+        expandedURLs: Set<URL>
+    ) -> [FileTreeNode] {
+        var nodes = FileTreeScanner.scanDirectory(at: directoryURL, ignoredNames: ignoredNames)
+        guard !expandedURLs.isEmpty else { return nodes }
+        for index in nodes.indices where nodes[index].isDirectory && expandedURLs.contains(nodes[index].url) {
+            if Task.isCancelled { break }
+            nodes[index].children = scanTree(
+                at: nodes[index].url,
+                ignoredNames: ignoredNames,
+                expandedURLs: expandedURLs
+            )
+        }
+        return nodes
+    }
+
+    private func loadChildrenAsyncIfNeeded(for node: ProjectOutlineNode) {
+        guard node.node.isDirectory, node.children == nil else { return }
+        let url = node.node.url
+        guard loadingChildURLs.insert(url).inserted else { return }
+        let generation = treeGeneration
+        let ignored = ignoredNames
+
+        Task { @MainActor [weak self] in
+            let scanned = await Task.detached(priority: .userInitiated) {
+                FileTreeScanner.scanDirectory(at: url, ignoredNames: ignored)
+            }.value
+            guard let self else { return }
+            self.loadingChildURLs.remove(url)
+            guard self.treeGeneration == generation else { return }
+            node.applyLoadedChildren(scanned)
+            if self.outlineView.row(forItem: node) >= 0 {
+                self.outlineView.reloadItem(node, reloadChildren: true)
+            }
         }
     }
 
@@ -1001,11 +1207,9 @@ final class ProjectTreeViewController: NSViewController {
 
     private func restoreExpansion(for nodes: [ProjectOutlineNode], expandedURLs: Set<URL>) {
         for node in nodes where node.node.isDirectory && expandedURLs.contains(node.node.url) {
-            node.loadChildrenIfNeeded(ignoredNames: ignoredNames)
+            guard let children = node.children else { continue }
             outlineView.expandItem(node)
-            if let children = node.children {
-                restoreExpansion(for: children, expandedURLs: expandedURLs)
-            }
+            restoreExpansion(for: children, expandedURLs: expandedURLs)
         }
     }
 
@@ -1096,15 +1300,17 @@ final class ProjectTreeViewController: NSViewController {
 extension ProjectTreeViewController: NSOutlineViewDataSource, NSOutlineViewDelegate {
     func outlineView(_ outlineView: NSOutlineView, numberOfChildrenOfItem item: Any?) -> Int {
         if let node = item as? ProjectOutlineNode {
-            node.loadChildrenIfNeeded(ignoredNames: ignoredNames)
-            return node.children?.count ?? 0
+            if let children = node.children {
+                return children.count
+            }
+            loadChildrenAsyncIfNeeded(for: node)
+            return 0
         }
         return rootNodes.count
     }
 
     func outlineView(_ outlineView: NSOutlineView, child index: Int, ofItem item: Any?) -> Any {
         if let node = item as? ProjectOutlineNode {
-            node.loadChildrenIfNeeded(ignoredNames: ignoredNames)
             return node.children![index]
         }
         return rootNodes[index]
@@ -1494,10 +1700,9 @@ private final class ProjectOutlineNode {
         self.children = node.children?.map(ProjectOutlineNode.init)
     }
 
-    func loadChildrenIfNeeded(ignoredNames: Set<String>) {
-        guard node.isDirectory, children == nil else { return }
-        FileTreeScanner.loadChildren(for: &node, ignoredNames: ignoredNames)
-        children = (node.children ?? []).map(ProjectOutlineNode.init)
+    func applyLoadedChildren(_ childNodes: [FileTreeNode]) {
+        node.children = childNodes
+        children = childNodes.map(ProjectOutlineNode.init)
     }
 }
 

@@ -1,9 +1,14 @@
 import AppKit
 import PhasmCore
 
-enum QuickOpenMode {
+enum QuickOpenMode: Sendable {
     case projectFiles
     case recentAndAgent
+}
+
+private struct QuickOpenItem: Sendable {
+    let entry: ProjectFileEntry
+    let isAgentTouched: Bool
 }
 
 @MainActor
@@ -21,9 +26,11 @@ final class QuickOpenPanelController: NSWindowController, NSWindowDelegate, NSTe
     private var rootURL: URL?
     private var isIndexing = false
     private var allProjectEntries: [ProjectFileEntry] = []
-    private var recentEntries: [(entry: ProjectFileEntry, isAgentTouched: Bool)] = []
+    private var recentEntries: [QuickOpenItem] = []
     private var agentTouchedPaths: Set<String> = []
-    private var displayedItems: [(entry: ProjectFileEntry, isAgentTouched: Bool)] = []
+    private var displayedItems: [QuickOpenItem] = []
+    private var filterTask: Task<Void, Never>?
+    private var filterGeneration: UInt64 = 0
 
     init() {
         let panel = QuickOpenPanel(
@@ -61,23 +68,28 @@ final class QuickOpenPanelController: NSWindowController, NSWindowDelegate, NSTe
         rootURL: URL?,
         entries: [ProjectFileEntry],
         recentAndAgentFiles: [(url: URL, isAgentTouched: Bool)],
-        agentTouchedURLs: [URL],
+        agentTouchedPaths: Set<String>,
         isIndexing: Bool = false
     ) {
         self.mode = mode
         self.rootURL = rootURL?.standardizedFileURL
         self.isIndexing = isIndexing
         self.allProjectEntries = entries
-        self.agentTouchedPaths = Set(agentTouchedURLs.map { $0.standardizedFileURL.resolvingSymlinksInPath().path })
+        self.agentTouchedPaths = agentTouchedPaths
 
         let resolvedRootPrefix: String? = self.rootURL.map { root in
             let resolvedRoot = root.resolvingSymlinksInPath().path
             return resolvedRoot.hasSuffix("/") ? resolvedRoot : resolvedRoot + "/"
         }
         self.recentEntries = recentAndAgentFiles.map { item in
-            let relPath = Self.displayRelativePath(for: item.url, resolvedRootPrefix: resolvedRootPrefix)
-            let entry = ProjectFileEntry(url: item.url, relativePath: relPath)
-            return (entry: entry, isAgentTouched: item.isAgentTouched)
+            let resolved = item.url.standardizedFileURL.resolvingSymlinksInPath().path
+            let relPath = Self.displayRelativePath(
+                for: item.url,
+                resolvedPath: resolved,
+                resolvedRootPrefix: resolvedRootPrefix
+            )
+            let entry = ProjectFileEntry(url: item.url, relativePath: relPath, resolvedPath: resolved)
+            return QuickOpenItem(entry: entry, isAgentTouched: item.isAgentTouched)
         }
 
         switch mode {
@@ -131,6 +143,9 @@ final class QuickOpenPanelController: NSWindowController, NSWindowDelegate, NSTe
     }
 
     func closePanel() {
+        filterTask?.cancel()
+        filterTask = nil
+        filterGeneration &+= 1
         let wasVisible = window?.isVisible ?? false
         window?.orderOut(nil)
         if wasVisible {
@@ -266,51 +281,79 @@ final class QuickOpenPanelController: NSWindowController, NSWindowDelegate, NSTe
     }
 
     private func applyFilter() {
+        filterTask?.cancel()
+        filterGeneration &+= 1
+        let generation = filterGeneration
+
         let query = searchField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        let currentMode = mode
+        let projectEntries = allProjectEntries
+        let recent = recentEntries
+        let touchedPaths = agentTouchedPaths
+        let indexing = isIndexing
 
-        switch mode {
+        let emptyMessage: String
+        switch currentMode {
         case .projectFiles:
-            let ranked = FuzzyMatcher.filterAndRank(query: query, entries: allProjectEntries, limit: 100)
-            if agentTouchedPaths.isEmpty {
-                displayedItems = ranked.map { (entry: $0, isAgentTouched: false) }
+            if projectEntries.isEmpty {
+                emptyMessage = indexing ? "Indexing project files..." : "No project files indexed"
             } else {
-                displayedItems = ranked.map { entry in
-                    let key = entry.url.standardizedFileURL.resolvingSymlinksInPath().path
-                    return (entry: entry, isAgentTouched: agentTouchedPaths.contains(key))
-                }
+                emptyMessage = "No matching files"
             }
-            if allProjectEntries.isEmpty {
-                emptyLabel.stringValue = isIndexing ? "Indexing project files..." : "No project files indexed"
-            } else {
-                emptyLabel.stringValue = "No matching files"
-            }
-
         case .recentAndAgent:
-            if query.isEmpty {
-                displayedItems = recentEntries
-            } else {
-                let scored = recentEntries.compactMap { item -> (item: (entry: ProjectFileEntry, isAgentTouched: Bool), score: Int)? in
-                    guard let s = FuzzyMatcher.score(query: query, entry: item.entry) else { return nil }
-                    return (item, s)
-                }
-                displayedItems = scored
-                    .sorted { lhs, rhs in
-                        if lhs.score != rhs.score { return lhs.score > rhs.score }
-                        return lhs.item.entry.fileName.count < rhs.item.entry.fileName.count
-                    }
-                    .map(\.item)
-            }
-            emptyLabel.stringValue = recentEntries.isEmpty
+            emptyMessage = recent.isEmpty
                 ? "No recent or agent-touched files"
                 : "No matching files"
         }
 
-        emptyLabel.isHidden = !displayedItems.isEmpty
-        tableView.reloadData()
+        filterTask = Task.detached(priority: .userInitiated) { [weak self] in
+            guard !Task.isCancelled else { return }
 
-        if !displayedItems.isEmpty {
-            tableView.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
-            tableView.scrollRowToVisible(0)
+            let items: [QuickOpenItem]
+            switch currentMode {
+            case .projectFiles:
+                let ranked = FuzzyMatcher.filterAndRank(query: query, entries: projectEntries, limit: 100)
+                guard !Task.isCancelled else { return }
+                if touchedPaths.isEmpty {
+                    items = ranked.map { QuickOpenItem(entry: $0, isAgentTouched: false) }
+                } else {
+                    items = ranked.map { entry in
+                        QuickOpenItem(entry: entry, isAgentTouched: touchedPaths.contains(entry.resolvedPath))
+                    }
+                }
+
+            case .recentAndAgent:
+                if query.isEmpty {
+                    items = recent
+                } else {
+                    let scored = recent.compactMap { item -> (item: QuickOpenItem, score: Int)? in
+                        guard let s = FuzzyMatcher.score(query: query, entry: item.entry) else { return nil }
+                        return (item, s)
+                    }
+                    guard !Task.isCancelled else { return }
+                    items = scored
+                        .sorted { lhs, rhs in
+                            if lhs.score != rhs.score { return lhs.score > rhs.score }
+                            return lhs.item.entry.fileName.count < rhs.item.entry.fileName.count
+                        }
+                        .map(\.item)
+                }
+            }
+
+            guard !Task.isCancelled else { return }
+
+            await MainActor.run {
+                guard let self, self.filterGeneration == generation else { return }
+                self.displayedItems = items
+                self.emptyLabel.stringValue = emptyMessage
+                self.emptyLabel.isHidden = !items.isEmpty
+                self.tableView.reloadData()
+
+                if !items.isEmpty {
+                    self.tableView.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+                    self.tableView.scrollRowToVisible(0)
+                }
+            }
         }
     }
 
@@ -340,12 +383,9 @@ final class QuickOpenPanelController: NSWindowController, NSWindowDelegate, NSTe
         onSelectFile?(url)
     }
 
-    private static func displayRelativePath(for url: URL, resolvedRootPrefix: String?) -> String {
-        if let resolvedRootPrefix {
-            let resolvedFile = url.standardizedFileURL.resolvingSymlinksInPath().path
-            if resolvedFile.hasPrefix(resolvedRootPrefix) {
-                return String(resolvedFile.dropFirst(resolvedRootPrefix.count))
-            }
+    private static func displayRelativePath(for url: URL, resolvedPath: String, resolvedRootPrefix: String?) -> String {
+        if let resolvedRootPrefix, resolvedPath.hasPrefix(resolvedRootPrefix) {
+            return String(resolvedPath.dropFirst(resolvedRootPrefix.count))
         }
         return url.standardizedFileURL.path
     }

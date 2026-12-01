@@ -4,12 +4,19 @@ public struct ProjectFileEntry: Sendable, Equatable {
     public let url: URL
     public let relativePath: String
     public let fileName: String
+    public let resolvedPath: String
 
-    public init(url: URL, relativePath: String, fileName: String? = nil) {
+    public init(
+        url: URL,
+        relativePath: String,
+        fileName: String? = nil,
+        resolvedPath: String? = nil
+    ) {
         let standardized = url.standardizedFileURL
         self.url = standardized
         self.relativePath = relativePath
         self.fileName = fileName ?? standardized.lastPathComponent
+        self.resolvedPath = resolvedPath ?? standardized.resolvingSymlinksInPath().path
     }
 }
 
@@ -64,7 +71,8 @@ public enum ProjectFileIndex {
                 }
             }
 
-            let itemPath = itemURL.standardizedFileURL.path
+            let standardizedItem = itemURL.standardizedFileURL
+            let itemPath = standardizedItem.path
             let relativePath: String
             if itemPath.hasPrefix(standardizedPrefix) {
                 relativePath = String(itemPath.dropFirst(standardizedPrefix.count))
@@ -74,11 +82,13 @@ public enum ProjectFileIndex {
                 relativePath = name
             }
 
+            let resolvedPath = standardizedItem.resolvingSymlinksInPath().path
             entries.append(
                 ProjectFileEntry(
-                    url: itemURL,
+                    url: standardizedItem,
                     relativePath: relativePath,
-                    fileName: name
+                    fileName: name,
+                    resolvedPath: resolvedPath
                 )
             )
             if entries.count >= limit {
