@@ -1371,6 +1371,22 @@ private final class PhasmTextView: STTextView {
     var onHandleBackspace: (() -> EditorEdit?)?
     var onHandleNewline: (() -> EditorEdit?)?
     var onPopulateContextMenu: ((NSMenu) -> Void)?
+    private var isRelayingOutViewport = false
+
+    override func layout() {
+        super.layout()
+
+        guard !isRelayingOutViewport else { return }
+        let visible = visibleRect.intersection(bounds)
+        let viewportBounds = textLayoutManager.textViewportLayoutController.viewportBounds
+        guard !visible.isEmpty,
+              visible.minY < viewportBounds.minY || visible.maxY > viewportBounds.maxY
+        else { return }
+
+        isRelayingOutViewport = true
+        defer { isRelayingOutViewport = false }
+        super.layout()
+    }
 
     override func rightMouseDown(with event: NSEvent) {
         if window?.firstResponder !== self {
