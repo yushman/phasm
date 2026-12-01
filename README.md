@@ -66,6 +66,11 @@ Keep multiple repositories open side by side in a single window with isolated fi
   <img src="Sources/PhasmApp/Resources/Onboarding/workspaces-terminal-works.png" width="360" alt="Workspaces & Terminals">
 </p>
 
+### Fast Navigation & Search
+
+- **Search Everywhere (`⇧⇧`)** — Unified floating search with **All** / **Classes** / **Files** tabs (`Tab` or `⌘1`–`⌘3` to switch) and fuzzy class/type symbol search across Swift, Kotlin, Java, TS/JS, Python, Go, Rust, C/C++, and more.
+- **Find in Files (`⌘⇧F`)** — Project-wide text search (`rg` with `git grep` and native Swift fallbacks) featuring a **Match Case** toggle (`Aa`, `⌥⌘C`), file mask filters (`*.swift, *.ts`, exclusions like `!*.md`), and a live read-only syntax-highlighted preview pane below results.
+
 ## Requirements
 
 - macOS 15.0+ (Apple Silicon / `arm64`)

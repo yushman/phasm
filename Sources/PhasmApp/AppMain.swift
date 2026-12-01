@@ -1036,6 +1036,10 @@ final class PhasmAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidat
         activeWindowController?.showQuickOpen()
     }
 
+    @objc private func searchEverywhere(_ sender: Any?) {
+        activeWindowController?.showSearchEverywhere()
+    }
+
     @objc private func showRecentAndAgentFiles(_ sender: Any?) {
         activeWindowController?.showRecentAndAgentFiles()
     }
@@ -1426,6 +1430,7 @@ final class PhasmAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidat
         fileMenu.addItem(withTitle: "Open...", action: #selector(openProject(_:)), keyEquivalent: "o")
         let quickOpenItem = fileMenu.addItem(withTitle: "Quick Open...", action: #selector(quickOpen(_:)), keyEquivalent: "o")
         quickOpenItem.keyEquivalentModifierMask = [.command, .shift]
+        fileMenu.addItem(withTitle: "Search Everywhere...", action: #selector(searchEverywhere(_:)), keyEquivalent: "")
         let recentFilesItem = fileMenu.addItem(withTitle: "Recent & Agent Files...", action: #selector(showRecentAndAgentFiles(_:)), keyEquivalent: "e")
         recentFilesItem.keyEquivalentModifierMask = [.command]
         fileMenu.addItem(.separator())
@@ -1816,6 +1821,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     private var pendingSaveWorkItem: DispatchWorkItem?
     private var cachedProjects: [PhasmProject]?
     private var quickOpenIndexTask: Task<Void, Never>?
+    private var searchEverywhereIndexTask: Task<Void, Never>?
+    private var shiftEventMonitor: Any?
+    private var shiftPressInProgress = false
+    private var lastShiftTapTime: TimeInterval = 0
     private var hasFinishedInit = false
     var hasConfirmedTermination = false
 
@@ -1839,6 +1848,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     private let leftController = LeftSidebarViewController()
     private let mainAreaController = MainAreaViewController()
     private let quickOpenController = QuickOpenPanelController()
+    private let searchEverywhereController = SearchEverywherePanelController()
     private let findInFilesController = FindInFilesPanelController()
     private let commandPaletteController = CommandPalettePanelController()
 
@@ -1925,6 +1935,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         window.delegate = self
 
         setupLayout()
+        installShiftShiftMonitor()
         leftController.applySectionHeightRatios(sectionHeightRatios)
         applyInitialFrame(initialFrame, cascadeFrom: cascadeFrom, defaultSize: defaultSize)
 
@@ -2139,6 +2150,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         pendingSaveWorkItem = nil
         quickOpenIndexTask?.cancel()
         quickOpenIndexTask = nil
+        searchEverywhereIndexTask?.cancel()
+        searchEverywhereIndexTask = nil
+        if let monitor = shiftEventMonitor {
+            NSEvent.removeMonitor(monitor)
+            shiftEventMonitor = nil
+        }
 
         for watcher in fileWatchers.values {
             watcher.stop()
@@ -2571,6 +2588,109 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 for: rootURL,
                 isIndexing: false
             )
+        }
+    }
+
+    func toggleSearchEverywhere() {
+        if searchEverywhereController.isVisible {
+            searchEverywhereController.closePanel()
+        } else {
+            showSearchEverywhere()
+        }
+    }
+
+    func showSearchEverywhere() {
+        guard let workspace = appState.activeWorkspace else { return }
+        searchEverywhereIndexTask?.cancel()
+        let rootURL = workspace.rootURL
+        let ignoredNames = Set(activeConfig.ignoredDirectories)
+        searchEverywhereController.show(
+            relativeTo: window,
+            rootURL: rootURL,
+            files: [],
+            symbols: [],
+            agentTouchedURLs: workspace.agentTracker.agentTouchedURLs,
+            isIndexing: true
+        )
+        searchEverywhereIndexTask = Task { [weak self] in
+            let files = await Task.detached(priority: .userInitiated) {
+                ProjectFileIndex.collectFiles(
+                    in: rootURL,
+                    ignoredNames: ignoredNames
+                )
+            }.value
+            guard let self, !Task.isCancelled else { return }
+            self.searchEverywhereController.updateEntries(
+                files: files,
+                symbols: [],
+                for: rootURL,
+                isIndexing: true
+            )
+            let symbols = await Task.detached(priority: .userInitiated) {
+                ProjectSymbolIndex.collectSymbols(
+                    in: rootURL,
+                    files: files,
+                    ignoredNames: ignoredNames
+                )
+            }.value
+            guard !Task.isCancelled else { return }
+            self.searchEverywhereController.updateEntries(
+                files: files,
+                symbols: symbols,
+                for: rootURL,
+                isIndexing: false
+            )
+        }
+    }
+
+    private func installShiftShiftMonitor() {
+        shiftEventMonitor = NSEvent.addLocalMonitorForEvents(matching: [.flagsChanged, .keyDown]) { [weak self] event in
+            self?.handleShiftShiftEvent(event)
+            return event
+        }
+    }
+
+    private func handleShiftShiftEvent(_ event: NSEvent) {
+        let isRelevantWindowKey = (window?.isKeyWindow == true) || (searchEverywhereController.window?.isKeyWindow == true)
+        guard isRelevantWindowKey else {
+            shiftPressInProgress = false
+            lastShiftTapTime = 0
+            return
+        }
+
+        if event.type == .keyDown {
+            shiftPressInProgress = false
+            lastShiftTapTime = 0
+            return
+        }
+
+        guard event.type == .flagsChanged else { return }
+        let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        let forbiddenModifiers: NSEvent.ModifierFlags = [.command, .option, .control, .function]
+        guard modifiers.intersection(forbiddenModifiers).isEmpty else {
+            shiftPressInProgress = false
+            lastShiftTapTime = 0
+            return
+        }
+
+        let isShiftKey = event.keyCode == 56 || event.keyCode == 60
+        guard isShiftKey else {
+            shiftPressInProgress = false
+            lastShiftTapTime = 0
+            return
+        }
+
+        if modifiers.contains(.shift) {
+            shiftPressInProgress = true
+        } else if shiftPressInProgress {
+            shiftPressInProgress = false
+            let now = event.timestamp
+            if lastShiftTapTime > 0 && (now - lastShiftTapTime) <= 0.35 {
+                lastShiftTapTime = 0
+                toggleSearchEverywhere()
+            } else {
+                lastShiftTapTime = now
+            }
         }
     }
 
@@ -3155,6 +3275,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         mainAreaController.refreshTheme(theme: theme, palette: palette)
         refreshPhasmThemeHierarchy(in: window?.contentView)
         quickOpenController.refreshTheme()
+        searchEverywhereController.refreshTheme()
         findInFilesController.refreshTheme()
         commandPaletteController.refreshTheme()
     }
@@ -3846,6 +3967,23 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         quickOpenController.onClose = { [weak self] in
             self?.quickOpenIndexTask?.cancel()
             self?.quickOpenIndexTask = nil
+        }
+
+        searchEverywhereController.onSelectFile = { [weak self] url in
+            self?.appState.updateActiveWorkspace { context in
+                context.openFile(url)
+            }
+            self?.syncUI()
+        }
+        searchEverywhereController.onSelectSymbol = { [weak self] symbol in
+            self?.appState.updateActiveWorkspace { context in
+                context.openFile(symbol.url, line: symbol.line, column: symbol.column)
+            }
+            self?.syncUI()
+        }
+        searchEverywhereController.onClose = { [weak self] in
+            self?.searchEverywhereIndexTask?.cancel()
+            self?.searchEverywhereIndexTask = nil
         }
 
         findInFilesController.onSelectMatch = { [weak self] match in

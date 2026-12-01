@@ -21,7 +21,7 @@ Changes saved in **Settings** (`⌘,`) are written to `~/.config/phasm/config.to
 | `tab_limit` | Integer | `10` | `0` – `100` (`0` disables automatic LRU tab cleanup) |
 | `left_sidebar_width` | Number | `250` | `120` – `1000` |
 | `right_terminal_width` | Number | `420` | `120` – `1600` |
-| `ignored_directories` | String[] | `[".DS_Store", ".build", ".git", ".swiftpm", "node_modules"]` | Directory/file names skipped by Project Tree, Quick Open, and Find in Files |
+| `ignored_directories` | String[] | `[".DS_Store", ".build", ".git", ".swiftpm", "node_modules"]` | Directory/file names skipped by Project Tree, Quick Open, Search Everywhere, and Find in Files |
 | `large_file_threshold_bytes` | Integer | `1048576` (1 MiB) | `> 0` — files larger than this disable syntax highlighting & bracket matching and switch to horizontal scrolling |
 | `enable_agent_control` | Bool | `false` | Enables the local control socket (`~/Library/Caches/Phasm/control.sock`) and native agent hook tracking |
 | `format_on_save` | Bool | `true` | Enables running matching `[[formatters]]` with `on_save = true` on `⌘S` |

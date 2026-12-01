@@ -34,6 +34,7 @@ final class KeymapsWindowController: NSWindowController, NSWindowDelegate, NSTex
                 ShortcutItem(action: "New Window", keys: ["⌘⇧N"], keywords: "window"),
                 ShortcutItem(action: "Open Workspace / File", keys: ["⌘O"]),
                 ShortcutItem(action: "Quick Open", keys: ["⌘⇧O"], keywords: "fuzzy file finder"),
+                ShortcutItem(action: "Search Everywhere", keys: ["⇧⇧"], keywords: "classes types symbols files shift"),
                 ShortcutItem(action: "Recent & Agent Files", keys: ["⌘E"], keywords: "history touched"),
                 ShortcutItem(action: "Save", keys: ["⌘S"]),
                 ShortcutItem(action: "Close Tab", keys: ["⌘W"]),

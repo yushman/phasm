@@ -6,6 +6,7 @@ You can also open the searchable in-app shortcuts reference at any time via **He
 
 | Action | Shortcut |
 | --- | --- |
+| Search Everywhere | `⇧⇧` |
 | Quick Open | `⌘⇧O` |
 | Recent & Agent Files | `⌘E` |
 | Find in Files | `⌘⇧F` |
@@ -16,6 +17,8 @@ You can also open the searchable in-app shortcuts reference at any time via **He
 | Save | `⌘S` |
 | Settings | `⌘,` |
 | Quit Phasm | `⌘Q` |
+
+In **Search Everywhere**, press `Tab` or `⌘1`–`⌘3` to switch between **All**, **Classes**, and **Files**. In **Find in Files**, press `⌥⌘C` to toggle **Match Case**.
 
 ## Tabs & Splits
 

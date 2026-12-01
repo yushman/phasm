@@ -1,24 +1,44 @@
 import Foundation
 
+public enum SearchCaseSensitivity: Sendable, Equatable {
+    case smart
+    case sensitive
+    case insensitive
+
+    func isCaseInsensitive(for query: String) -> Bool {
+        switch self {
+        case .smart:
+            return !query.contains(where: \.isUppercase)
+        case .sensitive:
+            return false
+        case .insensitive:
+            return true
+        }
+    }
+}
+
 public struct ProjectSearchMatch: Sendable, Equatable {
     public let url: URL
     public let relativePath: String
     public let line: Int
     public let column: Int
     public let lineText: String
+    public let matchLength: Int?
 
     public init(
         url: URL,
         relativePath: String,
         line: Int,
         column: Int,
-        lineText: String
+        lineText: String,
+        matchLength: Int? = nil
     ) {
         self.url = url.standardizedFileURL
         self.relativePath = relativePath
         self.line = line
         self.column = column
         self.lineText = lineText
+        self.matchLength = matchLength
     }
 }
 
@@ -59,6 +79,7 @@ public enum RipgrepJSONParser {
 
     private struct Submatch: Decodable {
         let start: Int?
+        let end: Int?
     }
 
     public static func parse(output: String, rootURL: URL) -> [ProjectSearchMatch] {
@@ -91,8 +112,16 @@ public enum RipgrepJSONParser {
                 rootPrefix: rootPrefix
             )
             let lineText = trimTrailingNewlines(rawLineText)
-            let byteOffset = matchData.submatches?.first?.start ?? 0
+            let firstSubmatch = matchData.submatches?.first
+            let byteOffset = firstSubmatch?.start ?? 0
             let column = utf16Column(forUTF8ByteOffset: byteOffset, in: lineText)
+            let matchLength: Int?
+            if let endByteOffset = firstSubmatch?.end, endByteOffset > byteOffset {
+                let endColumn = utf16Column(forUTF8ByteOffset: endByteOffset, in: lineText)
+                matchLength = endColumn > column ? endColumn - column : nil
+            } else {
+                matchLength = nil
+            }
 
             matches.append(
                 ProjectSearchMatch(
@@ -100,7 +129,8 @@ public enum RipgrepJSONParser {
                     relativePath: relativePath,
                     line: lineNumber,
                     column: column,
-                    lineText: lineText
+                    lineText: lineText,
+                    matchLength: matchLength
                 )
             )
         }
@@ -254,10 +284,36 @@ public actor RipgrepSearchService {
         return cachedExecutableURL
     }
 
+    public static func parseFileMask(_ mask: String) -> [String] {
+        mask.split { $0 == "," || $0.isWhitespace }.compactMap { raw in
+            let token = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !token.isEmpty else { return nil }
+
+            let isNegated = token.hasPrefix("!")
+            let body = isNegated ? String(token.dropFirst()) : token
+            guard !body.isEmpty else { return nil }
+
+            let normalized: String
+            if body.contains(where: { $0 == "*" || $0 == "?" || $0 == "/" || $0 == "[" || $0 == "]" || $0 == "{" || $0 == "}" }) {
+                normalized = body
+            } else if body.hasPrefix("."), body.count > 1 {
+                normalized = "*\(body)"
+            } else if !body.contains(".") {
+                normalized = "*.\(body)"
+            } else {
+                normalized = body
+            }
+
+            return isNegated ? "!\(normalized)" : normalized
+        }
+    }
+
     public func search(
         query: String,
         in rootURL: URL,
         ignoredDirectories: [String] = [".DS_Store", ".build", ".git", ".swiftpm", "node_modules"],
+        caseSensitivity: SearchCaseSensitivity = .smart,
+        fileMask: String = "",
         maxResults: Int = 500
     ) async throws -> [ProjectSearchMatch] {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -265,6 +321,8 @@ public actor RipgrepSearchService {
             cancelActiveSearch()
             return []
         }
+
+        let fileGlobs = Self.parseFileMask(fileMask)
 
         cancelActiveSearch()
         let searchID = UUID()
@@ -276,6 +334,8 @@ public actor RipgrepSearchService {
                 query: trimmed,
                 rootURL: rootURL,
                 ignoredDirectories: ignoredDirectories,
+                caseSensitivity: caseSensitivity,
+                fileGlobs: fileGlobs,
                 maxResults: maxResults,
                 searchID: searchID
             )
@@ -285,6 +345,8 @@ public actor RipgrepSearchService {
             query: trimmed,
             rootURL: rootURL,
             ignoredDirectories: ignoredDirectories,
+            caseSensitivity: caseSensitivity,
+            fileGlobs: fileGlobs,
             maxResults: maxResults,
             searchID: searchID
         ) {
@@ -295,6 +357,8 @@ public actor RipgrepSearchService {
             query: trimmed,
             rootURL: rootURL,
             ignoredDirectories: ignoredDirectories,
+            caseSensitivity: caseSensitivity,
+            fileGlobs: fileGlobs,
             maxResults: maxResults,
             searchID: searchID
         )
@@ -315,17 +379,33 @@ public actor RipgrepSearchService {
         query: String,
         rootURL: URL,
         ignoredDirectories: [String],
+        caseSensitivity: SearchCaseSensitivity,
+        fileGlobs: [String],
         maxResults: Int,
         searchID: UUID
     ) async throws -> [ProjectSearchMatch] {
+        let caseFlag: String
+        switch caseSensitivity {
+        case .smart:
+            caseFlag = "--smart-case"
+        case .sensitive:
+            caseFlag = "--case-sensitive"
+        case .insensitive:
+            caseFlag = "--ignore-case"
+        }
+
         var arguments = [
             "--json",
             "--line-number",
             "--column",
-            "--smart-case",
+            caseFlag,
             "--max-count", "\(Self.maxMatchesPerFile)",
             "--max-filesize", "1M",
         ]
+        for glob in fileGlobs where !glob.isEmpty {
+            arguments.append("--glob")
+            arguments.append(glob)
+        }
         for dir in ignoredDirectories where !dir.isEmpty {
             arguments.append("--glob")
             arguments.append("!\(dir)/**")
@@ -384,6 +464,8 @@ public actor RipgrepSearchService {
         query: String,
         rootURL: URL,
         ignoredDirectories: [String],
+        caseSensitivity: SearchCaseSensitivity,
+        fileGlobs: [String],
         maxResults: Int,
         searchID: UUID
     ) async throws -> [ProjectSearchMatch]? {
@@ -399,6 +481,8 @@ public actor RipgrepSearchService {
             fixedStrings: false,
             rootURL: rootURL,
             ignoredDirectories: ignoredDirectories,
+            caseSensitivity: caseSensitivity,
+            fileGlobs: fileGlobs,
             maxResults: maxResults,
             searchID: searchID
         )
@@ -415,6 +499,8 @@ public actor RipgrepSearchService {
                 fixedStrings: true,
                 rootURL: rootURL,
                 ignoredDirectories: ignoredDirectories,
+                caseSensitivity: caseSensitivity,
+                fileGlobs: fileGlobs,
                 maxResults: maxResults,
                 searchID: searchID
             )
@@ -431,6 +517,8 @@ public actor RipgrepSearchService {
         fixedStrings: Bool,
         rootURL: URL,
         ignoredDirectories: [String],
+        caseSensitivity: SearchCaseSensitivity,
+        fileGlobs: [String],
         maxResults: Int,
         searchID: UUID
     ) async throws -> GitGrepOutcome {
@@ -445,10 +533,31 @@ public actor RipgrepSearchService {
             "--untracked",
             fixedStrings ? "-F" : "-E",
         ]
-        if !query.contains(where: \.isUppercase) {
+        if caseSensitivity.isCaseInsensitive(for: query) {
             arguments.append("-i")
         }
-        arguments.append(contentsOf: ["--max-count", "\(Self.maxMatchesPerFile)", "-e", query, "--", "."])
+        arguments.append(contentsOf: ["--max-count", "\(Self.maxMatchesPerFile)", "-e", query, "--"])
+
+        var includePathspecs: [String] = []
+        var excludePathspecs: [String] = []
+        for glob in fileGlobs where !glob.isEmpty {
+            if glob.hasPrefix("!") {
+                let body = String(glob.dropFirst())
+                guard !body.isEmpty else { continue }
+                let normalized = body.contains("/") ? body : "**/\(body)"
+                excludePathspecs.append(":(exclude,glob)\(normalized)")
+            } else {
+                let normalized = glob.contains("/") ? glob : "**/\(glob)"
+                includePathspecs.append(":(glob)\(normalized)")
+            }
+        }
+
+        if includePathspecs.isEmpty {
+            arguments.append(".")
+        } else {
+            arguments.append(contentsOf: includePathspecs)
+        }
+        arguments.append(contentsOf: excludePathspecs)
         for dir in ignoredDirectories where !dir.isEmpty {
             arguments.append(":(exclude)\(dir)")
         }
@@ -557,6 +666,8 @@ public actor RipgrepSearchService {
         query: String,
         rootURL: URL,
         ignoredDirectories: [String],
+        caseSensitivity: SearchCaseSensitivity,
+        fileGlobs: [String],
         maxResults: Int,
         searchID: UUID
     ) async throws -> [ProjectSearchMatch] {
@@ -565,6 +676,8 @@ public actor RipgrepSearchService {
                 query: query,
                 rootURL: rootURL,
                 ignoredDirectories: ignoredDirectories,
+                caseSensitivity: caseSensitivity,
+                fileGlobs: fileGlobs,
                 maxResults: maxResults
             )
         }
@@ -588,18 +701,104 @@ public actor RipgrepSearchService {
         return matches
     }
 
+    private struct CompiledGlob {
+        let regex: NSRegularExpression
+        let matchRelativePath: Bool
+
+        func matches(relativePath: String, fileName: String) -> Bool {
+            let target = matchRelativePath ? relativePath : fileName
+            let range = NSRange(location: 0, length: (target as NSString).length)
+            return regex.firstMatch(in: target, options: [], range: range) != nil
+        }
+    }
+
+    private struct FileGlobFilter {
+        let includes: [CompiledGlob]
+        let excludes: [CompiledGlob]
+
+        init(globs: [String]) {
+            var includes: [CompiledGlob] = []
+            var excludes: [CompiledGlob] = []
+            for raw in globs where !raw.isEmpty {
+                let isNegated = raw.hasPrefix("!")
+                let pattern = isNegated ? String(raw.dropFirst()) : raw
+                guard !pattern.isEmpty, let compiled = Self.compile(pattern) else { continue }
+                if isNegated {
+                    excludes.append(compiled)
+                } else {
+                    includes.append(compiled)
+                }
+            }
+            self.includes = includes
+            self.excludes = excludes
+        }
+
+        var isEmpty: Bool {
+            includes.isEmpty && excludes.isEmpty
+        }
+
+        func matches(relativePath: String, fileName: String) -> Bool {
+            if !includes.isEmpty && !includes.contains(where: { $0.matches(relativePath: relativePath, fileName: fileName) }) {
+                return false
+            }
+            if excludes.contains(where: { $0.matches(relativePath: relativePath, fileName: fileName) }) {
+                return false
+            }
+            return true
+        }
+
+        private static func compile(_ rawPattern: String) -> CompiledGlob? {
+            let pattern = rawPattern.hasPrefix("./") ? String(rawPattern.dropFirst(2)) : rawPattern
+            let matchRelativePath = pattern.contains("/")
+            var regex = "^"
+            let chars = Array(pattern)
+            var index = 0
+            while index < chars.count {
+                let ch = chars[index]
+                if ch == "*" {
+                    if index + 1 < chars.count, chars[index + 1] == "*" {
+                        if index + 2 < chars.count, chars[index + 2] == "/" {
+                            regex += "(?:.*/)?"
+                            index += 3
+                        } else {
+                            regex += ".*"
+                            index += 2
+                        }
+                    } else {
+                        regex += "[^/]*"
+                        index += 1
+                    }
+                } else if ch == "?" {
+                    regex += "[^/]"
+                    index += 1
+                } else {
+                    regex += NSRegularExpression.escapedPattern(for: String(ch))
+                    index += 1
+                }
+            }
+            regex += "$"
+            guard let compiled = try? NSRegularExpression(pattern: regex, options: []) else {
+                return nil
+            }
+            return CompiledGlob(regex: compiled, matchRelativePath: matchRelativePath)
+        }
+    }
+
     private static func performNativeSearch(
         query: String,
         rootURL: URL,
         ignoredDirectories: [String],
+        caseSensitivity: SearchCaseSensitivity,
+        fileGlobs: [String],
         maxResults: Int
     ) throws -> [ProjectSearchMatch] {
         let standardizedRoot = rootURL.standardizedFileURL
         let resolvedRootPath = standardizedRoot.resolvingSymlinksInPath().path
         let rootPrefix = resolvedRootPath.hasSuffix("/") ? resolvedRootPath : resolvedRootPath + "/"
         let ignoredSet = Set(ignoredDirectories.filter { !$0.isEmpty })
+        let globFilter = FileGlobFilter(globs: fileGlobs)
 
-        let caseInsensitive = !query.contains(where: \.isUppercase)
+        let caseInsensitive = caseSensitivity.isCaseInsensitive(for: query)
         let regex = try? NSRegularExpression(
             pattern: query,
             options: caseInsensitive ? [.caseInsensitive] : []
@@ -645,6 +844,14 @@ public actor RipgrepSearchService {
                 continue
             }
 
+            let resolvedPath = item.resolvingSymlinksInPath().path
+            let relativePath = resolvedPath.hasPrefix(rootPrefix)
+                ? String(resolvedPath.dropFirst(rootPrefix.count))
+                : item.lastPathComponent
+            if !globFilter.isEmpty && !globFilter.matches(relativePath: relativePath, fileName: item.lastPathComponent) {
+                continue
+            }
+
             if let fileSize = values.fileSize, fileSize > maxNativeFileSizeBytes {
                 continue
             }
@@ -657,10 +864,6 @@ public actor RipgrepSearchService {
                 continue
             }
 
-            let resolvedPath = item.resolvingSymlinksInPath().path
-            let relativePath = resolvedPath.hasPrefix(rootPrefix)
-                ? String(resolvedPath.dropFirst(rootPrefix.count))
-                : item.lastPathComponent
             let fileURL = standardizedRoot.appendingPathComponent(relativePath).standardizedFileURL
 
             var lineNumber = 0
@@ -697,7 +900,8 @@ public actor RipgrepSearchService {
                         relativePath: relativePath,
                         line: lineNumber,
                         column: matchRange.location + 1,
-                        lineText: line
+                        lineText: line,
+                        matchLength: matchRange.length > 0 ? matchRange.length : nil
                     )
                 )
                 fileMatchCount += 1

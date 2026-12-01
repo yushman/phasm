@@ -50,9 +50,10 @@ tab_limit = 12
 
 | Feature | Shortcut | What It Does |
 | --- | --- | --- |
+| **Search Everywhere** | `⇧⇧` | Unified floating search with **All** / **Classes** / **Files** tabs (`Tab` or `⌘1`–`⌘3` to switch) and fuzzy class/type symbol search across Swift, Kotlin, Java, TS/JS, Python, Go, Rust, C/C++, and more. |
 | **Quick Open** | `⌘⇧O` | Fuzzy-find any file in the active workspace (respects `ignored_directories`). |
 | **Recent & Agent Files** | `⌘E` | Jump to recently opened files and files modified externally by AI agents. |
-| **Find in Files** | `⌘⇧F` | Project-wide text search powered by `rg` (ripgrep), with automatic fallback to `git grep` and native Swift search. |
+| **Find in Files** | `⌘⇧F` | Project-wide text search (`rg` with fallback to `git grep` and native Swift search), with a **Match Case** toggle (`Aa`, `⌥⌘C`), file mask filters (`*.swift, *.ts`, exclusions like `!*.md`), and a live read-only syntax-highlighted preview pane below results. |
 | **Command Palette** | `⌘⇧P` | Run built-in commands, Git actions, theme switches, and custom plugin actions. |
 | **Project Files** | `⌘1` | Toggle or focus the Project Files sidebar. |
 | **Terminals Sidebar** | `⌘2` | Toggle or focus the live Terminals & Agents sidebar. |

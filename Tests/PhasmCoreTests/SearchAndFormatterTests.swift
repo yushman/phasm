@@ -243,5 +243,140 @@ struct SearchAndFormatterTests {
         let invalidRegex = try await service.search(query: "[broken", in: root)
         #expect(invalidRegex.count == 1)
         #expect(invalidRegex[0].line == 3)
+        #expect(invalidRegex[0].matchLength == 7)
+    }
+
+    @Test("RipgrepSearchService.parseFileMask normalizes extensions and preserves globs")
+    func parseFileMaskNormalization() {
+        #expect(RipgrepSearchService.parseFileMask("") == [])
+        #expect(RipgrepSearchService.parseFileMask("   ,  \t ") == [])
+        #expect(RipgrepSearchService.parseFileMask("*.swift, *.ts") == ["*.swift", "*.ts"])
+        #expect(RipgrepSearchService.parseFileMask("swift ts") == ["*.swift", "*.ts"])
+        #expect(RipgrepSearchService.parseFileMask(".swift, !*.md, !txt") == ["*.swift", "!*.md", "!*.txt"])
+        #expect(RipgrepSearchService.parseFileMask("src/**/*.swift, !*.test.ts, Package.swift") == ["src/**/*.swift", "!*.test.ts", "Package.swift"])
+    }
+
+    @Test("RipgrepJSONParser extracts UTF-16 matchLength from submatches")
+    func ripgrepJSONParserMatchLength() throws {
+        let root = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        // "привет " = 13 UTF-8 bytes; "мир" = 6 UTF-8 bytes, 3 UTF-16 code units
+        let jsonOutput = """
+        {"type":"match","data":{"path":{"text":"a.txt"},"lines":{"text":"привет мир!\\n"},"line_number":1,"submatches":[{"start":13,"end":19}]}}
+        """
+        let matches = RipgrepJSONParser.parse(output: jsonOutput, rootURL: root)
+        #expect(matches.count == 1)
+        #expect(matches[0].column == 8)
+        #expect(matches[0].matchLength == 3)
+    }
+
+    @Test("RipgrepSearchService respects caseSensitivity and fileMask across native, git grep, and ripgrep backends")
+    func caseSensitivityAndFileMaskAcrossBackends() async throws {
+        let root = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let srcDir = root.appendingPathComponent("src", isDirectory: true)
+        try FileManager.default.createDirectory(at: srcDir, withIntermediateDirectories: true)
+        try "let token = 1\nlet Token = 2\n".write(
+            to: srcDir.appendingPathComponent("app.swift"),
+            atomically: true,
+            encoding: .utf8
+        )
+        try "const token = 1;\n".write(
+            to: srcDir.appendingPathComponent("app.ts"),
+            atomically: true,
+            encoding: .utf8
+        )
+        try "const token = 2;\n".write(
+            to: srcDir.appendingPathComponent("app.test.ts"),
+            atomically: true,
+            encoding: .utf8
+        )
+        try "# Token docs\n".write(
+            to: root.appendingPathComponent("README.md"),
+            atomically: true,
+            encoding: .utf8
+        )
+
+        let ignoredDir = root.appendingPathComponent("node_modules", isDirectory: true)
+        try FileManager.default.createDirectory(at: ignoredDir, withIntermediateDirectories: true)
+        try "const token = 99;\n".write(
+            to: ignoredDir.appendingPathComponent("lib.ts"),
+            atomically: true,
+            encoding: .utf8
+        )
+
+        func verify(service: RipgrepSearchService) async throws {
+            let sensitiveLower = try await service.search(
+                query: "token",
+                in: root,
+                caseSensitivity: .sensitive
+            )
+            #expect(sensitiveLower.count == 3)
+            #expect(Set(sensitiveLower.map(\.relativePath)) == Set(["src/app.swift", "src/app.ts", "src/app.test.ts"]))
+
+            let insensitiveUpper = try await service.search(
+                query: "TOKEN",
+                in: root,
+                caseSensitivity: .insensitive
+            )
+            #expect(insensitiveUpper.count == 5)
+
+            let smartUpper = try await service.search(
+                query: "Token",
+                in: root,
+                caseSensitivity: .smart
+            )
+            #expect(smartUpper.count == 2)
+            #expect(Set(smartUpper.map(\.relativePath)) == Set(["src/app.swift", "README.md"]))
+
+            let swiftOnly = try await service.search(
+                query: "token",
+                in: root,
+                caseSensitivity: .insensitive,
+                fileMask: "swift"
+            )
+            #expect(swiftOnly.count == 2)
+            #expect(swiftOnly.allSatisfy { $0.relativePath == "src/app.swift" })
+
+            let tsExcludingTests = try await service.search(
+                query: "token",
+                in: root,
+                caseSensitivity: .insensitive,
+                fileMask: "*.ts, !*.test.ts"
+            )
+            #expect(tsExcludingTests.count == 1)
+            #expect(tsExcludingTests[0].relativePath == "src/app.ts")
+
+            let excludeMarkdown = try await service.search(
+                query: "token",
+                in: root,
+                caseSensitivity: .insensitive,
+                fileMask: "!*.md"
+            )
+            #expect(!excludeMarkdown.contains { $0.relativePath == "README.md" })
+            #expect(excludeMarkdown.count == 4)
+        }
+
+        // 1. Native Swift fallback (non-git directory, no rg)
+        let nativeService = RipgrepSearchService(ripgrepExecutableProvider: { nil }, gitExecutableURL: nil)
+        try await verify(service: nativeService)
+
+        // 2. git grep fallback
+        try runGit(["init"], in: root)
+        try runGit(["config", "user.name", "Test User"], in: root)
+        try runGit(["config", "user.email", "test@example.com"], in: root)
+        try runGit(["add", "README.md", "src/app.swift", "src/app.ts", "src/app.test.ts"], in: root)
+        try runGit(["commit", "-m", "initial"], in: root)
+
+        let gitService = RipgrepSearchService(ripgrepExecutableProvider: { nil })
+        try await verify(service: gitService)
+
+        // 3. ripgrep backend (when rg is installed)
+        if let rgURL = RipgrepSearchService.findRipgrepExecutable() {
+            let rgService = RipgrepSearchService(executableURL: rgURL)
+            try await verify(service: rgService)
+        }
     }
 }

@@ -66,6 +66,11 @@
   <img src="Sources/PhasmApp/Resources/Onboarding/workspaces-terminal-works.png" width="360" alt="Воркспейсы и терминалы">
 </p>
 
+### Быстрая навигация и поиск
+
+- **Search Everywhere (`⇧⇧`)** — единое плавающее окно поиска со вкладками **All** / **Classes** / **Files** (переключение по `Tab` или `⌘1`–`⌘3`) и нечётким поиском классов и типов в Swift, Kotlin, Java, TS/JS, Python, Go, Rust, C/C++ и др.
+- **Find in Files (`⌘⇧F`)** — поиск по всему проекту (`rg` с фоллбэком на `git grep` и нативный Swift-поиск) с переключателем регистра **Match Case** (`Aa`, `⌥⌘C`), маской файлов (`*.swift, *.ts`, исключения вроде `!*.md`) и живым read-only предпросмотром кода с подсветкой синтаксиса под результатами.
+
 ## Требования
 
 - macOS 15.0+ (Apple Silicon / `arm64`)
