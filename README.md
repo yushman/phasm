@@ -97,7 +97,7 @@ Downloads the latest release, verifies its SHA-256 checksum, and installs `Phasm
 
 ### Manual Download
 
-1. Download `Phasm-0.4.8-arm64.zip` from [GitHub Releases](../../releases).
+1. Download `Phasm-0.4.9-arm64.zip` from [GitHub Releases](../../releases).
 2. Unzip and drag `Phasm.app` into `/Applications`.
 3. Release builds are ad-hoc signed. If macOS Gatekeeper blocks the app on first launch, clear quarantine:
 

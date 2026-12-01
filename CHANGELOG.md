@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.4.9] - 2026-12-01
+
+### Added
+- Search Everywhere (`⇧⇧`) floating search with All / Classes / Files tabs (`Tab` or `⌘1`–`⌘3`) and fuzzy class/type symbol indexing across Swift, Kotlin, Java, TypeScript/JavaScript, Python, Go, Rust, C/C++, and more.
+- Enhanced Find in Files (`⌘⇧F`) with Match Case toggle (`Aa`, `⌥⌘C`), file mask filters (`*.swift, *.ts`, exclusions like `!*.md`), and a live read-only syntax-highlighted preview pane below results.
+
+### Fixed
+- Pause Ghostty `CAMetalLayer` / display-link rendering when the window is occluded in the background, eliminating >1s delays when switching back to Phasm via `⌘Tab` while keeping background terminal wakeups draining.
+
 ## [0.4.8] - 2026-12-01
 
 ### Added
