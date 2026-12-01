@@ -24,7 +24,8 @@ struct PhasmConfigWriterTests {
             tabWidth: 2,
             tabLimit: 24,
             formatOnSave: false,
-            enableAgentControl: true
+            enableAgentControl: true,
+            restoreTerminals: true
         )
 
         try PhasmConfigWriter.updateGlobalSettings(settings, at: configURL)
@@ -37,6 +38,7 @@ struct PhasmConfigWriterTests {
         #expect(raw.contains("tab_limit = 24"))
         #expect(raw.contains("format_on_save = false"))
         #expect(raw.contains("enable_agent_control = true"))
+        #expect(raw.contains("restore_terminals = true"))
 
         let loaded = PhasmConfigLoader.load(
             globalURL: configURL,
@@ -50,6 +52,7 @@ struct PhasmConfigWriterTests {
         #expect(loaded.tabLimit == 24)
         #expect(loaded.formatOnSave == false)
         #expect(loaded.enableAgentControl == true)
+        #expect(loaded.restoreTerminals == true)
     }
 
     @Test("editor_font_size formats whole numbers without decimal suffix")

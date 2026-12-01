@@ -9,6 +9,7 @@ public enum PhasmConfigWriter: Sendable {
         public var tabLimit: Int
         public var formatOnSave: Bool
         public var enableAgentControl: Bool
+        public var restoreTerminals: Bool
 
         public init(
             theme: PhasmTheme = .system,
@@ -17,7 +18,8 @@ public enum PhasmConfigWriter: Sendable {
             tabWidth: Int = 4,
             tabLimit: Int = 10,
             formatOnSave: Bool = true,
-            enableAgentControl: Bool = false
+            enableAgentControl: Bool = false,
+            restoreTerminals: Bool = false
         ) {
             self.theme = theme
             self.editorFontName = editorFontName
@@ -26,6 +28,7 @@ public enum PhasmConfigWriter: Sendable {
             self.tabLimit = tabLimit
             self.formatOnSave = formatOnSave
             self.enableAgentControl = enableAgentControl
+            self.restoreTerminals = restoreTerminals
         }
 
         public init(config: PhasmConfig) {
@@ -36,6 +39,7 @@ public enum PhasmConfigWriter: Sendable {
             self.tabLimit = config.tabLimit
             self.formatOnSave = config.formatOnSave
             self.enableAgentControl = config.enableAgentControl
+            self.restoreTerminals = config.restoreTerminals
         }
     }
 
@@ -111,6 +115,7 @@ public enum PhasmConfigWriter: Sendable {
             ("tablimit", "tab_limit", String(settings.tabLimit)),
             ("formatonsave", "format_on_save", settings.formatOnSave ? "true" : "false"),
             ("enableagentcontrol", "enable_agent_control", settings.enableAgentControl ? "true" : "false"),
+            ("restoreterminals", "restore_terminals", settings.restoreTerminals ? "true" : "false"),
         ]
     }
 

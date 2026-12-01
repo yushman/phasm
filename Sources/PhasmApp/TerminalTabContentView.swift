@@ -241,7 +241,8 @@ final class TerminalTabContentView: NSView {
             return existing
         }
 
-        let initialDirectory = pendingWorkingDirectories.removeValue(forKey: leafID) ?? defaultDirectory
+        let candidateDirectory = pendingWorkingDirectories.removeValue(forKey: leafID) ?? defaultDirectory
+        let initialDirectory = Self.resolvedExistingDirectory(candidateDirectory, fallback: repositoryRoot)
         let resolvedCommand = initialCommand.flatMap { Self.loginShellCommand(for: $0) }
         let host = TerminalLeafHost(
             leafID: leafID,
@@ -365,6 +366,22 @@ final class TerminalTabContentView: NSView {
             onTitleChanged?(host.tabID, title)
         }
         onDirectoryChanged?(host.tabID, host.workingDirectory)
+    }
+
+    private static func resolvedExistingDirectory(_ candidate: URL, fallback: URL?) -> URL {
+        let fm = FileManager.default
+        var isDir: ObjCBool = false
+        let normalized = candidate.standardizedFileURL
+        if fm.fileExists(atPath: normalized.path, isDirectory: &isDir), isDir.boolValue {
+            return normalized
+        }
+        if let fallback {
+            let normalizedFallback = fallback.standardizedFileURL
+            if fm.fileExists(atPath: normalizedFallback.path, isDirectory: &isDir), isDir.boolValue {
+                return normalizedFallback
+            }
+        }
+        return fm.homeDirectoryForCurrentUser.standardizedFileURL
     }
 
     private static func loginShellCommand(for rawCommand: String) -> String? {

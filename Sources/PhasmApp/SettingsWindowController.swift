@@ -77,6 +77,11 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         target: nil,
         action: nil
     )
+    private let restoreTerminalsCheckbox = NSButton(
+        checkboxWithTitle: "Restore terminals on relaunch",
+        target: nil,
+        action: nil
+    )
 
     // Agents & Hooks controls
     private let agentsStack = NSStackView()
@@ -438,6 +443,33 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         generalStack.addArrangedSubview(editorHeader)
         generalStack.addArrangedSubview(editorCard)
         editorCard.widthAnchor.constraint(equalTo: generalStack.widthAnchor).isActive = true
+
+        // Terminals Section
+        let terminalsHeader = SettingsSectionHeader(title: "Terminals")
+        let terminalsCard = SettingsCardView()
+
+        restoreTerminalsCheckbox.font = .systemFont(ofSize: 12.5, weight: .medium)
+        restoreTerminalsCheckbox.target = self
+        restoreTerminalsCheckbox.action = #selector(restoreTerminalsToggled)
+        restoreTerminalsCheckbox.translatesAutoresizingMaskIntoConstraints = false
+
+        let restoreTerminalsHint = SettingsLabel(
+            text: "Re-launches open terminal tabs in their last directory using their original command.",
+            size: 11.5,
+            weight: .regular,
+            role: .secondary
+        )
+
+        let restoreTerminalsStack = NSStackView(views: [restoreTerminalsCheckbox, restoreTerminalsHint])
+        restoreTerminalsStack.orientation = .vertical
+        restoreTerminalsStack.alignment = .leading
+        restoreTerminalsStack.spacing = 4
+        restoreTerminalsStack.translatesAutoresizingMaskIntoConstraints = false
+        terminalsCard.addRow(restoreTerminalsStack)
+
+        generalStack.addArrangedSubview(terminalsHeader)
+        generalStack.addArrangedSubview(terminalsCard)
+        terminalsCard.widthAnchor.constraint(equalTo: generalStack.widthAnchor).isActive = true
     }
 
     private func setupAgentsTab() {
@@ -727,6 +759,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
 
             // Format on save
             formatOnSaveCheckbox.state = settings.formatOnSave ? .on : .off
+
+            // Restore terminals
+            restoreTerminalsCheckbox.state = settings.restoreTerminals ? .on : .off
 
         case .agentsAndHooks:
             // Agent control
@@ -1127,6 +1162,12 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     @objc private func formatOnSaveToggled() {
         guard !isSyncingControls else { return }
         state.editableSettings.formatOnSave = (formatOnSaveCheckbox.state == .on)
+        emitSettingsUpdate()
+    }
+
+    @objc private func restoreTerminalsToggled() {
+        guard !isSyncingControls else { return }
+        state.editableSettings.restoreTerminals = (restoreTerminalsCheckbox.state == .on)
         emitSettingsUpdate()
     }
 

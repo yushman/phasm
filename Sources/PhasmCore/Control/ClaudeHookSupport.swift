@@ -152,12 +152,22 @@ public enum ClaudeHooksConfig {
         if id.lowercased() == "claude-code" {
             return true
         }
+        return isClaudeCommand(command)
+    }
+
+    public static func isClaudeCommand(_ command: String) -> Bool {
         let tokens = command
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .split(whereSeparator: { $0.isWhitespace })
-        guard let first = tokens.first else { return false }
-        let basename = URL(fileURLWithPath: String(first)).lastPathComponent.lowercased()
-        return basename == "claude"
+        for token in tokens {
+            let str = String(token)
+            if let eqIndex = str.firstIndex(of: "="), eqIndex != str.startIndex, !str.hasPrefix("-") {
+                continue
+            }
+            let basename = URL(fileURLWithPath: str).lastPathComponent.lowercased()
+            return basename == "claude"
+        }
+        return false
     }
 
     public static func commandWithSettings(_ command: String, settingsFilePath: String) -> String {

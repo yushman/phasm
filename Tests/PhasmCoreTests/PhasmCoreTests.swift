@@ -1572,6 +1572,23 @@ struct PhasmCoreTests {
         #expect(disabledSaveConfig.formatter(for: projectDir.appendingPathComponent("src/index.ts"), forSave: false)?.id == "biome")
     }
 
+    @Test("PhasmConfig parses restore_terminals with default false")
+    func parsesRestoreTerminalsConfig() {
+        let defaultConfig = PhasmConfigLoader.parse("")
+        #expect(defaultConfig.restoreTerminals == false)
+
+        let enabledConfig = PhasmConfigLoader.parse("restore_terminals = true\n")
+        #expect(enabledConfig.restoreTerminals == true)
+
+        var toggledConfig = enabledConfig
+        PhasmConfigLoader.apply(toml: "restore_terminals = false\n", to: &toggledConfig)
+        #expect(toggledConfig.restoreTerminals == false)
+
+        #expect(ClaudeHooksConfig.isClaudeCommand("claude"))
+        #expect(ClaudeHooksConfig.isClaudeCommand("FOO=bar /usr/local/bin/claude --model sonnet"))
+        #expect(!ClaudeHooksConfig.isClaudeCommand("codex"))
+    }
+
     @Test("CLIFormatterService expands placeholders and resolves executables")
     func cliFormatterPlaceholdersAndResolution() {
         let root = URL(fileURLWithPath: "/tmp/phasm-workspace")

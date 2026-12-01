@@ -104,7 +104,7 @@ public enum TerminalSplitAxis: String, Sendable, Equatable, Codable {
     case vertical
 }
 
-public indirect enum TerminalSplitNode: Sendable, Equatable {
+public indirect enum TerminalSplitNode: Sendable, Equatable, Codable {
     case leaf(sessionID: UUID)
     case split(axis: TerminalSplitAxis, ratio: Double, first: TerminalSplitNode, second: TerminalSplitNode)
 
@@ -171,6 +171,7 @@ public struct TerminalSession: Identifiable, Sendable, Equatable {
     public var activity: TerminalActivityState
     public var splitRoot: TerminalSplitNode
     public var initialCommand: String?
+    public var persistedInitialCommand: String?
     public var lastCommandDurationNanos: UInt64?
     public var lastExitCode: Int?
     public var agentState: AgentSessionState
@@ -183,6 +184,7 @@ public struct TerminalSession: Identifiable, Sendable, Equatable {
         activity: TerminalActivityState = .idle,
         splitRoot: TerminalSplitNode? = nil,
         initialCommand: String? = nil,
+        persistedInitialCommand: String? = nil,
         lastCommandDurationNanos: UInt64? = nil,
         lastExitCode: Int? = nil,
         agentState: AgentSessionState = AgentSessionState()
@@ -194,6 +196,7 @@ public struct TerminalSession: Identifiable, Sendable, Equatable {
         self.activity = activity
         self.splitRoot = splitRoot ?? .leaf(sessionID: id)
         self.initialCommand = initialCommand
+        self.persistedInitialCommand = persistedInitialCommand
         self.lastCommandDurationNanos = lastCommandDurationNanos
         self.lastExitCode = lastExitCode
         self.agentState = agentState

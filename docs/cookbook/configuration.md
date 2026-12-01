@@ -25,6 +25,7 @@ Changes saved in **Settings** (`⌘,`) are written to `~/.config/phasm/config.to
 | `large_file_threshold_bytes` | Integer | `1048576` (1 MiB) | `> 0` — files larger than this disable syntax highlighting & bracket matching and switch to horizontal scrolling |
 | `enable_agent_control` | Bool | `false` | Enables the local control socket (`~/Library/Caches/Phasm/control.sock`) and native agent hook tracking |
 | `format_on_save` | Bool | `true` | Enables running matching `[[formatters]]` with `on_save = true` on `⌘S` |
+| `restore_terminals` | Bool | `false` | Re-launches previously open terminal tabs in their last directory using their original command on relaunch or project switch |
 
 ### Optional Section Aliases
 
@@ -103,6 +104,7 @@ ignored_directories = [".DS_Store", ".build", ".git", ".swiftpm", "node_modules"
 large_file_threshold_bytes = 1048576
 enable_agent_control = true
 format_on_save = true
+restore_terminals = false
 
 [[agents]]
 name = "Claude Code"

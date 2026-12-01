@@ -103,8 +103,10 @@ public struct PhasmProject: Codable, Identifiable, Equatable, Sendable {
         return true
     }
 
-    public func restoreAppState() -> (appState: AppWorkspaceState, sectionHeightRatios: [SidebarSection: Double]) {
-        let restoredWorkspaces = workspaces.map { $0.toWorkspaceContext() }
+    public func restoreAppState(
+        restoreTerminals: Bool = false
+    ) -> (appState: AppWorkspaceState, sectionHeightRatios: [SidebarSection: Double]) {
+        let restoredWorkspaces = workspaces.map { $0.toWorkspaceContext(restoreTerminals: restoreTerminals) }
         let restoredSections = Set(visibleSections)
         let appState = AppWorkspaceState(
             workspaces: restoredWorkspaces,
@@ -165,10 +167,11 @@ public struct SavedWorkspaceSnapshot: Codable, Identifiable, Equatable, Sendable
         self.recentFilePaths = workspace.recentFileURLs.map { $0.standardizedFileURL.path }
     }
 
-    public func toWorkspaceContext() -> WorkspaceContext {
+    public func toWorkspaceContext(restoreTerminals: Bool = false) -> WorkspaceContext {
         let safePath = rootPath.isEmpty ? FileManager.default.homeDirectoryForCurrentUser.path : rootPath
         let rootURL = URL(fileURLWithPath: safePath).standardizedFileURL
-        let collapsedSavedRoot = mainPaneRoot.collapsingEmptyBranches(fallbackGroupID: activeGroupID)
+        let filteredRoot = restoreTerminals ? mainPaneRoot : mainPaneRoot.filteringTerminals()
+        let collapsedSavedRoot = filteredRoot.collapsingEmptyBranches(fallbackGroupID: activeGroupID)
         let restoredPaneRoot = collapsedSavedRoot.toMainPaneNode(workspaceRoot: rootURL)
         let resolvedActiveGroupID = collapsedSavedRoot.containsGroup(id: activeGroupID)
             ? activeGroupID
@@ -240,6 +243,20 @@ public indirect enum SavedPaneNode: Codable, Equatable, Sendable {
         return .tabs(SavedTabGroup(id: fallbackGroupID ?? firstGroupID, tabs: [], activeTabID: nil))
     }
 
+    func filteringTerminals() -> SavedPaneNode {
+        switch self {
+        case .tabs(let group):
+            return .tabs(group.filteringTerminals())
+        case .split(let axis, let ratio, let first, let second):
+            return .split(
+                axis: axis,
+                ratio: ratio,
+                first: first.filteringTerminals(),
+                second: second.filteringTerminals()
+            )
+        }
+    }
+
     private func prunedNonEmpty() -> SavedPaneNode? {
         switch self {
         case .tabs(let group):
@@ -299,6 +316,11 @@ public struct SavedTabGroup: Codable, Identifiable, Equatable, Sendable {
         }
     }
 
+    func filteringTerminals() -> SavedTabGroup {
+        let filteredTabs = tabs.filter { !$0.isTerminal }
+        return SavedTabGroup(id: id, tabs: filteredTabs, activeTabID: activeTabID)
+    }
+
     public func toMainTabGroup(workspaceRoot: URL) -> MainTabGroup {
         let restoredTabs = tabs.map { $0.toMainTabItem(workspaceRoot: workspaceRoot) }
         let resolvedActiveID: UUID?
@@ -316,12 +338,23 @@ public struct SavedTabItem: Codable, Identifiable, Equatable, Sendable {
         case file(path: String)
         case projectTree
         case diff(path: String, staged: Bool)
+        case terminal(
+            sessionID: UUID,
+            workingDirectoryPath: String,
+            initialCommand: String?,
+            splitRoot: TerminalSplitNode?
+        )
     }
 
     public let id: UUID
     public var title: String
     public var kind: Kind
     public var isPinned: Bool
+
+    public var isTerminal: Bool {
+        if case .terminal = kind { return true }
+        return false
+    }
 
     public init(
         id: UUID = UUID(),
@@ -354,8 +387,16 @@ public struct SavedTabItem: Codable, Identifiable, Equatable, Sendable {
             self.title = tab.title
             self.kind = .diff(path: path, staged: staged)
             self.isPinned = tab.isPinned
-        case .terminal:
-            return nil
+        case .terminal(let session):
+            self.id = tab.id
+            self.title = tab.title
+            self.kind = .terminal(
+                sessionID: session.id,
+                workingDirectoryPath: session.workingDirectory.standardizedFileURL.path,
+                initialCommand: session.persistedInitialCommand ?? session.initialCommand,
+                splitRoot: session.splitRoot
+            )
+            self.isPinned = tab.isPinned
         }
     }
 
@@ -385,6 +426,27 @@ public struct SavedTabItem: Codable, Identifiable, Equatable, Sendable {
                 title: title,
                 fileURL: url,
                 kind: .diff(staged: staged),
+                isPinned: isPinned
+            )
+        case .terminal(let sessionID, let workingDirectoryPath, let initialCommand, let splitRoot):
+            let dirURL = workingDirectoryPath.isEmpty
+                ? workspaceRoot.standardizedFileURL
+                : URL(fileURLWithPath: workingDirectoryPath, isDirectory: true).standardizedFileURL
+            let session = TerminalSession(
+                id: sessionID,
+                title: title,
+                workingDirectory: dirURL,
+                foregroundProcess: initialCommand != nil ? title : nil,
+                activity: initialCommand != nil ? .running : .idle,
+                splitRoot: splitRoot ?? .leaf(sessionID: sessionID),
+                initialCommand: initialCommand,
+                persistedInitialCommand: initialCommand
+            )
+            return MainTabItem(
+                id: id,
+                title: title,
+                fileURL: nil,
+                kind: .terminal(session),
                 isPinned: isPinned
             )
         }

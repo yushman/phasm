@@ -117,7 +117,7 @@ struct ProjectStoreTests {
         #expect(bg.activeTabID == fileTabB.id)
     }
 
-    @Test("PhasmProject collapses terminal-only split branch when saving and restoring layout")
+    @Test("PhasmProject collapses terminal-only split branch when restoreTerminals is false")
     func collapsesTerminalOnlySplitBranch() throws {
         let tempRoot = FileManager.default.temporaryDirectory
             .appendingPathComponent("PhasmProjectStoreCollapse-\(UUID().uuidString)", isDirectory: true)
@@ -153,24 +153,8 @@ struct ProjectStoreTests {
             sectionHeightRatios: [:]
         )
 
-        // Saved snapshot itself must already be collapsed
-        guard case .tabs(let savedGroupA) = project.workspaces[0].mainPaneRoot else {
-            Issue.record("Expected collapsed saved root for wsA, got \(project.workspaces[0].mainPaneRoot)")
-            return
-        }
-        #expect(savedGroupA.id == leftGroupA)
-        #expect(savedGroupA.tabs.map(\.id) == [fileTabA.id])
-        #expect(project.workspaces[0].activeGroupID == leftGroupA)
-
-        guard case .tabs(let savedGroupB) = project.workspaces[1].mainPaneRoot else {
-            Issue.record("Expected single empty saved root group for wsB, got \(project.workspaces[1].mainPaneRoot)")
-            return
-        }
-        #expect(savedGroupB.tabs.isEmpty)
-        #expect(savedGroupB.activeTabID == nil)
-
-        // Restoring also produces collapsed layout
-        let restored = project.restoreAppState().appState
+        // Restoring with restoreTerminals: false strips terminals and collapses terminal-only branches
+        let restored = project.restoreAppState(restoreTerminals: false).appState
         guard case .tabs(let restoredGroupA) = restored.workspaces[0].mainPaneRoot else {
             Issue.record("Expected collapsed restored root for wsA")
             return
@@ -206,6 +190,173 @@ struct ProjectStoreTests {
         }
         #expect(restoredLegacyGroup.id == legacyFileGroup.id)
         #expect(restoredLegacy.activeGroupID == legacyFileGroup.id)
+    }
+
+    @Test("restoreAppState(restoreTerminals: true) restores shell terminals, command terminals, pinned state, and terminal splits")
+    func restoresTerminalsWhenEnabled() throws {
+        let tempRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("PhasmProjectStoreRestoreTerminals-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempRoot) }
+
+        let store = PhasmProjectStore(baseDirectory: tempRoot)
+        let repo = tempRoot.appendingPathComponent("repo", isDirectory: true)
+        let subdir = repo.appendingPathComponent("Sources/Core", isDirectory: true)
+
+        var ws = WorkspaceContext(rootURL: repo, name: "Repo")
+        let fileTab = ws.openFile(repo.appendingPathComponent("README.md"))
+
+        let shellSessionID = UUID()
+        let splitLeafID = UUID()
+        let splitRoot = TerminalSplitNode.split(
+            axis: .vertical,
+            ratio: 0.45,
+            first: .leaf(sessionID: shellSessionID),
+            second: .leaf(sessionID: splitLeafID)
+        )
+        let shellSession = TerminalSession(
+            id: shellSessionID,
+            title: "Core Shell",
+            workingDirectory: subdir,
+            splitRoot: splitRoot
+        )
+        let shellTab = ws.openTerminal(shellSession)
+
+        let agentSession = TerminalSession(
+            title: "Claude Code",
+            workingDirectory: repo,
+            initialCommand: "claude --settings /tmp/phasm-claude-hooks-temp.json",
+            persistedInitialCommand: "claude"
+        )
+        let agentTab = MainTabItem(title: "Claude Code", kind: .terminal(agentSession), isPinned: true)
+        let splitGroupID = ws.splitGroup(axis: .vertical, newTab: agentTab, ratio: 0.6)
+
+        let state = AppWorkspaceState(workspaces: [ws], activeWorkspaceID: ws.id)
+        let project = PhasmProject.snapshot(
+            name: "Terminal Restore",
+            appState: state,
+            sectionHeightRatios: [:]
+        )
+
+        try store.saveProject(project)
+        let loaded = try #require(store.loadProject(id: project.id))
+
+        let restored = loaded.restoreAppState(restoreTerminals: true).appState
+        let restoredWs = try #require(restored.workspaces.first)
+        #expect(restoredWs.activeGroupID == splitGroupID)
+
+        guard case .split(let axis, let ratio, let first, let second) = restoredWs.mainPaneRoot else {
+            Issue.record("Expected split root to be preserved when restoreTerminals is true")
+            return
+        }
+        #expect(axis == .vertical)
+        #expect(ratio == 0.6)
+
+        guard case .tabs(let leftGroup) = first, case .tabs(let rightGroup) = second else {
+            Issue.record("Expected leaf groups")
+            return
+        }
+
+        let restoredShellTab = try #require(leftGroup.tabs.first(where: { $0.id == shellTab.id }))
+        #expect(restoredShellTab.title == "Core Shell")
+        #expect(restoredShellTab.isPinned == false)
+        guard case .terminal(let restoredShellSession) = restoredShellTab.kind else {
+            Issue.record("Expected terminal tab")
+            return
+        }
+        #expect(restoredShellSession.id == shellSessionID)
+        #expect(restoredShellSession.workingDirectory == subdir.standardizedFileURL)
+        #expect(restoredShellSession.initialCommand == nil)
+        #expect(restoredShellSession.splitRoot == splitRoot)
+        #expect(leftGroup.tabs.contains(where: { $0.id == fileTab.id }))
+
+        let restoredAgentTab = try #require(rightGroup.tabs.first(where: { $0.id == agentTab.id }))
+        #expect(restoredAgentTab.title == "Claude Code")
+        #expect(restoredAgentTab.isPinned == true)
+        guard case .terminal(let restoredAgentSession) = restoredAgentTab.kind else {
+            Issue.record("Expected agent terminal tab")
+            return
+        }
+        #expect(restoredAgentSession.workingDirectory == repo.standardizedFileURL)
+        #expect(restoredAgentSession.initialCommand == "claude")
+        #expect(restoredAgentSession.persistedInitialCommand == "claude")
+    }
+
+    @Test("Decodes legacy project JSON without terminal tabs cleanly")
+    func decodesLegacyProjectJSONWithoutTerminals() throws {
+        let projectID = UUID()
+        let workspaceID = UUID()
+        let groupID = UUID()
+        let fileTabID = UUID()
+        let treeTabID = UUID()
+
+        let legacyJSON = """
+        {
+          "activeWorkspaceID" : "\(workspaceID.uuidString)",
+          "id" : "\(projectID.uuidString)",
+          "isSidebarVisible" : true,
+          "name" : "Legacy Project",
+          "sectionHeightRatios" : {
+            "git" : 0.46,
+            "terminals" : 0.27,
+            "workspaces" : 0.27
+          },
+          "sidebarWidth" : 260,
+          "updatedAt" : "2025-01-01T00:00:00Z",
+          "visibleSections" : [
+            "workspaces",
+            "terminals",
+            "git"
+          ],
+          "workspaces" : [
+            {
+              "activeGroupID" : "\(groupID.uuidString)",
+              "id" : "\(workspaceID.uuidString)",
+              "mainPaneRoot" : {
+                "tabs" : {
+                  "_0" : {
+                    "activeTabID" : "\(fileTabID.uuidString)",
+                    "id" : "\(groupID.uuidString)",
+                    "tabs" : [
+                      {
+                        "id" : "\(treeTabID.uuidString)",
+                        "isPinned" : false,
+                        "kind" : {
+                          "projectTree" : {}
+                        },
+                        "title" : "Files"
+                      },
+                      {
+                        "id" : "\(fileTabID.uuidString)",
+                        "isPinned" : true,
+                        "kind" : {
+                          "file" : {
+                            "path" : "/tmp/legacy/main.swift"
+                          }
+                        },
+                        "title" : "main.swift"
+                      }
+                    ]
+                  }
+                }
+              },
+              "name" : "Legacy Repo",
+              "recentFilePaths" : [],
+              "rootPath" : "/tmp/legacy"
+            }
+          ]
+        }
+        """
+
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let project = try decoder.decode(PhasmProject.self, from: Data(legacyJSON.utf8))
+        #expect(project.id == projectID)
+
+        let restored = project.restoreAppState(restoreTerminals: true).appState
+        let ws = try #require(restored.workspaces.first)
+        #expect(ws.activeGroup?.tabs.map(\.id) == [treeTabID, fileTabID])
+        #expect(ws.activeTab?.id == fileTabID)
+        #expect(ws.activeTab?.isPinned == true)
     }
 
     @Test("listProjects sorts by updatedAt descending, loadLastProject tracks session, and deleteProject removes project")

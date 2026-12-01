@@ -46,6 +46,14 @@ Configure `tab_limit` in **Settings** (`⌘,`) → **General** or in `config.tom
 tab_limit = 12
 ```
 
+## Restoring Terminals on Relaunch
+
+By default, Phasm restores open file, diff, and project tree tabs when reopening the app or switching projects, while starting with fresh terminals. To automatically re-launch open terminal tabs (including split panes, last working directory, and initial command), enable **Restore terminals on relaunch** in **Settings** (`⌘,`) → **General & Editor** or set in `config.toml`:
+
+```toml
+restore_terminals = true
+```
+
 ## Fast Navigation & Search
 
 | Feature | Shortcut | What It Does |

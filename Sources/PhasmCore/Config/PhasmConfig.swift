@@ -138,6 +138,7 @@ public struct PhasmConfig: Sendable, Equatable {
     public var agents: [AgentPreset]
     public var enableAgentControl: Bool
     public var formatOnSave: Bool
+    public var restoreTerminals: Bool
     public var formatters: [FormatterPreset]
     public var actions: [PluginAction]
     public var themes: [PhasmColorPalette]
@@ -156,6 +157,7 @@ public struct PhasmConfig: Sendable, Equatable {
         agents: [AgentPreset] = PhasmConfig.defaultAgents,
         enableAgentControl: Bool = false,
         formatOnSave: Bool = true,
+        restoreTerminals: Bool = false,
         formatters: [FormatterPreset] = [],
         actions: [PluginAction] = [],
         themes: [PhasmColorPalette] = [],
@@ -173,6 +175,7 @@ public struct PhasmConfig: Sendable, Equatable {
         self.agents = agents
         self.enableAgentControl = enableAgentControl
         self.formatOnSave = formatOnSave
+        self.restoreTerminals = restoreTerminals
         self.formatters = formatters
         self.actions = actions
         self.themes = themes
@@ -725,6 +728,10 @@ public enum PhasmConfigLoader {
         case "formatonsave":
             if let flag = parseBool(rawValue) {
                 config.formatOnSave = flag
+            }
+        case "restoreterminals":
+            if let flag = parseBool(rawValue) {
+                config.restoreTerminals = flag
             }
         default:
             break

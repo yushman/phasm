@@ -621,6 +621,7 @@ final class PhasmAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidat
         globalConfig.tabLimit = clampedTabLimit
         globalConfig.formatOnSave = editable.formatOnSave
         globalConfig.enableAgentControl = editable.enableAgentControl
+        globalConfig.restoreTerminals = editable.restoreTerminals
 
         for controller in windowControllers {
             controller.applyBroadcastSettingsUpdate(editable)
@@ -1945,7 +1946,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         self.controlSocketPathProvider = controlSocketPathProvider
         self.gitService = GitService(onCommandExecuted: onGitCommandExecuted)
 
-        let restored = initialProject.restoreAppState()
+        let restored = initialProject.restoreAppState(restoreTerminals: globalConfig.restoreTerminals)
         self.currentProject = initialProject
         self.cachedProjects = [initialProject]
         self.appState = restored.appState
@@ -1981,6 +1982,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         let targetWidth = max(PhasmDesign.defaultSidebarWidth, CGFloat(appState.sidebarWidth))
         leftItem.maximumThickness = max(540, targetWidth)
         startWatchersAndRefreshWorkspaces()
+        prepareRestoredTerminals()
         hasFinishedInit = true
         syncUI()
         reloadWorkspaceConfigsAsync(for: appState.workspaces.map { ($0.id, $0.rootURL) })
@@ -2209,12 +2211,40 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         }
         fileWatchers.removeAll()
         mainAreaController.tearDownAll()
+        cleanupTemporaryHookSettings()
+    }
 
+    private func cleanupTemporaryHookSettings() {
         let fm = FileManager.default
         for url in temporaryHookSettingsURLs {
             try? fm.removeItem(at: url)
         }
         temporaryHookSettingsURLs.removeAll()
+    }
+
+    private func prepareRestoredTerminals() {
+        guard isAgentControlEnabled,
+              let phasmPath = PhasmAppDelegate.resolvePhasmCLIPath(),
+              !ClaudeHooksInstaller.isInstalled(expectedExecutablePath: phasmPath) else {
+            return
+        }
+        for wsIndex in appState.workspaces.indices {
+            let terminalTabIDs = appState.workspaces[wsIndex].terminalTabs().map(\.id)
+            for tabID in terminalTabIDs {
+                _ = appState.workspaces[wsIndex].updateTerminalSession(tabID: tabID) { session in
+                    guard let baseCommand = session.persistedInitialCommand ?? session.initialCommand,
+                          ClaudeHooksConfig.isClaudeCommand(baseCommand),
+                          let settingsURL = self.writeClaudeHookSettings(sessionID: session.id, phasmPath: phasmPath) else {
+                        return
+                    }
+                    session.persistedInitialCommand = baseCommand
+                    session.initialCommand = ClaudeHooksConfig.commandWithSettings(
+                        baseCommand,
+                        settingsFilePath: settingsURL.path
+                    )
+                }
+            }
+        }
     }
 
     var isAgentControlEnabled: Bool {
@@ -3304,6 +3334,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         globalConfig.tabLimit = clampedTabLimit
         globalConfig.formatOnSave = editable.formatOnSave
         globalConfig.enableAgentControl = editable.enableAgentControl
+        globalConfig.restoreTerminals = editable.restoreTerminals
 
         for index in appState.workspaces.indices {
             let wsID = appState.workspaces[index].id
@@ -3315,6 +3346,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             wsConfig.tabLimit = clampedTabLimit
             wsConfig.formatOnSave = editable.formatOnSave
             wsConfig.enableAgentControl = editable.enableAgentControl
+            wsConfig.restoreTerminals = editable.restoreTerminals
             configs[wsID] = wsConfig
             appState.workspaces[index].tabLimit = clampedTabLimit
             mainAreaController.applyConfig(wsConfig, to: appState.workspaces[index])
@@ -3612,8 +3644,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         pendingSaveTabIDs.removeAll()
 
         mainAreaController.tearDownAll()
+        cleanupTemporaryHookSettings()
 
-        let restored = project.restoreAppState()
+        let restored = project.restoreAppState(restoreTerminals: globalConfig.restoreTerminals)
         currentProject = project
         appState = restored.appState
         sectionHeightRatios = restored.sectionHeightRatios
@@ -3622,6 +3655,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             configs[workspace.id] = globalConfig
             appState.workspaces[index].tabLimit = globalConfig.tabLimit
         }
+        prepareRestoredTerminals()
 
         applyTheme(activeConfig.theme)
         leftController.applySectionHeightRatios(sectionHeightRatios)
@@ -5120,24 +5154,25 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         }
         guard let workspace = appState.activeWorkspace else { return }
         let sessionID = UUID()
-        var launchCommand = preset.command
+        let cleanCommand = PluginActionService.agentLaunchCommand(for: preset)
+        var launchCommand = cleanCommand
         if isAgentControlEnabled,
            ClaudeHooksConfig.isClaudePreset(id: preset.id, command: preset.command),
            let phasmPath = PhasmAppDelegate.resolvePhasmCLIPath(),
            !ClaudeHooksInstaller.isInstalled(expectedExecutablePath: phasmPath),
            let settingsURL = writeClaudeHookSettings(sessionID: sessionID, phasmPath: phasmPath) {
-            launchCommand = ClaudeHooksConfig.commandWithSettings(launchCommand, settingsFilePath: settingsURL.path)
+            var envPreset = preset
+            envPreset.command = ClaudeHooksConfig.commandWithSettings(preset.command, settingsFilePath: settingsURL.path)
+            launchCommand = PluginActionService.agentLaunchCommand(for: envPreset)
         }
-        var envPreset = preset
-        envPreset.command = launchCommand
-        launchCommand = PluginActionService.agentLaunchCommand(for: envPreset)
         let session = TerminalSession(
             id: sessionID,
             title: preset.name,
             workingDirectory: workspace.rootURL,
             foregroundProcess: preset.name,
             activity: .running,
-            initialCommand: launchCommand
+            initialCommand: launchCommand,
+            persistedInitialCommand: cleanCommand
         )
         var createdTabID: UUID?
         appState.updateActiveWorkspace { context in
