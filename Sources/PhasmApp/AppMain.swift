@@ -2470,26 +2470,28 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         appState.workspaces[workspaceIndex].agentTracker.recordEditorSave(for: fileURL)
         appState.workspaces[workspaceIndex].agentTracker.clearAgentTouch(for: fileURL)
 
-        Task.detached(priority: .userInitiated) { [weak self] in
-            do {
-                try content.write(to: fileURL, atomically: true, encoding: .utf8)
-                await MainActor.run { [weak self] in
-                    guard let self else { return }
-                    if let currentWSIndex = self.appState.workspaces.firstIndex(where: { $0.id == wsID }) {
-                        let currentText = self.mainAreaController.currentText(for: tabID)
-                        if currentText == nil || currentText == content {
-                            self.appState.workspaces[currentWSIndex].markTabDirty(id: tabID, isDirty: false)
-                        }
+        Task { [weak self] in
+            let writeError: Error? = await Task.detached(priority: .userInitiated) {
+                do {
+                    try content.write(to: fileURL, atomically: true, encoding: .utf8)
+                    return nil
+                } catch {
+                    return error
+                }
+            }.value
+            guard let self else { return }
+            if let writeError {
+                self.pendingSaveTabIDs.remove(tabID)
+                onError?(writeError)
+            } else {
+                if let currentWSIndex = self.appState.workspaces.firstIndex(where: { $0.id == wsID }) {
+                    let currentText = self.mainAreaController.currentText(for: tabID)
+                    if currentText == nil || currentText == content {
+                        self.appState.workspaces[currentWSIndex].markTabDirty(id: tabID, isDirty: false)
                     }
-                    self.pendingSaveTabIDs.remove(tabID)
-                    onSuccess?()
                 }
-            } catch {
-                await MainActor.run { [weak self] in
-                    guard let self else { return }
-                    self.pendingSaveTabIDs.remove(tabID)
-                    onError?(error)
-                }
+                self.pendingSaveTabIDs.remove(tabID)
+                onSuccess?()
             }
         }
     }
@@ -3377,42 +3379,42 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         }
 
         let pendingRequests = requests
-        Task.detached(priority: .userInitiated) { [weak self] in
-            var loaded: [(id: UUID, generation: UInt64, config: PhasmConfig)] = []
-            loaded.reserveCapacity(pendingRequests.count)
-            for req in pendingRequests {
-                let wsConfig = PhasmConfigLoader.load(projectRoot: req.rootURL)
-                loaded.append((req.id, req.generation, wsConfig))
+        Task { [weak self] in
+            let loadedConfigs = await Task.detached(priority: .userInitiated) {
+                var loaded: [(id: UUID, generation: UInt64, config: PhasmConfig)] = []
+                loaded.reserveCapacity(pendingRequests.count)
+                for req in pendingRequests {
+                    let wsConfig = PhasmConfigLoader.load(projectRoot: req.rootURL)
+                    loaded.append((req.id, req.generation, wsConfig))
+                }
+                return loaded
+            }.value
+            guard let self else { return }
+            var didUpdate = false
+            var activeThemeChanged = false
+            for item in loadedConfigs {
+                guard self.configLoadGenerations[item.id] == item.generation,
+                      let wsIndex = self.appState.workspaces.firstIndex(where: { $0.id == item.id })
+                else { continue }
+                var wsConfig = item.config
+                if let overrideTheme {
+                    wsConfig.theme = overrideTheme
+                }
+                let previousTheme = self.configs[item.id]?.theme
+                self.configs[item.id] = wsConfig
+                self.appState.workspaces[wsIndex].tabLimit = wsConfig.tabLimit
+                self.mainAreaController.applyConfig(wsConfig, to: self.appState.workspaces[wsIndex])
+                didUpdate = true
+                if item.id == self.appState.activeWorkspaceID && previousTheme != wsConfig.theme {
+                    activeThemeChanged = true
+                }
             }
-            let loadedConfigs = loaded
-            await MainActor.run { [weak self] in
-                guard let self else { return }
-                var didUpdate = false
-                var activeThemeChanged = false
-                for item in loadedConfigs {
-                    guard self.configLoadGenerations[item.id] == item.generation,
-                          let wsIndex = self.appState.workspaces.firstIndex(where: { $0.id == item.id })
-                    else { continue }
-                    var wsConfig = item.config
-                    if let overrideTheme {
-                        wsConfig.theme = overrideTheme
-                    }
-                    let previousTheme = self.configs[item.id]?.theme
-                    self.configs[item.id] = wsConfig
-                    self.appState.workspaces[wsIndex].tabLimit = wsConfig.tabLimit
-                    self.mainAreaController.applyConfig(wsConfig, to: self.appState.workspaces[wsIndex])
-                    didUpdate = true
-                    if item.id == self.appState.activeWorkspaceID && previousTheme != wsConfig.theme {
-                        activeThemeChanged = true
-                    }
-                }
-                if activeThemeChanged {
-                    self.applyTheme(self.activeConfig.theme)
-                }
-                if didUpdate {
-                    self.onAgentControlConfigChanged?()
-                    self.syncUI()
-                }
+            if activeThemeChanged {
+                self.applyTheme(self.activeConfig.theme)
+            }
+            if didUpdate {
+                self.onAgentControlConfigChanged?()
+                self.syncUI()
             }
         }
     }
@@ -3428,27 +3430,27 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         }
 
         let pendingRequests = requests
-        Task.detached(priority: .userInitiated) { [weak self] in
-            var loaded: [(id: UUID, generation: UInt64, agents: [AgentPreset])] = []
-            loaded.reserveCapacity(pendingRequests.count)
-            for req in pendingRequests {
-                let wsConfig = PhasmConfigLoader.load(projectRoot: req.rootURL)
-                loaded.append((req.id, req.generation, wsConfig.agents))
+        Task { [weak self] in
+            let loadedAgents = await Task.detached(priority: .userInitiated) {
+                var loaded: [(id: UUID, generation: UInt64, agents: [AgentPreset])] = []
+                loaded.reserveCapacity(pendingRequests.count)
+                for req in pendingRequests {
+                    let wsConfig = PhasmConfigLoader.load(projectRoot: req.rootURL)
+                    loaded.append((req.id, req.generation, wsConfig.agents))
+                }
+                return loaded
+            }.value
+            guard let self else { return }
+            var didUpdate = false
+            for item in loadedAgents {
+                guard self.configLoadGenerations[item.id] == item.generation,
+                      self.appState.workspaces.contains(where: { $0.id == item.id })
+                else { continue }
+                self.configs[item.id]?.agents = item.agents
+                didUpdate = true
             }
-            let loadedAgents = loaded
-            await MainActor.run { [weak self] in
-                guard let self else { return }
-                var didUpdate = false
-                for item in loadedAgents {
-                    guard self.configLoadGenerations[item.id] == item.generation,
-                          self.appState.workspaces.contains(where: { $0.id == item.id })
-                    else { continue }
-                    self.configs[item.id]?.agents = item.agents
-                    didUpdate = true
-                }
-                if didUpdate {
-                    self.syncUI()
-                }
+            if didUpdate {
+                self.syncUI()
             }
         }
     }
@@ -3781,29 +3783,29 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         }
         if !reloadTargets.isEmpty {
             let targets = reloadTargets
-            Task.detached(priority: .userInitiated) { [weak self] in
-                var loaded: [(tabID: UUID, content: String?)] = []
-                loaded.reserveCapacity(targets.count)
-                for target in targets {
-                    if FileContentClassifier.classifyFile(at: target.url) == .text {
-                        if let content = try? String(contentsOf: target.url, encoding: .utf8) {
-                            loaded.append((target.tabID, content))
+            Task { [weak self] in
+                let reloadPairs = await Task.detached(priority: .userInitiated) {
+                    var loaded: [(tabID: UUID, content: String?)] = []
+                    loaded.reserveCapacity(targets.count)
+                    for target in targets {
+                        if FileContentClassifier.classifyFile(at: target.url) == .text {
+                            if let content = try? String(contentsOf: target.url, encoding: .utf8) {
+                                loaded.append((target.tabID, content))
+                            }
+                        } else {
+                            loaded.append((target.tabID, nil))
                         }
-                    } else {
-                        loaded.append((target.tabID, nil))
                     }
-                }
-                let reloadPairs = loaded
-                await MainActor.run { [weak self] in
-                    guard let self,
-                          let workspace = self.appState.workspaces.first(where: { $0.id == workspaceID })
-                    else { return }
-                    for pair in reloadPairs {
-                        guard let tab = workspace.mainPaneRoot.tab(withID: pair.tabID),
-                              !tab.isDirty
-                        else { continue }
-                        self.mainAreaController.reloadBuffer(for: pair.tabID, content: pair.content)
-                    }
+                    return loaded
+                }.value
+                guard let self,
+                      let workspace = self.appState.workspaces.first(where: { $0.id == workspaceID })
+                else { return }
+                for pair in reloadPairs {
+                    guard let tab = workspace.mainPaneRoot.tab(withID: pair.tabID),
+                          !tab.isDirty
+                    else { continue }
+                    self.mainAreaController.reloadBuffer(for: pair.tabID, content: pair.content)
                 }
             }
         }
@@ -4520,24 +4522,26 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         else { return }
 
         let wsID = appState.workspaces[wsIndex].id
-        Task.detached(priority: .userInitiated) { [weak self] in
-            let content: String?
-            if FileContentClassifier.classifyFile(at: fileURL) == .text {
-                guard let text = try? String(contentsOf: fileURL, encoding: .utf8) else { return }
-                content = text
-            } else {
-                content = nil
-            }
-            await MainActor.run { [weak self] in
-                guard let self,
-                      let currentWSIndex = self.appState.workspaces.firstIndex(where: { $0.id == wsID }),
-                      self.appState.workspaces[currentWSIndex].mainPaneRoot.tab(withID: tabID) != nil
-                else { return }
-                self.appState.workspaces[currentWSIndex].markTabDirty(id: tabID, isDirty: false)
-                self.mainAreaController.reloadBuffer(for: tabID, content: content)
-                self.refreshGitGutter(for: tabID)
-                self.syncUI()
-            }
+        Task { [weak self] in
+            let loaded: (shouldReload: Bool, content: String?) = await Task.detached(priority: .userInitiated) {
+                if FileContentClassifier.classifyFile(at: fileURL) == .text {
+                    guard let text = try? String(contentsOf: fileURL, encoding: .utf8) else {
+                        return (false, nil)
+                    }
+                    return (true, text)
+                } else {
+                    return (true, nil)
+                }
+            }.value
+            guard loaded.shouldReload,
+                  let self,
+                  let currentWSIndex = self.appState.workspaces.firstIndex(where: { $0.id == wsID }),
+                  self.appState.workspaces[currentWSIndex].mainPaneRoot.tab(withID: tabID) != nil
+            else { return }
+            self.appState.workspaces[currentWSIndex].markTabDirty(id: tabID, isDirty: false)
+            self.mainAreaController.reloadBuffer(for: tabID, content: loaded.content)
+            self.refreshGitGutter(for: tabID)
+            self.syncUI()
         }
     }
 
@@ -4884,21 +4888,20 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         let service = gitService
         let generation = (gitGutterGenerations[tabID] ?? 0) &+ 1
         gitGutterGenerations[tabID] = generation
-        Task.detached(priority: .userInitiated) { [weak self] in
-            let diffOutput = await service.diffAgainstHead(in: rootURL, path: relPath)
-            let markers: [Int: GitGutterLineKind]
-            if let diffOutput, let fileDiff = GitDiffParser.parseSingle(diffOutput) {
-                markers = GitGutterDiff.markers(from: fileDiff)
-            } else {
-                markers = [:]
-            }
-            await MainActor.run {
-                guard let self,
-                      self.gitGutterGenerations[tabID] == generation,
-                      self.appState.workspaces.contains(where: { $0.mainPaneRoot.tab(withID: tabID) != nil })
-                else { return }
-                self.mainAreaController.setGitGutterMarkers(markers, for: tabID)
-            }
+        Task { [weak self] in
+            let markers: [Int: GitGutterLineKind] = await Task.detached(priority: .userInitiated) {
+                let diffOutput = await service.diffAgainstHead(in: rootURL, path: relPath)
+                if let diffOutput, let fileDiff = GitDiffParser.parseSingle(diffOutput) {
+                    return GitGutterDiff.markers(from: fileDiff)
+                } else {
+                    return [:]
+                }
+            }.value
+            guard let self,
+                  self.gitGutterGenerations[tabID] == generation,
+                  self.appState.workspaces.contains(where: { $0.mainPaneRoot.tab(withID: tabID) != nil })
+            else { return }
+            self.mainAreaController.setGitGutterMarkers(markers, for: tabID)
         }
     }
 
@@ -4924,29 +4927,29 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         guard !targets.isEmpty else { return }
         let wsID = workspace.id
         let reloadTargets = targets
-        Task.detached(priority: .userInitiated) { [weak self] in
-            var loaded: [(tabID: UUID, content: String?)] = []
-            loaded.reserveCapacity(reloadTargets.count)
-            for target in reloadTargets {
-                if FileContentClassifier.classifyFile(at: target.url) == .text {
-                    if let text = try? String(contentsOf: target.url, encoding: .utf8) {
-                        loaded.append((target.tabID, text))
+        Task { [weak self] in
+            let reloadPairs = await Task.detached(priority: .userInitiated) {
+                var loaded: [(tabID: UUID, content: String?)] = []
+                loaded.reserveCapacity(reloadTargets.count)
+                for target in reloadTargets {
+                    if FileContentClassifier.classifyFile(at: target.url) == .text {
+                        if let text = try? String(contentsOf: target.url, encoding: .utf8) {
+                            loaded.append((target.tabID, text))
+                        }
+                    } else {
+                        loaded.append((target.tabID, nil))
                     }
-                } else {
-                    loaded.append((target.tabID, nil))
                 }
-            }
-            let reloadPairs = loaded
-            await MainActor.run { [weak self] in
-                guard let self,
-                      let currentWorkspace = self.appState.workspaces.first(where: { $0.id == wsID })
-                else { return }
-                for pair in reloadPairs {
-                    guard let tab = currentWorkspace.mainPaneRoot.tab(withID: pair.tabID),
-                          !tab.isDirty
-                    else { continue }
-                    self.mainAreaController.reloadBuffer(for: pair.tabID, content: pair.content)
-                }
+                return loaded
+            }.value
+            guard let self,
+                  let currentWorkspace = self.appState.workspaces.first(where: { $0.id == wsID })
+            else { return }
+            for pair in reloadPairs {
+                guard let tab = currentWorkspace.mainPaneRoot.tab(withID: pair.tabID),
+                      !tab.isDirty
+                else { continue }
+                self.mainAreaController.reloadBuffer(for: pair.tabID, content: pair.content)
             }
         }
     }
@@ -5012,33 +5015,26 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         let generation = (diffLoadGenerations[tabID] ?? 0) &+ 1
         diffLoadGenerations[tabID] = generation
 
-        Task.detached(priority: .userInitiated) { [weak self] in
-            do {
-                let rawDiff: String
-                if isUntracked {
-                    rawDiff = try await service.untrackedDiff(in: rootURL, path: relPath)
-                } else {
-                    rawDiff = try await service.diff(in: rootURL, path: relPath, staged: staged)
+        Task { [weak self] in
+            let parsed: GitFileDiff? = await Task.detached(priority: .userInitiated) {
+                do {
+                    let rawDiff: String
+                    if isUntracked {
+                        rawDiff = try await service.untrackedDiff(in: rootURL, path: relPath)
+                    } else {
+                        rawDiff = try await service.diff(in: rootURL, path: relPath, staged: staged)
+                    }
+                    return GitDiffParser.parseSingle(rawDiff)
+                } catch {
+                    return nil
                 }
-                let parsed = GitDiffParser.parseSingle(rawDiff)
-                await MainActor.run {
-                    guard let self,
-                          self.diffLoadGenerations[tabID] == generation,
-                          self.appState.workspaces.first(where: { $0.id == workspaceID })?.mainPaneRoot.tab(withID: tabID) != nil
-                    else { return }
-                    self.diffCache[tabID] = (parsed, isUntracked)
-                    self.syncUI()
-                }
-            } catch {
-                await MainActor.run {
-                    guard let self,
-                          self.diffLoadGenerations[tabID] == generation,
-                          self.appState.workspaces.first(where: { $0.id == workspaceID })?.mainPaneRoot.tab(withID: tabID) != nil
-                    else { return }
-                    self.diffCache[tabID] = (nil, isUntracked)
-                    self.syncUI()
-                }
-            }
+            }.value
+            guard let self,
+                  self.diffLoadGenerations[tabID] == generation,
+                  self.appState.workspaces.first(where: { $0.id == workspaceID })?.mainPaneRoot.tab(withID: tabID) != nil
+            else { return }
+            self.diffCache[tabID] = (parsed, isUntracked)
+            self.syncUI()
         }
     }
 

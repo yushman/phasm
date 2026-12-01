@@ -379,39 +379,34 @@ final class SearchEverywherePanelController: NSWindowController, NSWindowDelegat
             }
         }
 
-        filterTask = Task.detached(priority: .userInitiated) { [weak self] in
-            guard !Task.isCancelled else { return }
-
-            let items: [SearchEverywhereItem]
-            switch tab {
-            case .all:
-                items = Self.buildAllTabItems(
-                    query: query,
-                    files: files,
-                    symbols: symbols,
-                    agentTouchedPaths: touchedPaths
-                )
-            case .classes:
-                let ranked = ProjectSymbolIndex.filterAndRank(query: query, symbols: symbols, limit: 100)
-                items = ranked.map { .symbol($0) }
-            case .files:
-                let ranked = FuzzyMatcher.filterAndRank(query: query, entries: files, limit: 100)
-                items = ranked.map { Self.makeFileItem($0, agentTouchedPaths: touchedPaths) }
-            }
-
-            guard !Task.isCancelled else { return }
-
-            await MainActor.run {
-                guard let self, self.filterGeneration == generation else { return }
-                self.displayedItems = items
-                self.emptyLabel.stringValue = emptyMessage
-                self.emptyLabel.isHidden = !items.isEmpty
-                self.tableView.reloadData()
-
-                if !items.isEmpty {
-                    self.tableView.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
-                    self.tableView.scrollRowToVisible(0)
+        filterTask = Task { [weak self] in
+            let items: [SearchEverywhereItem] = await Task.detached(priority: .userInitiated) {
+                switch tab {
+                case .all:
+                    return Self.buildAllTabItems(
+                        query: query,
+                        files: files,
+                        symbols: symbols,
+                        agentTouchedPaths: touchedPaths
+                    )
+                case .classes:
+                    let ranked = ProjectSymbolIndex.filterAndRank(query: query, symbols: symbols, limit: 100)
+                    return ranked.map { .symbol($0) }
+                case .files:
+                    let ranked = FuzzyMatcher.filterAndRank(query: query, entries: files, limit: 100)
+                    return ranked.map { Self.makeFileItem($0, agentTouchedPaths: touchedPaths) }
                 }
+            }.value
+
+            guard let self, !Task.isCancelled, self.filterGeneration == generation else { return }
+            self.displayedItems = items
+            self.emptyLabel.stringValue = emptyMessage
+            self.emptyLabel.isHidden = !items.isEmpty
+            self.tableView.reloadData()
+
+            if !items.isEmpty {
+                self.tableView.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+                self.tableView.scrollRowToVisible(0)
             }
         }
     }

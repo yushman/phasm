@@ -700,25 +700,25 @@ final class EditorDocumentViewController: NSViewController {
         isLoadingContent = true
         updatePathBar()
         let expectedTabID = tabID
-        contentLoadTask = Task.detached(priority: .userInitiated) { [weak self] in
-            let loaded = Self.loadFileContentFromDisk(at: url)
-            guard !Task.isCancelled else { return }
-            await MainActor.run { [weak self] in
-                guard let self,
-                      self.contentLoadGeneration == generation,
-                      self.tabID == expectedTabID,
-                      self.fileURL == url
-                else { return }
-                self.contentLoadTask = nil
-                self.isLoadingContent = false
-                self.applyLoadedDisplayContent(
-                    loaded,
-                    url: url,
-                    resetImageZoom: resetImageZoom,
-                    forceReattachSyntax: forceReattachSyntax,
-                    refreshMarkdownOnComplete: refreshMarkdownOnComplete
-                )
-            }
+        contentLoadTask = Task { [weak self] in
+            let loaded = await Task.detached(priority: .userInitiated) {
+                Self.loadFileContentFromDisk(at: url)
+            }.value
+            guard let self,
+                  !Task.isCancelled,
+                  self.contentLoadGeneration == generation,
+                  self.tabID == expectedTabID,
+                  self.fileURL == url
+            else { return }
+            self.contentLoadTask = nil
+            self.isLoadingContent = false
+            self.applyLoadedDisplayContent(
+                loaded,
+                url: url,
+                resetImageZoom: resetImageZoom,
+                forceReattachSyntax: forceReattachSyntax,
+                refreshMarkdownOnComplete: refreshMarkdownOnComplete
+            )
         }
     }
 

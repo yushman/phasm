@@ -64,19 +64,18 @@ final class EditorMarkdownPreviewView: NSView, WKNavigationDelegate {
         renderGeneration &+= 1
         let generation = renderGeneration
 
-        renderTask = Task.detached(priority: .userInitiated) { [weak self] in
-            let html = MarkdownRenderer.renderDocumentHTML(from: markdown, isDark: isDark, palette: palette)
-            guard !Task.isCancelled else { return }
-            await MainActor.run { [weak self] in
-                guard let self, self.renderGeneration == generation else { return }
-                self.renderTask = nil
-                if html == self.lastRenderedHTML && resolvedBase == self.lastBaseURL {
-                    return
-                }
-                self.lastRenderedHTML = html
-                self.lastBaseURL = resolvedBase
-                self.webView.loadHTMLString(html, baseURL: resolvedBase)
+        renderTask = Task { [weak self] in
+            let html = await Task.detached(priority: .userInitiated) {
+                MarkdownRenderer.renderDocumentHTML(from: markdown, isDark: isDark, palette: palette)
+            }.value
+            guard let self, !Task.isCancelled, self.renderGeneration == generation else { return }
+            self.renderTask = nil
+            if html == self.lastRenderedHTML && resolvedBase == self.lastBaseURL {
+                return
             }
+            self.lastRenderedHTML = html
+            self.lastBaseURL = resolvedBase
+            self.webView.loadHTMLString(html, baseURL: resolvedBase)
         }
     }
 

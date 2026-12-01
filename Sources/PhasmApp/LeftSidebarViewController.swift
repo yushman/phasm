@@ -1065,14 +1065,13 @@ final class LeftSidebarViewController: NSViewController {
             return
         }
 
-        gitRowsBuildTask = Task.detached(priority: .userInitiated) { [weak self] in
-            let rows = Self.buildGitRows(for: input)
-            guard !Task.isCancelled else { return }
-            await MainActor.run { [weak self] in
-                guard let self, self.gitRowsBuildGeneration == generation else { return }
-                self.gitRowsBuildTask = nil
-                self.applyBuiltGitRows(rows)
-            }
+        gitRowsBuildTask = Task { [weak self] in
+            let rows = await Task.detached(priority: .userInitiated) {
+                Self.buildGitRows(for: input)
+            }.value
+            guard let self, !Task.isCancelled, self.gitRowsBuildGeneration == generation else { return }
+            self.gitRowsBuildTask = nil
+            self.applyBuiltGitRows(rows)
         }
     }
 

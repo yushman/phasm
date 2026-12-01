@@ -306,53 +306,46 @@ final class QuickOpenPanelController: NSWindowController, NSWindowDelegate, NSTe
                 : "No matching files"
         }
 
-        filterTask = Task.detached(priority: .userInitiated) { [weak self] in
-            guard !Task.isCancelled else { return }
-
-            let items: [QuickOpenItem]
-            switch currentMode {
-            case .projectFiles:
-                let ranked = FuzzyMatcher.filterAndRank(query: query, entries: projectEntries, limit: 100)
-                guard !Task.isCancelled else { return }
-                if touchedPaths.isEmpty {
-                    items = ranked.map { QuickOpenItem(entry: $0, isAgentTouched: false) }
-                } else {
-                    items = ranked.map { entry in
-                        QuickOpenItem(entry: entry, isAgentTouched: touchedPaths.contains(entry.resolvedPath))
-                    }
-                }
-
-            case .recentAndAgent:
-                if query.isEmpty {
-                    items = recent
-                } else {
-                    let scored = recent.compactMap { item -> (item: QuickOpenItem, score: Int)? in
-                        guard let s = FuzzyMatcher.score(query: query, entry: item.entry) else { return nil }
-                        return (item, s)
-                    }
-                    guard !Task.isCancelled else { return }
-                    items = scored
-                        .sorted { lhs, rhs in
-                            if lhs.score != rhs.score { return lhs.score > rhs.score }
-                            return lhs.item.entry.fileName.count < rhs.item.entry.fileName.count
+        filterTask = Task { [weak self] in
+            let items: [QuickOpenItem] = await Task.detached(priority: .userInitiated) {
+                switch currentMode {
+                case .projectFiles:
+                    let ranked = FuzzyMatcher.filterAndRank(query: query, entries: projectEntries, limit: 100)
+                    if touchedPaths.isEmpty {
+                        return ranked.map { QuickOpenItem(entry: $0, isAgentTouched: false) }
+                    } else {
+                        return ranked.map { entry in
+                            QuickOpenItem(entry: entry, isAgentTouched: touchedPaths.contains(entry.resolvedPath))
                         }
-                        .map(\.item)
+                    }
+
+                case .recentAndAgent:
+                    if query.isEmpty {
+                        return recent
+                    } else {
+                        let scored = recent.compactMap { item -> (item: QuickOpenItem, score: Int)? in
+                            guard let s = FuzzyMatcher.score(query: query, entry: item.entry) else { return nil }
+                            return (item, s)
+                        }
+                        return scored
+                            .sorted { lhs, rhs in
+                                if lhs.score != rhs.score { return lhs.score > rhs.score }
+                                return lhs.item.entry.fileName.count < rhs.item.entry.fileName.count
+                            }
+                            .map(\.item)
+                    }
                 }
-            }
+            }.value
 
-            guard !Task.isCancelled else { return }
+            guard let self, !Task.isCancelled, self.filterGeneration == generation else { return }
+            self.displayedItems = items
+            self.emptyLabel.stringValue = emptyMessage
+            self.emptyLabel.isHidden = !items.isEmpty
+            self.tableView.reloadData()
 
-            await MainActor.run {
-                guard let self, self.filterGeneration == generation else { return }
-                self.displayedItems = items
-                self.emptyLabel.stringValue = emptyMessage
-                self.emptyLabel.isHidden = !items.isEmpty
-                self.tableView.reloadData()
-
-                if !items.isEmpty {
-                    self.tableView.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
-                    self.tableView.scrollRowToVisible(0)
-                }
+            if !items.isEmpty {
+                self.tableView.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+                self.tableView.scrollRowToVisible(0)
             }
         }
     }

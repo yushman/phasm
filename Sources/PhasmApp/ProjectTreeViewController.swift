@@ -796,74 +796,75 @@ final class ProjectTreeViewController: NSViewController {
         let destDir = destinationDir.standardizedFileURL
 
         Task { @MainActor [weak self] in
-            let result = await Task.detached(priority: .userInitiated) { [weak self] in
-                let fileManager = FileManager.default
-                let destResolvedPath = destDir.resolvingSymlinksInPath().path
-                var movedPairs: [(URL, URL)] = []
-                var movedSources: Set<URL> = []
-                var didMutate = false
-                var firstError: Error?
+            let destResolvedPath = destDir.resolvingSymlinksInPath().path
+            var movedPairs: [(URL, URL)] = []
+            var movedSources: Set<URL> = []
+            var didMutate = false
+            var firstError: Error?
 
-                for sourceURL in sourceURLs {
-                    let sourceResolvedPath = sourceURL.resolvingSymlinksInPath().path
-                    if sourceResolvedPath == destResolvedPath || destResolvedPath.hasPrefix(sourceResolvedPath + "/") {
-                        continue
-                    }
-                    if isMove && sourceURL.deletingLastPathComponent().standardizedFileURL == destDir {
-                        continue
-                    }
-
-                    let targetURL = FileTreeOperations.uniqueDestinationURL(for: sourceURL, in: destDir)
-                    do {
-                        if isMove {
-                            await MainActor.run {
-                                self?.onWillMutatePaths?([sourceURL, targetURL])
-                            }
-                            try fileManager.moveItem(at: sourceURL, to: targetURL)
-                            movedPairs.append((sourceURL, targetURL))
-                            movedSources.insert(sourceURL.standardizedFileURL)
-                        } else {
-                            await MainActor.run {
-                                self?.onWillMutatePaths?([targetURL])
-                            }
-                            try fileManager.copyItem(at: sourceURL, to: targetURL)
-                        }
-                        didMutate = true
-                    } catch {
-                        if firstError == nil {
-                            firstError = error
-                        }
-                    }
+            for sourceURL in sourceURLs {
+                let sourceResolvedPath = sourceURL.resolvingSymlinksInPath().path
+                if sourceResolvedPath == destResolvedPath || destResolvedPath.hasPrefix(sourceResolvedPath + "/") {
+                    continue
+                }
+                if isMove && sourceURL.deletingLastPathComponent().standardizedFileURL == destDir {
+                    continue
                 }
 
-                return (
-                    movedPairs: movedPairs,
-                    movedSources: movedSources,
-                    didMutate: didMutate,
-                    firstError: firstError
-                )
-            }.value
+                let targetURL = FileTreeOperations.uniqueDestinationURL(for: sourceURL, in: destDir)
+                if isMove {
+                    self?.onWillMutatePaths?([sourceURL, targetURL])
+                } else {
+                    self?.onWillMutatePaths?([targetURL])
+                }
 
-            guard let self else { return }
-            if isMove {
-                if result.firstError == nil {
-                    self.cutURLs.removeAll()
-                } else if !result.movedSources.isEmpty {
-                    self.cutURLs.removeAll { result.movedSources.contains($0.standardizedFileURL) }
+                let opError: Error? = await Task.detached(priority: .userInitiated) {
+                    let fileManager = FileManager.default
+                    do {
+                        if isMove {
+                            try fileManager.moveItem(at: sourceURL, to: targetURL)
+                        } else {
+                            try fileManager.copyItem(at: sourceURL, to: targetURL)
+                        }
+                        return nil
+                    } catch {
+                        return error
+                    }
+                }.value
+
+                if let opError {
+                    if firstError == nil {
+                        firstError = opError
+                    }
+                } else {
+                    if isMove {
+                        movedPairs.append((sourceURL, targetURL))
+                        movedSources.insert(sourceURL.standardizedFileURL)
+                    }
+                    didMutate = true
                 }
             }
 
-            if result.didMutate {
+            guard let self else { return }
+            if isMove {
+                if firstError == nil {
+                    self.cutURLs.removeAll()
+                } else if !movedSources.isEmpty {
+                    self.cutURLs.removeAll { movedSources.contains($0.standardizedFileURL) }
+                }
+            }
+
+            if didMutate {
                 self.reloadProjectTree(
                     preserveExpansion: true,
                     additionalExpandedURLs: self.ancestorDirectories(of: destDir)
                 )
-                for (oldURL, newURL) in result.movedPairs {
+                for (oldURL, newURL) in movedPairs {
                     self.onDidRenameItem?(oldURL, newURL)
                 }
             }
 
-            if let firstError = result.firstError {
+            if let firstError {
                 self.showErrorAlert(firstError)
             }
         }
@@ -873,35 +874,37 @@ final class ProjectTreeViewController: NSViewController {
         guard !urls.isEmpty else { return }
 
         Task { @MainActor [weak self] in
-            let result = await Task.detached(priority: .userInitiated) { [weak self] in
-                let fileManager = FileManager.default
-                var didMutate = false
-                var firstError: Error?
+            var didMutate = false
+            var firstError: Error?
 
-                for sourceURL in urls {
-                    let parentDir = sourceURL.deletingLastPathComponent().standardizedFileURL
-                    let destinationURL = FileTreeOperations.uniqueDestinationURL(for: sourceURL, in: parentDir)
+            for sourceURL in urls {
+                let parentDir = sourceURL.deletingLastPathComponent().standardizedFileURL
+                let destinationURL = FileTreeOperations.uniqueDestinationURL(for: sourceURL, in: parentDir)
+                self?.onWillMutatePaths?([destinationURL])
+
+                let opError: Error? = await Task.detached(priority: .userInitiated) {
                     do {
-                        await MainActor.run {
-                            self?.onWillMutatePaths?([destinationURL])
-                        }
-                        try fileManager.copyItem(at: sourceURL, to: destinationURL)
-                        didMutate = true
+                        try FileManager.default.copyItem(at: sourceURL, to: destinationURL)
+                        return nil
                     } catch {
-                        if firstError == nil {
-                            firstError = error
-                        }
+                        return error
                     }
-                }
+                }.value
 
-                return (didMutate: didMutate, firstError: firstError)
-            }.value
+                if let opError {
+                    if firstError == nil {
+                        firstError = opError
+                    }
+                } else {
+                    didMutate = true
+                }
+            }
 
             guard let self else { return }
-            if result.didMutate {
+            if didMutate {
                 self.refreshTree()
             }
-            if let firstError = result.firstError {
+            if let firstError {
                 self.showErrorAlert(firstError)
             }
         }
