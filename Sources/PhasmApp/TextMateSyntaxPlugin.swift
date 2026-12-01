@@ -499,6 +499,13 @@ struct TextMateSyntaxPlugin: STPlugin {
 
     @MainActor
     final class Coordinator {
+        private struct AppliedHighlight: Equatable {
+            let textVersion: UInt64
+            let generation: UInt64
+            let firstLine: Int
+            let lastLine: Int
+        }
+
         private weak var textView: STTextView?
         private let language: EditorSyntaxLanguage
         private let theme: EditorSyntaxTheme
@@ -508,6 +515,7 @@ struct TextMateSyntaxPlugin: STPlugin {
         private var tokenizationGeneration: UInt64 = 0
         private var tokenizationTask: Task<Void, Never>?
         private var lastVisibleRange: NSTextRange?
+        private var appliedHighlight: AppliedHighlight?
         private var isApplyingAttributes = false
 
         init(textView: STTextView, language: EditorSyntaxLanguage, theme: EditorSyntaxTheme) {
@@ -528,6 +536,7 @@ struct TextMateSyntaxPlugin: STPlugin {
 
             textVersion &+= 1
             lines = []
+            appliedHighlight = nil
             guard !text.isEmpty else {
                 tokenizationTask?.cancel()
                 tokenizationTask = nil
@@ -542,6 +551,7 @@ struct TextMateSyntaxPlugin: STPlugin {
             guard let textView else { return }
             let text = textView.text ?? ""
             textVersion &+= 1
+            appliedHighlight = nil
             let version = textVersion
 
             guard !text.isEmpty else {
@@ -607,7 +617,7 @@ struct TextMateSyntaxPlugin: STPlugin {
             if hasUntokenizedLine(through: bounds.lastLine) {
                 scheduleEnsureTokenized(through: bounds.lastLine, text: text)
             } else {
-                applyHighlighting(in: visibleRange)
+                applyHighlighting(in: visibleRange, requestLayout: false)
             }
         }
 
@@ -676,7 +686,8 @@ struct TextMateSyntaxPlugin: STPlugin {
 
             lines = updatedLines
             linesTextVersion = version
-            applyHighlighting(in: lastVisibleRange)
+            appliedHighlight = nil
+            applyHighlighting(in: lastVisibleRange, requestLayout: true)
 
             if let textView,
                let bounds = resolveVisibleLineBounds(in: lastVisibleRange, textView: textView),
@@ -733,7 +744,7 @@ struct TextMateSyntaxPlugin: STPlugin {
             return (firstLine, lastLine)
         }
 
-        private func applyHighlighting(in visibleRange: NSTextRange?) {
+        private func applyHighlighting(in visibleRange: NSTextRange?, requestLayout: Bool) {
             guard !isApplyingAttributes,
                   let textView,
                   !lines.isEmpty,
@@ -743,11 +754,20 @@ struct TextMateSyntaxPlugin: STPlugin {
                 return
             }
 
+            let firstLine = bounds.firstLine
+            let lastLine = bounds.lastLine
+            if let applied = appliedHighlight,
+               applied.textVersion == textVersion,
+               applied.generation == tokenizationGeneration,
+               applied.firstLine <= firstLine,
+               applied.lastLine >= lastLine
+            {
+                return
+            }
+
             let contentManager = textView.textContentManager
             let layoutManager = textView.textLayoutManager
             let docStart = contentManager.documentRange.location
-            let firstLine = bounds.firstLine
-            let lastLine = bounds.lastLine
 
             isApplyingAttributes = true
             defer { isApplyingAttributes = false }
@@ -784,7 +804,15 @@ struct TextMateSyntaxPlugin: STPlugin {
                 }
             }
 
-            textView.needsDisplay = true
+            appliedHighlight = AppliedHighlight(
+                textVersion: textVersion,
+                generation: tokenizationGeneration,
+                firstLine: firstLine,
+                lastLine: lastLine
+            )
+            if requestLayout {
+                textView.needsLayout = true
+            }
         }
     }
 }
