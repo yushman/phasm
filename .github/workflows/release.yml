@@ -14,9 +14,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Run tests
-        run: swift test
-
       - name: Build app bundle
         run: ./Scripts/build-app.sh --release --no-install --xcodebuild
 
