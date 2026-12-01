@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.4.11] - 2026-12-01
+
+### Added
+- Optional `restore_terminals` setting (and Settings toggle) to re-launch previously open terminal tabs, split panes, working directories, and initial commands on relaunch or project switch.
+
+### Fixed
+- Fixed editor text disappearing after pasting until cursor interaction by re-laying out the TextKit 2 viewport when a post-layout scroll moves `visibleRect` outside `viewportBounds`.
+
 ## [0.4.10] - 2026-12-01
 
 ### Added
