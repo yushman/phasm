@@ -27,6 +27,9 @@
       } catch (_) {}
     })();
   </script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&display=swap">
   <link rel="stylesheet" href="./styles.css">
 </head>
 <body>
@@ -42,6 +45,7 @@
         <a href="#agents">Agents</a>
         <a href="#vcs">Git &amp; Code</a>
         <a href="#tabs">Tabs</a>
+        <a href="#editor">Editor</a>
         <a href="#install">Install</a>
         <a href="./cookbook/">Cookbook</a>
       </nav>
@@ -74,40 +78,46 @@
   <main>
     <section class="hero">
       <div class="container">
-        <div class="hero-badge">
-          <span class="dot" aria-hidden="true"></span>
-          <span>Native macOS 15+ · ~28 MB · Zero Electron · AppKit + Ghostty</span>
-        </div>
+        <div class="hero-header">
+          <h1>Native macOS IDE for CLI AI agents.</h1>
+          <p class="hero-subtitle">
+            Pure AppKit and Swift with an embedded Ghostty terminal, live agent hooks, inline Git review, and unified tabs.
+          </p>
 
-        <h1>The ~28 MB native macOS IDE built for CLI AI agents.</h1>
-        <p class="hero-subtitle">
-          Pure AppKit and Swift — virtually free on disk, RAM, and CPU. Drive Claude Code, Codex, and Antigravity inside GPU-accelerated Ghostty terminals, review Git diffs inline, and keep code, diffs, and terminals in one unified tab space.
-        </p>
+          <div class="hero-actions">
+            <div class="hero-install">
+              <span class="hero-install-prompt" aria-hidden="true">$</span>
+              <code class="hero-install-cmd">brew install --cask yushman/tap/phasm</code>
+              <button
+                class="copy-btn hero-copy-btn"
+                type="button"
+                data-copy="brew install --cask yushman/tap/phasm"
+                data-label="Copy"
+                data-copied-label="Copied"
+              >Copy</button>
+            </div>
 
-        <div class="hero-cta">
-          <a class="btn btn-primary" href="https://github.com/yushman/phasm/releases" target="_blank" rel="noopener noreferrer">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
-              <polyline points="7 10 12 15 17 10"></polyline>
-              <line x1="12" y1="15" x2="12" y2="3"></line>
-            </svg>
-            <span>Download v0.4.11</span>
-          </a>
-          <a class="btn btn-secondary" href="https://github.com/yushman/phasm" target="_blank" rel="noopener noreferrer">
-            <span>View on GitHub</span>
-          </a>
+            <div class="hero-cta">
+              <a class="btn btn-primary" href="https://github.com/yushman/phasm/releases" target="_blank" rel="noopener noreferrer">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                  <polyline points="7 10 12 15 17 10"></polyline>
+                  <line x1="12" y1="15" x2="12" y2="3"></line>
+                </svg>
+                <span>Download v0.4.11</span>
+              </a>
+              <a class="btn btn-secondary" href="https://github.com/yushman/phasm" target="_blank" rel="noopener noreferrer">
+                <span>View on GitHub</span>
+              </a>
+            </div>
+          </div>
+
+          <p class="hero-meta">macOS 15+ · Apple Silicon · ~28 MB · MIT</p>
         </div>
 
         <div class="window-frame">
-          <div class="window-chrome">
-            <div class="traffic-lights" aria-hidden="true">
-              <span></span><span></span><span></span>
-            </div>
-            <div class="window-title">Phasm — Workspaces · Editor · Ghostty</div>
-            <div class="window-spacer" aria-hidden="true"></div>
-          </div>
           <div class="window-body">
-            <img src="./assets/screenshot.png" alt="Phasm main window showing workspaces sidebar, syntax-highlighted code editor, Git diff, and embedded Ghostty terminal" width="2768" height="1536">
+            <img src="./assets/screenshot.png" alt="Phasm main window showing workspaces sidebar, syntax-highlighted code editor, Git diff, and embedded Ghostty terminal" width="2940" height="1836">
           </div>
         </div>
       </div>
@@ -116,57 +126,34 @@
     <section class="section" id="features">
       <div class="container">
         <div class="section-header">
-          <span class="section-eyebrow">Why Phasm</span>
-          <h2>Four things Phasm does differently.</h2>
-          <p>A resource-free native macOS IDE designed from scratch for CLI AI workflows — no Electron bloat, no legacy panel clutter.</p>
+          <span class="section-eyebrow">Architecture</span>
+          <h2>Built for speed and agentic loops.</h2>
+          <p>No Electron runtime, no rigid bottom terminal dock.</p>
         </div>
 
-        <div class="pillars-grid">
-          <article class="pillar-card">
-            <div class="pillar-icon" aria-hidden="true">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
-              </svg>
-            </div>
-            <h3>~28 MB, 100% Native</h3>
-            <p>Pure macOS 15+ AppKit &amp; Swift with an embedded GPU-accelerated Ghostty terminal. Zero Electron, zero Chromium, zero WebView tax — instant startup and virtually free on resources.</p>
+        <div class="spec-strip">
+          <article class="spec-cell">
+            <span class="spec-index">01 / NATIVE</span>
+            <h3>AppKit, Swift &amp; Ghostty</h3>
+            <p>Native macOS 15+ binary with GPU-accelerated terminal rendering. Zero WebView overhead.</p>
           </article>
 
-          <article class="pillar-card">
-            <div class="pillar-icon" aria-hidden="true">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                <polyline points="4 17 10 11 4 5"></polyline>
-                <line x1="12" y1="19" x2="20" y2="19"></line>
-              </svg>
-            </div>
-            <h3>CLI AI Agents via Hooks</h3>
-            <p>Native hooks for <strong>Claude Code</strong>, <strong>Codex</strong>, and <strong>Antigravity</strong>, plus a built-in preset for <strong>OpenCode</strong> and custom CLI agents. Live states, <kbd>⌘J</kbd> attention jump, <kbd>⌘⇧L</kbd> context send, and badges on agent-edited files.</p>
+          <article class="spec-cell">
+            <span class="spec-index">02 / AGENTS</span>
+            <h3>Hooks for CLI AI</h3>
+            <p>Native hooks for Claude Code, Codex, and Antigravity, plus OpenCode. Live states, <kbd>⌘J</kbd> jump, <kbd>⌘⇧L</kbd> context.</p>
           </article>
 
-          <article class="pillar-card">
-            <div class="pillar-icon" aria-hidden="true">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                <circle cx="6" cy="6" r="3"></circle>
-                <circle cx="18" cy="6" r="3"></circle>
-                <circle cx="6" cy="18" r="3"></circle>
-                <path d="M6 9v6M18 9a9 9 0 0 1-9 9"></path>
-              </svg>
-            </div>
-            <h3>Built-in VCS &amp; 45+ Formats</h3>
-            <p>Built-in Git (<kbd>⌘9</kbd>) with unified &amp; side-by-side diffs, hunk stage/revert, stash, branches, and inline review comments sent to agents. TextMate (<code class="inline-code">ShikiCore</code>) highlighting across 45 languages with filename &amp; shebang detection.</p>
+          <article class="spec-cell">
+            <span class="spec-index">03 / GIT &amp; CODE</span>
+            <h3>Diffs &amp; 45 Languages</h3>
+            <p>Built-in Git (<kbd>⌘9</kbd>) with hunk staging and inline agent review. <code class="inline-code">ShikiCore</code> TextMate highlighting.</p>
           </article>
 
-          <article class="pillar-card">
-            <div class="pillar-icon" aria-hidden="true">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                <rect x="3" y="3" width="7" height="7" rx="1.5"></rect>
-                <rect x="14" y="3" width="7" height="7" rx="1.5"></rect>
-                <rect x="3" y="14" width="7" height="7" rx="1.5"></rect>
-                <rect x="14" y="14" width="7" height="7" rx="1.5"></rect>
-              </svg>
-            </div>
-            <h3>Everything in Unified Tabs</h3>
-            <p>No legacy bottom terminal dock vs. editor split. Code files, Git diffs, Ghostty terminals, and AI agents share one tab space with splits (<kbd>⌘\</kbd>, <kbd>⌘⇧\</kbd>), drag-and-drop across panes, LRU cleanup, and multi-workspace support.</p>
+          <article class="spec-cell">
+            <span class="spec-index">04 / TABS</span>
+            <h3>Unified Tab Space</h3>
+            <p>Code, diffs, Ghostty terminals, and agents share one tab bar with splits (<kbd>⌘\</kbd>, <kbd>⌘⇧\</kbd>) and workspaces.</p>
           </article>
         </div>
 
@@ -209,89 +196,314 @@
       </div>
     </section>
 
-    <section class="section">
-      <div class="container deep-dive">
-        <div class="feature-split" id="agents">
-          <div class="feature-copy">
-            <span class="section-eyebrow">CLI Agents</span>
-            <h3>Native CLI Agent Hooks &amp; Live Context</h3>
-            <p>Phasm hooks directly into your CLI agents to surface live task state across all workspaces — no proprietary cloud wrapper required.</p>
-
-            <div class="status-pills" aria-label="Live agent statuses">
-              <span class="pill pill-working">Working</span>
-              <span class="pill pill-input">Needs Input</span>
-              <span class="pill pill-done">Done</span>
-              <span class="pill pill-error">Error</span>
-              <span class="pill pill-idle">Idle</span>
-            </div>
-
-            <ul class="feature-list">
-              <li><strong>Instant attention jump (<kbd>⌘J</kbd>)</strong> — focus the next terminal waiting for approval or input from anywhere.</li>
-              <li><strong>Send to Terminal (<kbd>⌘⇧L</kbd>)</strong> — pass any selection, diff, file, or Git entry directly as <code class="inline-code">@path:L10</code> or <code class="inline-code">@path</code>.</li>
-              <li><strong>Live edited-file badges</strong> — spot agent-modified files immediately in the file tree and Recent Files (<kbd>⌘E</kbd>).</li>
-            </ul>
-
-            <div class="agent-chips" aria-label="Supported CLI agents">
-              <span class="agent-chip native">Claude Code</span>
-              <span class="agent-chip native">Codex</span>
-              <span class="agent-chip native">Antigravity</span>
-              <span class="agent-chip">OpenCode</span>
-            </div>
+    <section class="section" id="demo">
+      <div class="container">
+        <div class="feature-wide">
+          <div class="feature-copy" style="max-width: 700px;">
+            <span class="section-eyebrow">Workflow</span>
+            <h2>Code, agents, and Git in one flow.</h2>
+            <p>Switch workspaces, run CLI agents in Ghostty, and review diffs without leaving the window.</p>
           </div>
 
-          <div class="feature-media">
-            <div class="media-card compact">
-              <img src="./assets/agent-hooks.png" alt="Live agent hook status badges inside Phasm" width="525" height="238" loading="lazy">
+          <div class="window-frame">
+            <div class="window-body">
+              <video autoplay loop muted playsinline controls poster="./assets/screenshot.png">
+                <source src="./assets/demo-workflow.mp4" type="video/mp4">
+              </video>
             </div>
           </div>
         </div>
+      </div>
+    </section>
 
-        <div class="feature-wide" id="vcs">
-          <div class="feature-copy" style="max-width: 760px;">
-            <span class="section-eyebrow">VCS &amp; Highlighting</span>
-            <h3>Built-in Git, Inline Review &amp; 45-Format Highlighting</h3>
-            <p>Inspect syntax-highlighted unified and side-by-side diffs, stage or revert individual hunks, stash work, switch branches, and fetch/pull/push from the Git sidebar (<kbd>⌘9</kbd>). Click any diff line to write an inline review comment and dispatch it straight to an active agent terminal with exact file and line context.</p>
-            <p>Powered by TextMate (<code class="inline-code">ShikiCore</code>) grammars covering 45 built-in languages and formats — Swift, TypeScript, Python, Go, Rust, Dockerfile, Terraform/HCL, Groovy, Gradle, Jenkinsfile, Kotlin, Scala, Protobuf, GraphQL, Nginx, Nix, Zig, and more — with automatic filename pattern and shebang detection.</p>
+    <section class="section showcase-section" id="agents">
+      <div class="container">
+        <div class="feature-showcase" data-showcase="workflow">
+          <div class="showcase-left">
+            <div class="showcase-header">
+              <span class="section-eyebrow">AI &amp; Git Workflow</span>
+              <h2>Agents, diffs, and terminals in one surface.</h2>
+            </div>
+
+            <div class="showcase-accordion" role="tablist" aria-orientation="vertical" aria-label="AI and Git workflow features">
+              <div class="accordion-item is-active" data-feature="agents">
+                <button
+                  class="accordion-trigger"
+                  type="button"
+                  role="tab"
+                  id="tab-agents"
+                  aria-selected="true"
+                  aria-controls="panel-agents"
+                  tabindex="0"
+                >
+                  <span class="accordion-title">CLI Agent Hooks &amp; Live Context</span>
+                  <span class="accordion-indicator" aria-hidden="true"></span>
+                </button>
+                <div class="accordion-body">
+                  <div class="accordion-body-inner">
+                    <p>Native hooks for <strong>Claude Code</strong>, <strong>Codex</strong>, and <strong>Antigravity</strong>, plus an <strong>OpenCode</strong> preset. Jump to waiting terminals (<kbd>⌘J</kbd>), send <code class="inline-code">@path:L10</code> context (<kbd>⌘⇧L</kbd>), and track edited files.</p>
+                    <div class="showcase-meta status-pills" aria-label="Live agent statuses">
+                      <span class="pill pill-working">Working</span>
+                      <span class="pill pill-input">Needs Input</span>
+                      <span class="pill pill-done">Done</span>
+                      <span class="pill pill-error">Error</span>
+                      <span class="pill pill-idle">Idle</span>
+                    </div>
+                  </div>
+                </div>
+                <div class="accordion-progress" aria-hidden="true"><span></span></div>
+              </div>
+
+              <div class="accordion-item" data-feature="vcs">
+                <button
+                  class="accordion-trigger"
+                  type="button"
+                  role="tab"
+                  id="tab-vcs"
+                  aria-selected="false"
+                  aria-controls="panel-vcs"
+                  tabindex="-1"
+                >
+                  <span class="accordion-title">Built-in Git &amp; Inline Review</span>
+                  <span class="accordion-indicator" aria-hidden="true"></span>
+                </button>
+                <div class="accordion-body">
+                  <div class="accordion-body-inner">
+                    <p>Unified and side-by-side diffs with TextMate highlighting across 45 formats, hunk stage/revert, and live filter (<kbd>⌘9</kbd>). Click any line to send a review comment straight to an active agent.</p>
+                  </div>
+                </div>
+                <div class="accordion-progress" aria-hidden="true"><span></span></div>
+              </div>
+
+              <div class="accordion-item" data-feature="tabs">
+                <button
+                  class="accordion-trigger"
+                  type="button"
+                  role="tab"
+                  id="tab-tabs"
+                  aria-selected="false"
+                  aria-controls="panel-tabs"
+                  tabindex="-1"
+                >
+                  <span class="accordion-title">Unified Tabs &amp; Splits</span>
+                  <span class="accordion-indicator" aria-hidden="true"></span>
+                </button>
+                <div class="accordion-body">
+                  <div class="accordion-body-inner">
+                    <p>Editors, diffs, Ghostty terminals, and agents share one tab bar. Split right (<kbd>⌘\</kbd>) or down (<kbd>⌘⇧\</kbd>), drag across panes, and restore terminals (<code class="inline-code">restore_terminals</code>).</p>
+                  </div>
+                </div>
+                <div class="accordion-progress" aria-hidden="true"><span></span></div>
+              </div>
+
+              <div class="accordion-item" data-feature="workspaces">
+                <button
+                  class="accordion-trigger"
+                  type="button"
+                  role="tab"
+                  id="tab-workspaces"
+                  aria-selected="false"
+                  aria-controls="panel-workspaces"
+                  tabindex="-1"
+                >
+                  <span class="accordion-title">Multi-Workspace Window</span>
+                  <span class="accordion-indicator" aria-hidden="true"></span>
+                </button>
+                <div class="accordion-body">
+                  <div class="accordion-body-inner">
+                    <p>Keep repositories side by side with isolated file trees, Git status, and <code class="inline-code">.phasm.toml</code> overrides, unified in one live terminal sidebar.</p>
+                  </div>
+                </div>
+                <div class="accordion-progress" aria-hidden="true"><span></span></div>
+              </div>
+            </div>
           </div>
 
-          <div class="media-card wide">
-            <img src="./assets/git-inline-review.png" alt="Inline Git diff review comment box sending context directly to an active agent terminal" width="2070" height="432" loading="lazy">
-          </div>
-        </div>
-
-        <div class="feature-wide" id="tabs">
-          <div class="feature-copy" style="max-width: 740px;">
-            <span class="section-eyebrow">Unified Tabs</span>
-            <h3>Everything in Tabs — No Legacy Clutter</h3>
-            <p>Forget rigid editor-top / terminal-bottom layouts. Code files, Git diffs, Ghostty terminals, and AI agents share one unified tab space. Split panes right (<kbd>⌘\</kbd>) or down (<kbd>⌘⇧\</kbd>), drag tabs freely across panes, and let automatic LRU cleanup quietly retire old unmodified tabs.</p>
-          </div>
-
-          <div class="media-card wide">
-            <img src="./assets/unified-tabs.png" alt="Phasm unified tab bar mixing code editors, Git diffs, and Ghostty terminals" width="2111" height="230" loading="lazy">
-          </div>
-        </div>
-
-        <div class="feature-split reverse" id="workspaces">
-          <div class="feature-copy">
-            <span class="section-eyebrow">Multi-Workspace</span>
-            <h3>Multiple Workspaces in One Window</h3>
-            <p>Keep multiple repositories open side by side without juggling windows. Each workspace maintains its own file tree, Git status, terminals, and <code class="inline-code">.phasm.toml</code> overrides, while one live sidebar monitors every running terminal and agent across projects.</p>
-          </div>
-          <div class="feature-media">
-            <div class="media-card compact">
-              <img src="./assets/workspaces-terminal-works.png" alt="Phasm sidebar displaying multiple workspaces and live terminal agent statuses" width="612" height="601" loading="lazy">
+          <div class="showcase-stage">
+            <div class="stage-frame">
+              <div
+                class="stage-slide is-active"
+                role="tabpanel"
+                id="panel-agents"
+                aria-labelledby="tab-agents"
+                data-feature="agents"
+              >
+                <img src="./assets/agent-hooks.png" alt="Live agent hook status badges inside Phasm" width="664" height="394" loading="lazy">
+              </div>
+              <div
+                class="stage-slide"
+                role="tabpanel"
+                id="panel-vcs"
+                aria-labelledby="tab-vcs"
+                data-feature="vcs"
+                aria-hidden="true"
+              >
+                <img src="./assets/git-inline-review.png" alt="Inline Git diff review comment box sending context directly to an active agent terminal" width="1462" height="566" loading="lazy">
+              </div>
+              <div
+                class="stage-slide"
+                role="tabpanel"
+                id="panel-tabs"
+                aria-labelledby="tab-tabs"
+                data-feature="tabs"
+                aria-hidden="true"
+              >
+                <img src="./assets/unified-tabs.png" alt="Phasm unified tab bar mixing code editors, Git diffs, and Ghostty terminals" width="2156" height="634" loading="lazy">
+              </div>
+              <div
+                class="stage-slide"
+                role="tabpanel"
+                id="panel-workspaces"
+                aria-labelledby="tab-workspaces"
+                data-feature="workspaces"
+                aria-hidden="true"
+              >
+                <img src="./assets/workspaces-terminal-works.png" alt="Phasm sidebar displaying multiple workspaces and live terminal agent statuses" width="558" height="1238" loading="lazy">
+              </div>
             </div>
           </div>
         </div>
+      </div>
+    </section>
 
-        <div class="feature-wide" id="search">
-          <div class="feature-copy" style="max-width: 760px;">
-            <span class="section-eyebrow">Search &amp; Navigation</span>
-            <h3>Search Everywhere &amp; Find in Files</h3>
-            <ul class="feature-list">
-              <li><strong>Search Everywhere (<kbd>⇧⇧</kbd>)</strong> — unified floating search with <strong>All</strong>, <strong>Classes</strong>, and <strong>Files</strong> tabs (<kbd>Tab</kbd> or <kbd>⌘1</kbd>–<kbd>⌘3</kbd> to switch) and fuzzy symbol lookup across Swift, Kotlin, Java, TS/JS, Python, Go, Rust, C/C++, and more.</li>
-              <li><strong>Find in Files (<kbd>⌘⇧F</kbd>)</strong> — project-wide search with a <strong>Match Case</strong> toggle (<code class="inline-code">Aa</code>, <kbd>⌥⌘C</kbd>), file mask filters (<code class="inline-code">*.swift, *.ts</code>, exclusions like <code class="inline-code">!*.md</code>), and a live read-only syntax-highlighted preview pane below results.</li>
-            </ul>
+    <section class="section showcase-section" id="editor">
+      <div class="container">
+        <div class="feature-showcase" data-showcase="editor">
+          <div class="showcase-left">
+            <div class="showcase-header">
+              <span class="section-eyebrow">Editor &amp; Navigation</span>
+              <h2>Instant search, preview, your palette.</h2>
+            </div>
+
+            <div class="showcase-accordion" role="tablist" aria-orientation="vertical" aria-label="Navigation, editor, and theme features">
+              <div class="accordion-item is-active" data-feature="search-everywhere">
+                <button
+                  class="accordion-trigger"
+                  type="button"
+                  role="tab"
+                  id="tab-search-everywhere"
+                  aria-selected="true"
+                  aria-controls="panel-search-everywhere"
+                  tabindex="0"
+                >
+                  <span class="accordion-title">Search Everywhere (<kbd>⇧⇧</kbd>)</span>
+                  <span class="accordion-indicator" aria-hidden="true"></span>
+                </button>
+                <div class="accordion-body">
+                  <div class="accordion-body-inner">
+                    <p>Floating search across <strong>All</strong>, <strong>Classes</strong>, and <strong>Files</strong> (<kbd>Tab</kbd> or <kbd>⌘1</kbd>–<kbd>⌘3</kbd>) with fuzzy symbol matching in 10+ languages.</p>
+                  </div>
+                </div>
+                <div class="accordion-progress" aria-hidden="true"><span></span></div>
+              </div>
+
+              <div class="accordion-item" data-feature="find-in-files">
+                <button
+                  class="accordion-trigger"
+                  type="button"
+                  role="tab"
+                  id="tab-find-in-files"
+                  aria-selected="false"
+                  aria-controls="panel-find-in-files"
+                  tabindex="-1"
+                >
+                  <span class="accordion-title">Find in Files (<kbd>⌘⇧F</kbd>)</span>
+                  <span class="accordion-indicator" aria-hidden="true"></span>
+                </button>
+                <div class="accordion-body">
+                  <div class="accordion-body-inner">
+                    <p>Project search powered by <code class="inline-code">rg</code> (with <code class="inline-code">git grep</code> and Swift fallbacks), Match Case (<code class="inline-code">Aa</code>), file masks (<code class="inline-code">*.swift, !*.md</code>), and live preview.</p>
+                  </div>
+                </div>
+                <div class="accordion-progress" aria-hidden="true"><span></span></div>
+              </div>
+
+              <div class="accordion-item" data-feature="markdown">
+                <button
+                  class="accordion-trigger"
+                  type="button"
+                  role="tab"
+                  id="tab-markdown"
+                  aria-selected="false"
+                  aria-controls="panel-markdown"
+                  tabindex="-1"
+                >
+                  <span class="accordion-title">Markdown Preview &amp; Scratch Files</span>
+                  <span class="accordion-indicator" aria-hidden="true"></span>
+                </button>
+                <div class="accordion-body">
+                  <div class="accordion-body-inner">
+                    <p>Live GitHub-Flavored Markdown preview (<kbd>⌘⇧V</kbd>), open HTML in browser, and persistent global scratch files (<kbd>⌘⇧N</kbd>).</p>
+                  </div>
+                </div>
+                <div class="accordion-progress" aria-hidden="true"><span></span></div>
+              </div>
+
+              <div class="accordion-item" data-feature="themes">
+                <button
+                  class="accordion-trigger"
+                  type="button"
+                  role="tab"
+                  id="tab-themes"
+                  aria-selected="false"
+                  aria-controls="panel-themes"
+                  tabindex="-1"
+                >
+                  <span class="accordion-title">Theme Editor &amp; Ghostty Sync</span>
+                  <span class="accordion-indicator" aria-hidden="true"></span>
+                </button>
+                <div class="accordion-body">
+                  <div class="accordion-body-inner">
+                    <p>One Monokai Dark default, live Custom Theme Editor saved to <code class="inline-code">config.toml</code>, and automatic Ghostty theme import.</p>
+                  </div>
+                </div>
+                <div class="accordion-progress" aria-hidden="true"><span></span></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="showcase-stage">
+            <div class="stage-frame">
+              <div
+                class="stage-slide is-active"
+                role="tabpanel"
+                id="panel-search-everywhere"
+                aria-labelledby="tab-search-everywhere"
+                data-feature="search-everywhere"
+              >
+                <img src="./assets/search-everywhere.png" alt="Search Everywhere floating overlay with All, Classes, and Files tabs" width="1394" height="900" loading="lazy">
+              </div>
+              <div
+                class="stage-slide"
+                role="tabpanel"
+                id="panel-find-in-files"
+                aria-labelledby="tab-find-in-files"
+                data-feature="find-in-files"
+                aria-hidden="true"
+              >
+                <img src="./assets/find-in-files.png" alt="Find in Files dialog with file masks, Match Case toggle, and live syntax-highlighted preview" width="1578" height="1170" loading="lazy">
+              </div>
+              <div
+                class="stage-slide"
+                role="tabpanel"
+                id="panel-markdown"
+                aria-labelledby="tab-markdown"
+                data-feature="markdown"
+                aria-hidden="true"
+              >
+                <img src="./assets/markdown-preview.png" alt="Themed GitHub-Flavored Markdown live preview inside Phasm" width="2146" height="1774" loading="lazy">
+              </div>
+              <div
+                class="stage-slide"
+                role="tabpanel"
+                id="panel-themes"
+                aria-labelledby="tab-themes"
+                data-feature="themes"
+                aria-hidden="true"
+              >
+                <img src="./assets/custom-theme.png" alt="Phasm Custom Theme Editor dialog with hex color swatches and live syntax preview" width="1760" height="1200" loading="lazy">
+              </div>
+            </div>
           </div>
         </div>
       </div>
@@ -300,26 +512,26 @@
     <section class="section" id="install">
       <div class="container">
         <div class="section-header">
-          <span class="section-eyebrow">Get Started</span>
+          <span class="section-eyebrow">Install</span>
           <h2>Install in seconds, configure in TOML.</h2>
-          <p>Requires macOS 15.0+ on Apple Silicon (<code class="inline-code">arm64</code>). Optional <code class="inline-code">rg</code> (ripgrep) enables Find in Files.</p>
+          <p>Requires macOS 15.0+ on Apple Silicon (<code class="inline-code">arm64</code>). Optional <code class="inline-code">rg</code> enables Find in Files.</p>
         </div>
 
         <div class="install-steps">
           <div class="step-card">
-            <div class="step-num">1</div>
-            <h3>Install via Homebrew or Script</h3>
-            <p>Install the latest release with one command — verifies SHA-256 and skips Gatekeeper quarantine.</p>
+            <div class="step-num">01</div>
+            <h3>Homebrew or Script</h3>
+            <p>One command verifies SHA-256 and clears Gatekeeper quarantine.</p>
           </div>
           <div class="step-card">
-            <div class="step-num">2</div>
-            <h3>Or Download Zip</h3>
-            <p>Grab <code class="inline-code">Phasm-0.4.11-arm64.zip</code> from <a href="https://github.com/yushman/phasm/releases" target="_blank" rel="noopener noreferrer">GitHub Releases</a> and drag to <code class="inline-code">/Applications</code>.</p>
+            <div class="step-num">02</div>
+            <h3>Download Zip</h3>
+            <p>Grab <code class="inline-code">Phasm-0.4.11-arm64.zip</code> from <a href="https://github.com/yushman/phasm/releases" target="_blank" rel="noopener noreferrer">GitHub Releases</a> and move to <code class="inline-code">/Applications</code>.</p>
           </div>
           <div class="step-card">
-            <div class="step-num">3</div>
-            <h3>Launch Phasm</h3>
-            <p>Open <code class="inline-code">Phasm.app</code> from Applications and connect your CLI agents in onboarding.</p>
+            <div class="step-num">03</div>
+            <h3>Connect Agents</h3>
+            <p>Launch <code class="inline-code">Phasm.app</code> and enable CLI agent hooks during onboarding.</p>
           </div>
         </div>
 
@@ -360,6 +572,7 @@
 <span class="tok-k">editor_font_name</span> = <span class="tok-s">"SFMono-Regular"</span>
 <span class="tok-k">editor_font_size</span> = <span class="tok-n">13</span>
 <span class="tok-k">tab_width</span> = <span class="tok-n">4</span>
+<span class="tok-k">restore_terminals</span> = <span class="tok-n">false</span>
 
 <span class="tok-sec">[[agents]]</span>
 <span class="tok-k">name</span> = <span class="tok-s">"Claude Code"</span>

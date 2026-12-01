@@ -27,6 +27,9 @@
       } catch (_) {}
     })();
   </script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&display=swap">
   <link rel="stylesheet" href="../styles.css">
 </head>
 <body>
@@ -42,6 +45,7 @@
         <a href="#agents">Агенты</a>
         <a href="#vcs">Git и код</a>
         <a href="#tabs">Вкладки</a>
+        <a href="#editor">Редактор</a>
         <a href="#install">Установка</a>
         <a href="../cookbook/">Cookbook</a>
       </nav>
@@ -74,40 +78,46 @@
   <main>
     <section class="hero">
       <div class="container">
-        <div class="hero-badge">
-          <span class="dot" aria-hidden="true"></span>
-          <span>Нативный macOS 15+ · ~28 MB · Без Electron · AppKit + Ghostty</span>
-        </div>
+        <div class="hero-header">
+          <h1>Нативная macOS IDE для CLI AI-агентов.</h1>
+          <p class="hero-subtitle">
+            Чистый AppKit и Swift со встроенным терминалом Ghostty, хуками агентов, инлайн-ревью Git и едиными вкладками.
+          </p>
 
-        <h1>Нативная macOS IDE весом ~28 MB для CLI AI-агентов.</h1>
-        <p class="hero-subtitle">
-          Чистый AppKit и Swift — практически бесплатно по диску, RAM и CPU. Запускайте Claude Code, Codex и Antigravity во встроенном GPU-терминале Ghostty, ревьюйте Git-диффы инлайн и держите код, диффы и терминалы в одном пространстве вкладок.
-        </p>
+          <div class="hero-actions">
+            <div class="hero-install">
+              <span class="hero-install-prompt" aria-hidden="true">$</span>
+              <code class="hero-install-cmd">brew install --cask yushman/tap/phasm</code>
+              <button
+                class="copy-btn hero-copy-btn"
+                type="button"
+                data-copy="brew install --cask yushman/tap/phasm"
+                data-label="Копировать"
+                data-copied-label="Скопировано"
+              >Копировать</button>
+            </div>
 
-        <div class="hero-cta">
-          <a class="btn btn-primary" href="https://github.com/yushman/phasm/releases" target="_blank" rel="noopener noreferrer">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
-              <polyline points="7 10 12 15 17 10"></polyline>
-              <line x1="12" y1="15" x2="12" y2="3"></line>
-            </svg>
-            <span>Скачать v0.4.11</span>
-          </a>
-          <a class="btn btn-secondary" href="https://github.com/yushman/phasm" target="_blank" rel="noopener noreferrer">
-            <span>Открыть на GitHub</span>
-          </a>
+            <div class="hero-cta">
+              <a class="btn btn-primary" href="https://github.com/yushman/phasm/releases" target="_blank" rel="noopener noreferrer">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                  <polyline points="7 10 12 15 17 10"></polyline>
+                  <line x1="12" y1="15" x2="12" y2="3"></line>
+                </svg>
+                <span>Скачать v0.4.11</span>
+              </a>
+              <a class="btn btn-secondary" href="https://github.com/yushman/phasm" target="_blank" rel="noopener noreferrer">
+                <span>Открыть на GitHub</span>
+              </a>
+            </div>
+          </div>
+
+          <p class="hero-meta">macOS 15+ · Apple Silicon · ~28 MB · MIT</p>
         </div>
 
         <div class="window-frame">
-          <div class="window-chrome">
-            <div class="traffic-lights" aria-hidden="true">
-              <span></span><span></span><span></span>
-            </div>
-            <div class="window-title">Phasm — Воркспейсы · Редактор · Ghostty</div>
-            <div class="window-spacer" aria-hidden="true"></div>
-          </div>
           <div class="window-body">
-            <img src="../assets/screenshot.png" alt="Главное окно Phasm с сайдбаром воркспейсов, редактором кода с подсветкой синтаксиса, Git-диффом и встроенным терминалом Ghostty" width="2768" height="1536">
+            <img src="../assets/screenshot.png" alt="Главное окно Phasm с сайдбаром воркспейсов, редактором кода с подсветкой синтаксиса, Git-диффом и встроенным терминалом Ghostty" width="2940" height="1836">
           </div>
         </div>
       </div>
@@ -116,57 +126,34 @@
     <section class="section" id="features">
       <div class="container">
         <div class="section-header">
-          <span class="section-eyebrow">Почему Phasm</span>
-          <h2>Четыре вещи, которые Phasm делает иначе.</h2>
-          <p>Нативная IDE без нагрузки на ресурсы, спроектированная с нуля под работу с CLI AI-агентами — без тяжеловесного Electron и устаревших панелей.</p>
+          <span class="section-eyebrow">Архитектура</span>
+          <h2>Скорость натива и работа с агентами.</h2>
+          <p>Без Electron и жёсткого нижнего дока терминала.</p>
         </div>
 
-        <div class="pillars-grid">
-          <article class="pillar-card">
-            <div class="pillar-icon" aria-hidden="true">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
-              </svg>
-            </div>
-            <h3>~28 MB, 100% нативный</h3>
-            <p>Чистый macOS 15+ AppKit и Swift со встроенным GPU-ускоренным терминалом Ghostty. Без Electron, Chromium и WebView — мгновенный запуск и минимальный расход ресурсов.</p>
+        <div class="spec-strip">
+          <article class="spec-cell">
+            <span class="spec-index">01 / НАТИВНОСТЬ</span>
+            <h3>AppKit, Swift и Ghostty</h3>
+            <p>Нативный бинарник под macOS 15+ с GPU-терминалом. Без Electron и WebView.</p>
           </article>
 
-          <article class="pillar-card">
-            <div class="pillar-icon" aria-hidden="true">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                <polyline points="4 17 10 11 4 5"></polyline>
-                <line x1="12" y1="19" x2="20" y2="19"></line>
-              </svg>
-            </div>
-            <h3>CLI AI-агенты через хуки</h3>
-            <p>Нативные хуки для <strong>Claude Code</strong>, <strong>Codex</strong> и <strong>Antigravity</strong>, плюс встроенный пресет для <strong>OpenCode</strong> и своих CLI-агентов. Живые статусы, переход по <kbd>⌘J</kbd>, отправка контекста <kbd>⌘⇧L</kbd> и бейджи на файлах агента.</p>
+          <article class="spec-cell">
+            <span class="spec-index">02 / АГЕНТЫ</span>
+            <h3>Хуки для CLI-агентов</h3>
+            <p>Нативные хуки для Claude Code, Codex и Antigravity, плюс OpenCode. Статусы, <kbd>⌘J</kbd> переход, <kbd>⌘⇧L</kbd> контекст.</p>
           </article>
 
-          <article class="pillar-card">
-            <div class="pillar-icon" aria-hidden="true">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                <circle cx="6" cy="6" r="3"></circle>
-                <circle cx="18" cy="6" r="3"></circle>
-                <circle cx="6" cy="18" r="3"></circle>
-                <path d="M6 9v6M18 9a9 9 0 0 1-9 9"></path>
-              </svg>
-            </div>
-            <h3>Встроенный VCS и 45+ форматов</h3>
-            <p>Встроенный Git (<kbd>⌘9</kbd>) с unified и side-by-side диффами, стейджингом ханков, стэшами, ветками и инлайн-комментариями агенту. Подсветка TextMate (<code class="inline-code">ShikiCore</code>) для 45 языков с автоопределением по имени файла и shebang.</p>
+          <article class="spec-cell">
+            <span class="spec-index">03 / GIT И КОД</span>
+            <h3>Диффы и 45 языков</h3>
+            <p>Встроенный Git (<kbd>⌘9</kbd>) со стейджингом ханков и инлайн-ревью агенту. Подсветка <code class="inline-code">ShikiCore</code> TextMate.</p>
           </article>
 
-          <article class="pillar-card">
-            <div class="pillar-icon" aria-hidden="true">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                <rect x="3" y="3" width="7" height="7" rx="1.5"></rect>
-                <rect x="14" y="3" width="7" height="7" rx="1.5"></rect>
-                <rect x="3" y="14" width="7" height="7" rx="1.5"></rect>
-                <rect x="14" y="14" width="7" height="7" rx="1.5"></rect>
-              </svg>
-            </div>
-            <h3>Всё в единых вкладках</h3>
-            <p>Без жёсткого нижнего дока терминала отдельно от редактора. Файлы кода, Git-диффы, терминалы Ghostty и агенты живут в одном пространстве вкладок со сплитами (<kbd>⌘\</kbd>, <kbd>⌘⇧\</kbd>), drag-and-drop, LRU-очисткой и мультиворкспейсами.</p>
+          <article class="spec-cell">
+            <span class="spec-index">04 / ВКЛАДКИ</span>
+            <h3>Единые вкладки</h3>
+            <p>Код, диффы, терминалы Ghostty и агенты в одной панели со сплитами (<kbd>⌘\</kbd>, <kbd>⌘⇧\</kbd>) и воркспейсами.</p>
           </article>
         </div>
 
@@ -209,89 +196,314 @@
       </div>
     </section>
 
-    <section class="section">
-      <div class="container deep-dive">
-        <div class="feature-split" id="agents">
-          <div class="feature-copy">
-            <span class="section-eyebrow">CLI-агенты</span>
-            <h3>Нативные хуки агентов и передача контекста</h3>
-            <p>Phasm подключается напрямую к CLI-агентам через хуки и показывает их состояние в реальном времени по всем воркспейсам — без сторонних облачных прослоек.</p>
-
-            <div class="status-pills" aria-label="Статусы агентов">
-              <span class="pill pill-working">Working</span>
-              <span class="pill pill-input">Needs Input</span>
-              <span class="pill pill-done">Done</span>
-              <span class="pill pill-error">Error</span>
-              <span class="pill pill-idle">Idle</span>
-            </div>
-
-            <ul class="feature-list">
-              <li><strong>Мгновенный переход (<kbd>⌘J</kbd>)</strong> — фокус на следующий терминал, ожидающий подтверждения или ответа, из любого места.</li>
-              <li><strong>Send to Terminal (<kbd>⌘⇧L</kbd>)</strong> — отправка выделения, диффа, файла или записи Git в формате <code class="inline-code">@path:L10</code> или <code class="inline-code">@path</code>.</li>
-              <li><strong>Бейджи изменённых файлов</strong> — файлы, отредактированные агентом, сразу заметны в дереве проекта и в <kbd>⌘E</kbd>.</li>
-            </ul>
-
-            <div class="agent-chips" aria-label="Поддерживаемые CLI-агенты">
-              <span class="agent-chip native">Claude Code</span>
-              <span class="agent-chip native">Codex</span>
-              <span class="agent-chip native">Antigravity</span>
-              <span class="agent-chip">OpenCode</span>
-            </div>
+    <section class="section" id="demo">
+      <div class="container">
+        <div class="feature-wide">
+          <div class="feature-copy" style="max-width: 700px;">
+            <span class="section-eyebrow">В действии</span>
+            <h2>Код, агенты и Git в одном потоке.</h2>
+            <p>Переключайте воркспейсы, запускайте CLI-агентов в Ghostty и ревьюйте диффы без переключения окон.</p>
           </div>
 
-          <div class="feature-media">
-            <div class="media-card compact">
-              <img src="../assets/agent-hooks.png" alt="Живые бейджи статусов агентов в Phasm" width="525" height="238" loading="lazy">
+          <div class="window-frame">
+            <div class="window-body">
+              <video autoplay loop muted playsinline controls poster="../assets/screenshot.png">
+                <source src="../assets/demo-workflow.mp4" type="video/mp4">
+              </video>
             </div>
           </div>
         </div>
+      </div>
+    </section>
 
-        <div class="feature-wide" id="vcs">
-          <div class="feature-copy" style="max-width: 760px;">
-            <span class="section-eyebrow">VCS и подсветка</span>
-            <h3>Встроенный Git, инлайн-ревью и 45 форматов</h3>
-            <p>Просматривайте unified и side-by-side диффы с подсветкой синтаксиса, индексируйте или откатывайте отдельные ханки, работайте со стэшами, ветками и fetch/pull/push прямо из Git-сайдбара (<kbd>⌘9</kbd>). Кликните по любой строке диффа, чтобы оставить инлайн-комментарий и отправить его напрямую в активный терминал агента с точным файлом и строкой.</p>
-            <p>Подсветка работает на TextMate-грамматиках (<code class="inline-code">ShikiCore</code>) для 45 встроенных языков и форматов — Swift, TypeScript, Python, Go, Rust, Dockerfile, Terraform/HCL, Groovy, Gradle, Jenkinsfile, Kotlin, Scala, Protobuf, GraphQL, Nginx, Nix, Zig и др. — с автоопределением по имени файла и shebang.</p>
+    <section class="section showcase-section" id="agents">
+      <div class="container">
+        <div class="feature-showcase" data-showcase="workflow">
+          <div class="showcase-left">
+            <div class="showcase-header">
+              <span class="section-eyebrow">AI и Git</span>
+              <h2>Агенты, диффы и терминалы в одном окне.</h2>
+            </div>
+
+            <div class="showcase-accordion" role="tablist" aria-orientation="vertical" aria-label="Возможности работы с AI и Git">
+              <div class="accordion-item is-active" data-feature="agents">
+                <button
+                  class="accordion-trigger"
+                  type="button"
+                  role="tab"
+                  id="tab-agents"
+                  aria-selected="true"
+                  aria-controls="panel-agents"
+                  tabindex="0"
+                >
+                  <span class="accordion-title">Хуки CLI-агентов и контекст</span>
+                  <span class="accordion-indicator" aria-hidden="true"></span>
+                </button>
+                <div class="accordion-body">
+                  <div class="accordion-body-inner">
+                    <p>Нативные хуки для <strong>Claude Code</strong>, <strong>Codex</strong> и <strong>Antigravity</strong>, плюс пресет <strong>OpenCode</strong>. Переход к ждущему терминалу (<kbd>⌘J</kbd>), отправка <code class="inline-code">@path:L10</code> (<kbd>⌘⇧L</kbd>) и бейджи изменённых файлов.</p>
+                    <div class="showcase-meta status-pills" aria-label="Статусы агентов">
+                      <span class="pill pill-working">Working</span>
+                      <span class="pill pill-input">Needs Input</span>
+                      <span class="pill pill-done">Done</span>
+                      <span class="pill pill-error">Error</span>
+                      <span class="pill pill-idle">Idle</span>
+                    </div>
+                  </div>
+                </div>
+                <div class="accordion-progress" aria-hidden="true"><span></span></div>
+              </div>
+
+              <div class="accordion-item" data-feature="vcs">
+                <button
+                  class="accordion-trigger"
+                  type="button"
+                  role="tab"
+                  id="tab-vcs"
+                  aria-selected="false"
+                  aria-controls="panel-vcs"
+                  tabindex="-1"
+                >
+                  <span class="accordion-title">Встроенный Git и инлайн-ревью</span>
+                  <span class="accordion-indicator" aria-hidden="true"></span>
+                </button>
+                <div class="accordion-body">
+                  <div class="accordion-body-inner">
+                    <p>Unified и side-by-side диффы с TextMate-подсветкой для 45 форматов, стейджинг ханков и фильтр (<kbd>⌘9</kbd>). Клик по строке отправляет инлайн-комментарий прямо агенту.</p>
+                  </div>
+                </div>
+                <div class="accordion-progress" aria-hidden="true"><span></span></div>
+              </div>
+
+              <div class="accordion-item" data-feature="tabs">
+                <button
+                  class="accordion-trigger"
+                  type="button"
+                  role="tab"
+                  id="tab-tabs"
+                  aria-selected="false"
+                  aria-controls="panel-tabs"
+                  tabindex="-1"
+                >
+                  <span class="accordion-title">Единые вкладки и сплиты</span>
+                  <span class="accordion-indicator" aria-hidden="true"></span>
+                </button>
+                <div class="accordion-body">
+                  <div class="accordion-body-inner">
+                    <p>Редакторы, диффы, терминалы Ghostty и агенты в одной панели. Сплиты (<kbd>⌘\</kbd>, <kbd>⌘⇧\</kbd>), drag-and-drop и восстановление терминалов (<code class="inline-code">restore_terminals</code>).</p>
+                  </div>
+                </div>
+                <div class="accordion-progress" aria-hidden="true"><span></span></div>
+              </div>
+
+              <div class="accordion-item" data-feature="workspaces">
+                <button
+                  class="accordion-trigger"
+                  type="button"
+                  role="tab"
+                  id="tab-workspaces"
+                  aria-selected="false"
+                  aria-controls="panel-workspaces"
+                  tabindex="-1"
+                >
+                  <span class="accordion-title">Несколько воркспейсов</span>
+                  <span class="accordion-indicator" aria-hidden="true"></span>
+                </button>
+                <div class="accordion-body">
+                  <div class="accordion-body-inner">
+                    <p>Репозитории рядом с изолированными деревьями файлов, Git-статусом и <code class="inline-code">.phasm.toml</code>, объединённые общим сайдбаром терминалов.</p>
+                  </div>
+                </div>
+                <div class="accordion-progress" aria-hidden="true"><span></span></div>
+              </div>
+            </div>
           </div>
 
-          <div class="media-card wide">
-            <img src="../assets/git-inline-review.png" alt="Инлайн-комментарий в Git-диффе с отправкой контекста напрямую в терминал агента" width="2070" height="432" loading="lazy">
-          </div>
-        </div>
-
-        <div class="feature-wide" id="tabs">
-          <div class="feature-copy" style="max-width: 740px;">
-            <span class="section-eyebrow">Единые вкладки</span>
-            <h3>Всё во вкладках — никакого legacy-загромождения</h3>
-            <p>Забудьте про жёсткую схему «редактор сверху, терминал внизу». Файлы кода, Git-диффы, терминалы Ghostty и AI-агенты живут в одном пространстве вкладок. Делите экран сплитами вправо (<kbd>⌘\</kbd>) или вниз (<kbd>⌘⇧\</kbd>), перетаскивайте вкладки между панелями, а автоматическая LRU-очистка сама закроет старые неизменённые вкладки.</p>
-          </div>
-
-          <div class="media-card wide">
-            <img src="../assets/unified-tabs.png" alt="Единая панель вкладок Phasm с редакторами, Git-диффами и терминалами Ghostty" width="2111" height="230" loading="lazy">
-          </div>
-        </div>
-
-        <div class="feature-split reverse" id="workspaces">
-          <div class="feature-copy">
-            <span class="section-eyebrow">Мультиворкспейс</span>
-            <h3>Несколько воркспейсов в одном окне</h3>
-            <p>Держите несколько репозиториев открытыми рядом без россыпи окон. У каждого проекта своё дерево файлов, состояние Git, терминалы и локальный <code class="inline-code">.phasm.toml</code>, а единый живой сайдбар отслеживает все запущенные терминалы и задачи агентов.</p>
-          </div>
-          <div class="feature-media">
-            <div class="media-card compact">
-              <img src="../assets/workspaces-terminal-works.png" alt="Сайдбар Phasm с несколькими воркспейсами и живыми статусами терминалов" width="612" height="601" loading="lazy">
+          <div class="showcase-stage">
+            <div class="stage-frame">
+              <div
+                class="stage-slide is-active"
+                role="tabpanel"
+                id="panel-agents"
+                aria-labelledby="tab-agents"
+                data-feature="agents"
+              >
+                <img src="../assets/agent-hooks.png" alt="Живые бейджи статусов агентов в Phasm" width="664" height="394" loading="lazy">
+              </div>
+              <div
+                class="stage-slide"
+                role="tabpanel"
+                id="panel-vcs"
+                aria-labelledby="tab-vcs"
+                data-feature="vcs"
+                aria-hidden="true"
+              >
+                <img src="../assets/git-inline-review.png" alt="Инлайн-комментарий в Git-диффе с отправкой контекста напрямую в терминал агента" width="1462" height="566" loading="lazy">
+              </div>
+              <div
+                class="stage-slide"
+                role="tabpanel"
+                id="panel-tabs"
+                aria-labelledby="tab-tabs"
+                data-feature="tabs"
+                aria-hidden="true"
+              >
+                <img src="../assets/unified-tabs.png" alt="Единая панель вкладок Phasm с редакторами, Git-диффами и терминалами Ghostty" width="2156" height="634" loading="lazy">
+              </div>
+              <div
+                class="stage-slide"
+                role="tabpanel"
+                id="panel-workspaces"
+                aria-labelledby="tab-workspaces"
+                data-feature="workspaces"
+                aria-hidden="true"
+              >
+                <img src="../assets/workspaces-terminal-works.png" alt="Сайдбар Phasm с несколькими воркспейсами и живыми статусами терминалов" width="558" height="1238" loading="lazy">
+              </div>
             </div>
           </div>
         </div>
+      </div>
+    </section>
 
-        <div class="feature-wide" id="search">
-          <div class="feature-copy" style="max-width: 760px;">
-            <span class="section-eyebrow">Поиск и навигация</span>
-            <h3>Search Everywhere и Find in Files</h3>
-            <ul class="feature-list">
-              <li><strong>Search Everywhere (<kbd>⇧⇧</kbd>)</strong> — единый плавающий поиск со вкладками <strong>All</strong>, <strong>Classes</strong> и <strong>Files</strong> (переключение по <kbd>Tab</kbd> или <kbd>⌘1</kbd>–<kbd>⌘3</kbd>) и нечётким поиском символов в Swift, Kotlin, Java, TS/JS, Python, Go, Rust, C/C++ и др.</li>
-              <li><strong>Find in Files (<kbd>⌘⇧F</kbd>)</strong> — поиск по проекту с переключателем регистра <strong>Match Case</strong> (<code class="inline-code">Aa</code>, <kbd>⌥⌘C</kbd>), фильтром масок файлов (<code class="inline-code">*.swift, *.ts</code>, исключения вроде <code class="inline-code">!*.md</code>) и живым read-only предпросмотром кода с подсветкой синтаксиса под результатами.</li>
-            </ul>
+    <section class="section showcase-section" id="editor">
+      <div class="container">
+        <div class="feature-showcase" data-showcase="editor">
+          <div class="showcase-left">
+            <div class="showcase-header">
+              <span class="section-eyebrow">Редактор и навигация</span>
+              <h2>Мгновенный поиск, превью и темы.</h2>
+            </div>
+
+            <div class="showcase-accordion" role="tablist" aria-orientation="vertical" aria-label="Возможности навигации, редактора и тем">
+              <div class="accordion-item is-active" data-feature="search-everywhere">
+                <button
+                  class="accordion-trigger"
+                  type="button"
+                  role="tab"
+                  id="tab-search-everywhere"
+                  aria-selected="true"
+                  aria-controls="panel-search-everywhere"
+                  tabindex="0"
+                >
+                  <span class="accordion-title">Search Everywhere (<kbd>⇧⇧</kbd>)</span>
+                  <span class="accordion-indicator" aria-hidden="true"></span>
+                </button>
+                <div class="accordion-body">
+                  <div class="accordion-body-inner">
+                    <p>Плавающий поиск по <strong>All</strong>, <strong>Classes</strong> и <strong>Files</strong> (<kbd>Tab</kbd> или <kbd>⌘1</kbd>–<kbd>⌘3</kbd>) с нечётким поиском символов в 10+ языках.</p>
+                  </div>
+                </div>
+                <div class="accordion-progress" aria-hidden="true"><span></span></div>
+              </div>
+
+              <div class="accordion-item" data-feature="find-in-files">
+                <button
+                  class="accordion-trigger"
+                  type="button"
+                  role="tab"
+                  id="tab-find-in-files"
+                  aria-selected="false"
+                  aria-controls="panel-find-in-files"
+                  tabindex="-1"
+                >
+                  <span class="accordion-title">Find in Files (<kbd>⌘⇧F</kbd>)</span>
+                  <span class="accordion-indicator" aria-hidden="true"></span>
+                </button>
+                <div class="accordion-body">
+                  <div class="accordion-body-inner">
+                    <p>Поиск по проекту на базе <code class="inline-code">rg</code> (фолбэки <code class="inline-code">git grep</code> и Swift), регистр (<code class="inline-code">Aa</code>), маски (<code class="inline-code">*.swift, !*.md</code>) и живой предпросмотр.</p>
+                  </div>
+                </div>
+                <div class="accordion-progress" aria-hidden="true"><span></span></div>
+              </div>
+
+              <div class="accordion-item" data-feature="markdown">
+                <button
+                  class="accordion-trigger"
+                  type="button"
+                  role="tab"
+                  id="tab-markdown"
+                  aria-selected="false"
+                  aria-controls="panel-markdown"
+                  tabindex="-1"
+                >
+                  <span class="accordion-title">Markdown и Scratch-файлы</span>
+                  <span class="accordion-indicator" aria-hidden="true"></span>
+                </button>
+                <div class="accordion-body">
+                  <div class="accordion-body-inner">
+                    <p>Живой предпросмотр GitHub-Flavored Markdown (<kbd>⌘⇧V</kbd>), открытие HTML в браузере и глобальные Scratch-файлы (<kbd>⌘⇧N</kbd>).</p>
+                  </div>
+                </div>
+                <div class="accordion-progress" aria-hidden="true"><span></span></div>
+              </div>
+
+              <div class="accordion-item" data-feature="themes">
+                <button
+                  class="accordion-trigger"
+                  type="button"
+                  role="tab"
+                  id="tab-themes"
+                  aria-selected="false"
+                  aria-controls="panel-themes"
+                  tabindex="-1"
+                >
+                  <span class="accordion-title">Редактор тем и Ghostty</span>
+                  <span class="accordion-indicator" aria-hidden="true"></span>
+                </button>
+                <div class="accordion-body">
+                  <div class="accordion-body-inner">
+                    <p>One Monokai Dark по умолчанию, живой редактор тем в <code class="inline-code">config.toml</code> и автоматический импорт темы из Ghostty.</p>
+                  </div>
+                </div>
+                <div class="accordion-progress" aria-hidden="true"><span></span></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="showcase-stage">
+            <div class="stage-frame">
+              <div
+                class="stage-slide is-active"
+                role="tabpanel"
+                id="panel-search-everywhere"
+                aria-labelledby="tab-search-everywhere"
+                data-feature="search-everywhere"
+              >
+                <img src="../assets/search-everywhere.png" alt="Плавающее окно Search Everywhere со вкладками All, Classes и Files" width="1394" height="900" loading="lazy">
+              </div>
+              <div
+                class="stage-slide"
+                role="tabpanel"
+                id="panel-find-in-files"
+                aria-labelledby="tab-find-in-files"
+                data-feature="find-in-files"
+                aria-hidden="true"
+              >
+                <img src="../assets/find-in-files.png" alt="Окно Find in Files с масками файлов, Match Case и живым предпросмотром кода" width="1578" height="1170" loading="lazy">
+              </div>
+              <div
+                class="stage-slide"
+                role="tabpanel"
+                id="panel-markdown"
+                aria-labelledby="tab-markdown"
+                data-feature="markdown"
+                aria-hidden="true"
+              >
+                <img src="../assets/markdown-preview.png" alt="Живой предпросмотр GitHub-Flavored Markdown в цветах темы Phasm" width="2146" height="1774" loading="lazy">
+              </div>
+              <div
+                class="stage-slide"
+                role="tabpanel"
+                id="panel-themes"
+                aria-labelledby="tab-themes"
+                data-feature="themes"
+                aria-hidden="true"
+              >
+                <img src="../assets/custom-theme.png" alt="Диалог редактора тем Phasm с выбором HEX-цветов и живым предпросмотром синтаксиса" width="1760" height="1200" loading="lazy">
+              </div>
+            </div>
           </div>
         </div>
       </div>
@@ -300,26 +512,26 @@
     <section class="section" id="install">
       <div class="container">
         <div class="section-header">
-          <span class="section-eyebrow">Быстрый старт</span>
-          <h2>Установка за минуту, настройка в TOML.</h2>
-          <p>Требуется macOS 15.0+ на Apple Silicon (<code class="inline-code">arm64</code>). Опционально <code class="inline-code">rg</code> (ripgrep) для поиска по файлам.</p>
+          <span class="section-eyebrow">Установка</span>
+          <h2>Установка за секунды, конфиг в TOML.</h2>
+          <p>Требуется macOS 15.0+ на Apple Silicon (<code class="inline-code">arm64</code>). Опционально <code class="inline-code">rg</code> для поиска по файлам.</p>
         </div>
 
         <div class="install-steps">
           <div class="step-card">
-            <div class="step-num">1</div>
+            <div class="step-num">01</div>
             <h3>Homebrew или скрипт</h3>
-            <p>Установка последнего релиза одной командой — с проверкой SHA-256 и без карантина Gatekeeper.</p>
+            <p>Одна команда проверяет SHA-256 и снимает карантин Gatekeeper.</p>
           </div>
           <div class="step-card">
-            <div class="step-num">2</div>
-            <h3>Или скачайте архив</h3>
-            <p>Загрузите <code class="inline-code">Phasm-0.4.11-arm64.zip</code> со страницы <a href="https://github.com/yushman/phasm/releases" target="_blank" rel="noopener noreferrer">GitHub Releases</a> и перенесите в <code class="inline-code">/Applications</code>.</p>
+            <div class="step-num">02</div>
+            <h3>Скачайте архив</h3>
+            <p>Загрузите <code class="inline-code">Phasm-0.4.11-arm64.zip</code> с <a href="https://github.com/yushman/phasm/releases" target="_blank" rel="noopener noreferrer">GitHub Releases</a> и перенесите в <code class="inline-code">/Applications</code>.</p>
           </div>
           <div class="step-card">
-            <div class="step-num">3</div>
-            <h3>Откройте Phasm</h3>
-            <p>Запустите <code class="inline-code">Phasm.app</code> из Applications и подключите CLI-агентов в онбординге.</p>
+            <div class="step-num">03</div>
+            <h3>Подключите агентов</h3>
+            <p>Запустите <code class="inline-code">Phasm.app</code> и включите хуки CLI-агентов в онбординге.</p>
           </div>
         </div>
 
@@ -360,6 +572,7 @@
 <span class="tok-k">editor_font_name</span> = <span class="tok-s">"SFMono-Regular"</span>
 <span class="tok-k">editor_font_size</span> = <span class="tok-n">13</span>
 <span class="tok-k">tab_width</span> = <span class="tok-n">4</span>
+<span class="tok-k">restore_terminals</span> = <span class="tok-n">false</span>
 
 <span class="tok-sec">[[agents]]</span>
 <span class="tok-k">name</span> = <span class="tok-s">"Claude Code"</span>

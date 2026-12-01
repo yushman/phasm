@@ -6,10 +6,10 @@ Phasm includes a native Git client in the sidebar (`⌘9`) and a syntax-highligh
 
 Open the Git sidebar with `⌘9` to inspect and manage the active workspace repository:
 
-- **Changes & Staged Changes** — View modified, added, deleted, renamed, and untracked files. Stage or unstage individual files, or use **Git → Stage All** / **Unstage All**.
+- **Changes & Staged Changes** — View modified, added, deleted, renamed, and untracked files in either a flat list or a collapsible **directory tree view**, narrow results with the live **file filter**, and stage or unstage individual files (or use **Git → Stage All** / **Unstage All**).
 - **Discard Changes** — Restore tracked files from the worktree or remove untracked files inside the repository.
 - **Commit & Amend** — Press `⌘K` to focus/submit a commit, or use **Git → Amend Last Commit** to update the previous commit (leaving the message blank runs `git commit --amend --no-edit`).
-- **Branches** — Switch local branches or create a new branch (**Git → New Branch...**).
+- **Branches** — Switch local branches, create a new branch (**Git → New Branch...**), or run branch actions directly from the Git sidebar.
 - **Remotes** — **Fetch** (`git fetch --prune`), **Pull**, **Push** (automatically sets upstream `-u` on first push), and **Force Push...** (`git push --force-with-lease`).
 - **Stashes** — **Stash Changes...** (includes untracked files with `-u`), **Pop Latest Stash**, apply, or drop individual stash entries.
 - **Git Console** — Open **Git → Git Console...** to inspect the exact `git` commands Phasm executed along with exit codes, `stdout`/`stderr`, and diagnostic hints when a command fails.
@@ -23,7 +23,7 @@ Clicking any changed file in the Git sidebar opens its diff in the unified tab b
 - **View Modes** — Toggle between **Unified** and **Side-by-Side** layouts in the diff header.
 - **Syntax Highlighting** — Diff hunks are tokenized using Phasm's built-in TextMate (`ShikiCore`) grammars for the file's detected language.
 - **Hunk Actions** — Stage, unstage, or revert individual hunks directly from the hunk header (`git apply --cached` / `--reverse`).
-- **Change Navigation** — Jump between diff hunks with **`F7`** (**Next Change**) and **`⇧F7`** (**Previous Change**).
+- **Change & File Navigation** — Jump between diff hunks with **`F7`** (**Next Change**) and **`⇧F7`** (**Previous Change**), or use the **`↑` / `↓`** file navigation buttons in the diff header to step through files in-place within the current Staged or Changes section.
 
 ## Inline Diff Review → Agent Terminal
 

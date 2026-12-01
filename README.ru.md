@@ -34,6 +34,14 @@
 
 ## Возможности
 
+### В действии
+
+Короткое демо рабочего процесса: воркспейсы, единые вкладки, терминалы Ghostty и инлайн-ревью в Git.
+
+<p align="center">
+  <img src="docs/assets/demo-workflow.gif" alt="Демо рабочего процесса Phasm">
+</p>
+
 ### CLI AI-агенты и живые хуки
 
 Нативная поддержка хуков для **Claude Code**, **Codex** и **Antigravity**, плюс встроенный пресет для **OpenCode** и настройка любых собственных CLI-агентов. Отслеживайте статусы `Working`, `Needs Input`, `Done`, `Error` и `Idle` во всех воркспейсах, переходите к следующему терминалу, требующему ответа, по `⌘J`, и отправляйте `@path:L10` или `@path` агенту через `⌘⇧L` (**Send to Terminal**).
@@ -70,6 +78,42 @@
 
 - **Search Everywhere (`⇧⇧`)** — единое плавающее окно поиска со вкладками **All** / **Classes** / **Files** (переключение по `Tab` или `⌘1`–`⌘3`) и нечётким поиском классов и типов в Swift, Kotlin, Java, TS/JS, Python, Go, Rust, C/C++ и др.
 - **Find in Files (`⌘⇧F`)** — поиск по всему проекту (`rg` с фоллбэком на `git grep` и нативный Swift-поиск) с переключателем регистра **Match Case** (`Aa`, `⌥⌘C`), маской файлов (`*.swift, *.ts`, исключения вроде `!*.md`) и живым read-only предпросмотром кода с подсветкой синтаксиса под результатами.
+
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/assets/search-everywhere.png" alt="Search Everywhere (⇧⇧)">
+      <br>
+      <sub>Search Everywhere (<code>⇧⇧</code>)</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/assets/find-in-files.png" alt="Find in Files (⌘⇧F)">
+      <br>
+      <sub>Find in Files (<code>⌘⇧F</code>)</sub>
+    </td>
+  </tr>
+</table>
+
+### Предпросмотр Markdown и свои темы
+
+- **Предпросмотр Markdown (`⌘⇧V`) и Scratch-файлы (`⌘⇧N`)** — переключайтесь между кодом и предпросмотром GFM в цветах текущей темы прямо из панели пути редактора (а HTML-файлы можно сразу открыть в браузере), и храните временные заметки в глобальных Scratch-файлах с автоочисткой пустых файлов и удалением через 30 дней.
+- **One Monokai Dark, синхронизация с Ghostty и редактор тем** — тёмная палитра One Monokai Dark по умолчанию, автоматическая синхронизация **Ghostty (Auto)** и визуальный **редактор тем (`Custom...`)** с настройкой цветов интерфейса и синтаксиса в реальном времени.
+- **Опциональное восстановление терминалов** — включите `restore_terminals = true` (или переключатель в **Settings**), чтобы при перезапуске или переключении проекта автоматически перезапускать открытые вкладки терминалов, их сплиты, директории и команды.
+
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/assets/markdown-preview.png" alt="Предпросмотр Markdown">
+      <br>
+      <sub>Предпросмотр Markdown (<code>⌘⇧V</code>)</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/assets/custom-theme.png" alt="Редактор своих тем">
+      <br>
+      <sub>Редактор тем (<code>Custom...</code>)</sub>
+    </td>
+  </tr>
+</table>
 
 ## Требования
 
@@ -123,6 +167,7 @@ theme = "system" # "system", "dark", or "light"
 editor_font_name = "SFMono-Regular"
 editor_font_size = 13
 tab_width = 4
+restore_terminals = false
 
 [[agents]]
 name = "Claude Code"

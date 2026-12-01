@@ -8,7 +8,7 @@ Select a theme from **View → Theme**, **Settings** (`⌘,`) → **General**, t
 
 ### Built-in Modes & Presets
 
-- **Appearance modes:** `system` (default), `dark`, `light`, `ghostty` (**Ghostty (Auto)**)
+- **Appearance modes:** `system` (default — uses **One Monokai Dark** in dark appearance), `dark` (One Monokai Dark), `light`, `ghostty` (**Ghostty (Auto)**)
 - **Built-in color presets:**
   - `ayu-dark` — **Ayu Dark** (dark)
   - `tokyo-night` — **Tokyo Night** (dark)

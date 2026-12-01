@@ -12,7 +12,7 @@ Open multiple repositories in the same window via **File → Open...** (`⌘O`) 
 
 Meanwhile, the **Terminals** sidebar (`⌘2`) gives you a single live overview of all running terminals and AI agent sessions across every open workspace, and `⌘J` jumps to the next terminal needing attention regardless of which workspace owns it.
 
-Use **File → New Window** (`⌘⇧N`) when you want a separate macOS window.
+Use **File → New Window** when you want a separate macOS window.
 
 ## Unified Tab Bar & Pane Splits
 
@@ -53,6 +53,11 @@ By default, Phasm restores open file, diff, and project tree tabs when reopening
 ```toml
 restore_terminals = true
 ```
+
+## Markdown Preview & Scratch Files
+
+- **Markdown Live Preview (`⌘⇧V`)** — Switch between source editing and themed GitHub-Flavored Markdown preview using the Edit/Preview icon switcher in the editor path bar or **View → Toggle Markdown Preview** (`⌘⇧V`). For `.html` / `.htm` files, the editor path bar also offers an **Open in Browser** button to launch the file in your default web browser.
+- **Global Scratch Files (`⌘⇧N`)** — Create quick ephemeral notes or snippets via **File → New Scratch File** (`⌘⇧N`), the ToolRail `+` menu, or the tab bar `+` button. Scratch files are stored globally in `~/Library/Application Support/Phasm/scratches/`, listed under **File → Scratch Files**, deleted automatically when closed empty, and pruned after 30 days on startup.
 
 ## Fast Navigation & Search
 

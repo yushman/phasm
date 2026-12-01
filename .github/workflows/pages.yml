@@ -34,6 +34,11 @@ jobs:
           cp Packaging/AppIcon.svg _site/assets/app-icon.svg
           cp Packaging/AppIcon.png _site/assets/app-icon.png
           cp docs/assets/screenshot.png _site/assets/screenshot.png
+          cp docs/assets/demo-workflow.mp4 _site/assets/demo-workflow.mp4
+          cp docs/assets/search-everywhere.png _site/assets/search-everywhere.png
+          cp docs/assets/find-in-files.png _site/assets/find-in-files.png
+          cp docs/assets/markdown-preview.png _site/assets/markdown-preview.png
+          cp docs/assets/custom-theme.png _site/assets/custom-theme.png
           cp Sources/PhasmApp/Resources/Onboarding/workspaces-terminal-works.png _site/assets/workspaces-terminal-works.png
           cp Sources/PhasmApp/Resources/Onboarding/unified-tabs.png _site/assets/unified-tabs.png
           cp Sources/PhasmApp/Resources/Onboarding/agent-hooks.png _site/assets/agent-hooks.png

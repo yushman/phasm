@@ -13,7 +13,7 @@ You can also open the searchable in-app shortcuts reference at any time via **He
 | Command Palette | `⌘⇧P` |
 | Open Workspace / File | `⌘O` |
 | New File | `⌘N` |
-| New Window | `⌘⇧N` |
+| New Scratch File | `⌘⇧N` |
 | Save | `⌘S` |
 | Settings | `⌘,` |
 | Quit Phasm | `⌘Q` |
@@ -63,6 +63,7 @@ In **Search Everywhere**, press `Tab` or `⌘1`–`⌘3` to switch between **All
 | Move Line Up | `⌥↑` |
 | Move Line Down | `⌥↓` |
 | Format Document | `⌥⇧F` |
+| Toggle Markdown Preview | `⌘⇧V` |
 | Add Cursor (Multi-cursor) | `⌘Click` or `⌥⇧Click` |
 
 ## Project Files Tree

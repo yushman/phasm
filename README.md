@@ -34,6 +34,14 @@
 
 ## Highlights
 
+### In Action
+
+Watch a quick end-to-end walkthrough of workspaces, unified tabs, Ghostty terminals, and inline Git review.
+
+<p align="center">
+  <img src="docs/assets/demo-workflow.gif" alt="Phasm workflow demo">
+</p>
+
 ### CLI AI Agents & Live Hooks
 
 Native hooks for **Claude Code**, **Codex**, and **Antigravity**, plus a built-in preset for **OpenCode** and custom CLI agents. Monitor `Working`, `Needs Input`, `Done`, `Error`, and `Idle` states across workspaces, jump to the next terminal waiting for input with `⌘J`, and press `⌘⇧L` (or **Send to Terminal**) to pass `@path:L10` or `@path` directly to an agent.
@@ -70,6 +78,42 @@ Keep multiple repositories open side by side in a single window with isolated fi
 
 - **Search Everywhere (`⇧⇧`)** — Unified floating search with **All** / **Classes** / **Files** tabs (`Tab` or `⌘1`–`⌘3` to switch) and fuzzy class/type symbol search across Swift, Kotlin, Java, TS/JS, Python, Go, Rust, C/C++, and more.
 - **Find in Files (`⌘⇧F`)** — Project-wide text search (`rg` with `git grep` and native Swift fallbacks) featuring a **Match Case** toggle (`Aa`, `⌥⌘C`), file mask filters (`*.swift, *.ts`, exclusions like `!*.md`), and a live read-only syntax-highlighted preview pane below results.
+
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/assets/search-everywhere.png" alt="Search Everywhere (⇧⇧)">
+      <br>
+      <sub>Search Everywhere (<code>⇧⇧</code>)</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/assets/find-in-files.png" alt="Find in Files (⌘⇧F)">
+      <br>
+      <sub>Find in Files (<code>⌘⇧F</code>)</sub>
+    </td>
+  </tr>
+</table>
+
+### Markdown Preview & Custom Themes
+
+- **Markdown Live Preview (`⌘⇧V`) & Scratch Files (`⌘⇧N`)** — Toggle themed GitHub-Flavored Markdown preview directly in the editor path bar (or open HTML files in your default browser), and jot down ephemeral notes in global Scratch files with automatic empty-file cleanup and 30-day TTL pruning.
+- **One Monokai Dark, Ghostty Sync & Custom Theme Editor** — Ships with a crisp One Monokai Dark default palette, automatic **Ghostty (Auto)** theme sync, and a visual **Custom Theme Editor (`Custom...`)** to tweak UI and syntax colors with live preview.
+- **Optional Terminal Restoration** — Enable `restore_terminals = true` (or toggle it in **Settings**) to automatically re-launch open terminal tabs, splits, directories, and commands on relaunch or project switch.
+
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/assets/markdown-preview.png" alt="Markdown Live Preview">
+      <br>
+      <sub>Markdown Live Preview (<code>⌘⇧V</code>)</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/assets/custom-theme.png" alt="Custom Theme Editor">
+      <br>
+      <sub>Custom Theme Editor</sub>
+    </td>
+  </tr>
+</table>
 
 ## Requirements
 
@@ -123,6 +167,7 @@ theme = "system" # "system", "dark", or "light"
 editor_font_name = "SFMono-Regular"
 editor_font_size = 13
 tab_width = 4
+restore_terminals = false
 
 [[agents]]
 name = "Claude Code"
