@@ -37,7 +37,7 @@ Drag any tab to reorder it within its tab bar or drop it onto another split pane
 Right-click any tab in the main area for quick actions:
 
 - **Close**, **Close Other Tabs**, **Close All Tabs**, and **Close Unmodified Tabs**
-- **Copy Path**, **Copy Relative Path**, and **Reveal in Finder** (for file and diff tabs)
+- **Copy Path**, **Copy Relative Path**, **Reveal in Finder**, and **Open in Workspace** (opens any file, scratch, or diff tab's file in another open workspace in the current window while keeping the source tab open)
 - **Split Right** and **Split Down** (moves the clicked tab into a new split pane)
 
 ## Automatic LRU Tab Cleanup

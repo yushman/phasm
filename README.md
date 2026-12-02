@@ -60,7 +60,7 @@ Inspect syntax-highlighted unified and side-by-side diffs, stage or revert indiv
 
 ### Everything in Tabs
 
-Code editors, Git diffs, Ghostty terminals, and AI agents live in one unified tab bar — no separate bottom terminal drawer. Split panes right (`⌘\`) or down (`⌘⇧\`), drag tabs across panes, use the right-click tab menu (close others/unmodified, copy path, reveal in Finder, or move into a split), and rely on automatic LRU cleanup to keep old unmodified tabs out of the way.
+Code editors, Git diffs, Ghostty terminals, and AI agents live in one unified tab bar — no separate bottom terminal drawer. Split panes right (`⌘\`) or down (`⌘⇧\`), drag tabs across panes, use the right-click tab menu (close others/unmodified, copy path, reveal in Finder, open in another workspace, or move into a split), and rely on automatic LRU cleanup to keep old unmodified tabs out of the way.
 
 <p align="center">
   <img src="Sources/PhasmApp/Resources/Onboarding/unified-tabs.png" alt="Unified Tab Space">
@@ -141,7 +141,7 @@ Downloads the latest release, verifies its SHA-256 checksum, and installs `Phasm
 
 ### Manual Download
 
-1. Download `Phasm-0.4.13-arm64.zip` from [GitHub Releases](../../releases).
+1. Download `Phasm-0.4.14-arm64.zip` from [GitHub Releases](../../releases).
 2. Unzip and drag `Phasm.app` into `/Applications`.
 3. Release builds are ad-hoc signed. If macOS Gatekeeper blocks the app on first launch, clear quarantine:
 

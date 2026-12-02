@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.4.14] - 2026-12-02
+
+### Added
+- Right-click tab context menu **Open in Workspace** submenu for file, scratch, and diff tabs to open the file in another open workspace in the current window (flushing dirty scratch files automatically), switch to that workspace, and focus the editor while keeping the source tab open.
+
+### Fixed
+- Automatically clear stuck **Needs Input** agent status back to idle (clearing its attention reason) when focusing or selecting the terminal tab.
+
 ## [0.4.13] - 2026-12-02
 
 ### Added
