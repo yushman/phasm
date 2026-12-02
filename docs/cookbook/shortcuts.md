@@ -18,7 +18,7 @@ You can also open the searchable in-app shortcuts reference at any time via **He
 | Settings | `⌘,` |
 | Quit Phasm | `⌘Q` |
 
-In **Search Everywhere**, press `Tab` or `⌘1`–`⌘3` to switch between **All**, **Classes**, and **Files**. In **Find in Files**, press `⌥⌘C` to toggle **Match Case**.
+In **Search Everywhere**, press `Tab` or `⌘1`–`⌘3` to switch between **All**, **Classes**, and **Files**. In **Find in Files**, press `⌥⌘C` to toggle **Match Case**. In **Command Palette** (`⌘⇧P`), prefix your query with `?` to search the built-in Cookbook directly (or open it via **Help → Phasm Cookbook**).
 
 ## Tabs & Splits
 

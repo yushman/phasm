@@ -180,7 +180,7 @@ command = "codex"
 
 Built-in agent presets: `Claude Code` (`claude`), `Codex` (`codex`), `Antigravity` (`agy`), and `OpenCode` (`opencode`).
 
-For recipes, full configuration reference, shortcuts, themes, plugins, and troubleshooting, see the **[Phasm Cookbook](docs/cookbook/README.md)**.
+For recipes, full configuration reference, shortcuts, themes, plugins, and troubleshooting, see the **[Phasm Cookbook](docs/cookbook/README.md)** — also built directly into the app via **Help → Phasm Cookbook** or **Command Palette** (`⌘⇧P`, prefix `?` to search docs).
 
 ## License
 

@@ -180,7 +180,7 @@ command = "codex"
 
 Встроенные пресеты агентов по умолчанию: `Claude Code` (`claude`), `Codex` (`codex`), `Antigravity` (`agy`) и `OpenCode` (`opencode`).
 
-Подробные рецепты, полный справочник конфигурации, горячие клавиши, темы, плагины и решение проблем — в **[Phasm Cookbook](docs/cookbook/README.md)** (EN).
+Подробные рецепты, полный справочник конфигурации, горячие клавиши, темы, плагины и решение проблем — в **[Phasm Cookbook](docs/cookbook/README.md)** (EN). Cookbook также встроен в приложение: **Help → Phasm Cookbook** или через **Command Palette** (`⌘⇧P`, префикс `?` для поиска по документации).
 
 ## Лицензия
 

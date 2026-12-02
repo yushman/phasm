@@ -59,6 +59,7 @@ public enum MarkdownRenderer {
           font-weight: 650;
           line-height: 1.28;
           color: \(fg);
+          scroll-margin-top: 16px;
         }
         h1 { font-size: 1.9em; padding-bottom: 0.3em; border-bottom: 1px solid \(border); }
         h2 { font-size: 1.45em; padding-bottom: 0.25em; border-bottom: 1px solid \(subtleBorder); }
@@ -162,12 +163,159 @@ public enum MarkdownRenderer {
             .replacingOccurrences(of: "\r\n", with: "\n")
             .replacingOccurrences(of: "\r", with: "\n")
         let lines = normalized.components(separatedBy: "\n")
-        return renderBlocks(lines)
+        var usedHeadingSlugs: [String: Int] = [:]
+        return renderBlocks(lines, usedHeadingSlugs: &usedHeadingSlugs)
+    }
+
+    public static func plainText(from inlineMarkdown: String) -> String {
+        let chars = Array(inlineMarkdown)
+        let count = chars.count
+        var result = ""
+        var i = 0
+
+        while i < count {
+            let ch = chars[i]
+
+            if ch == "\\", i + 1 < count, isEscapable(chars[i + 1]) {
+                result.append(chars[i + 1])
+                i += 2
+                continue
+            }
+
+            if ch == "`" {
+                var tickCount = 0
+                while i + tickCount < count && chars[i + tickCount] == "`" {
+                    tickCount += 1
+                }
+                let contentStart = i + tickCount
+                if let closeStart = findClosingTicks(chars, from: contentStart, count: tickCount) {
+                    var codeText = String(chars[contentStart..<closeStart])
+                    if codeText.count >= 2 && codeText.first == " " && codeText.last == " "
+                        && !codeText.allSatisfy({ $0 == " " })
+                    {
+                        codeText = String(codeText.dropFirst().dropLast())
+                    }
+                    result.append(codeText)
+                    i = closeStart + tickCount
+                    continue
+                }
+            }
+
+            if ch == "!", i + 1 < count, chars[i + 1] == "[",
+               let link = parseLinkOrImage(chars, bracketStart: i + 1)
+            {
+                result.append(link.label)
+                i = link.nextIndex
+                continue
+            }
+
+            if ch == "[", let link = parseLinkOrImage(chars, bracketStart: i) {
+                result.append(plainText(from: link.label))
+                i = link.nextIndex
+                continue
+            }
+
+            if ch == "<", let commentEnd = parseHTMLCommentEnd(chars, from: i) {
+                i = commentEnd
+                continue
+            }
+
+            if ch == "<", let tag = parseHTMLTag(chars, from: i) {
+                i = tag.nextIndex
+                continue
+            }
+
+            if ch == "~", i + 1 < count, chars[i + 1] == "~",
+               let close = findClosingDelimiter(chars, from: i + 2, delimiter: ["~", "~"], wordBoundary: false)
+            {
+                let inner = String(chars[(i + 2)..<close])
+                result.append(plainText(from: inner))
+                i = close + 2
+                continue
+            }
+
+            if (ch == "*" || ch == "_"), i + 1 < count, chars[i + 1] == ch {
+                let needsBoundary = (ch == "_")
+                let prevIsWord = i > 0 && isWordChar(chars[i - 1])
+                if !needsBoundary || !prevIsWord {
+                    if let close = findClosingDelimiter(
+                        chars,
+                        from: i + 2,
+                        delimiter: [ch, ch],
+                        wordBoundary: needsBoundary
+                    ) {
+                        let inner = String(chars[(i + 2)..<close])
+                        result.append(plainText(from: inner))
+                        i = close + 2
+                        continue
+                    }
+                }
+            }
+
+            if ch == "*" || ch == "_" {
+                let needsBoundary = (ch == "_")
+                let prevIsWord = i > 0 && isWordChar(chars[i - 1])
+                if !needsBoundary || !prevIsWord {
+                    if let close = findClosingDelimiter(
+                        chars,
+                        from: i + 1,
+                        delimiter: [ch],
+                        wordBoundary: needsBoundary
+                    ) {
+                        let inner = String(chars[(i + 1)..<close])
+                        result.append(plainText(from: inner))
+                        i = close + 1
+                        continue
+                    }
+                }
+            }
+
+            result.append(ch)
+            i += 1
+        }
+
+        return result
+            .split(whereSeparator: { $0.isWhitespace })
+            .joined(separator: " ")
+    }
+
+    public static func headingSlug(for headingText: String) -> String {
+        let plain = plainText(from: headingText).lowercased()
+        var slug = ""
+        var lastWasDash = false
+
+        for ch in plain {
+            if ch.isLetter || ch.isNumber {
+                slug.append(ch)
+                lastWasDash = false
+            } else if ch == " " || ch == "-" || ch == "_" || ch == "/" || ch == "." {
+                if !slug.isEmpty && !lastWasDash {
+                    slug.append("-")
+                    lastWasDash = true
+                }
+            }
+        }
+
+        while slug.last == "-" {
+            slug.removeLast()
+        }
+
+        return slug.isEmpty ? "section" : slug
+    }
+
+    public static func allocateHeadingSlug(
+        for headingText: String,
+        usedCounts: inout [String: Int]
+    ) -> String {
+        let base = headingSlug(for: headingText)
+        let count = usedCounts[base, default: 0]
+        usedCounts[base] = count + 1
+        return count == 0 ? base : "\(base)-\(count)"
     }
 
     // MARK: - Block Parsing
 
-    private static func renderBlocks(_ lines: [String]) -> String {
+    private static func renderBlocks(_ lines: [String], usedHeadingSlugs: inout [String: Int]) -> String {
         var html: [String] = []
         var i = 0
 
@@ -204,7 +352,8 @@ public enum MarkdownRenderer {
 
             // ATX heading
             if let heading = parseHeading(line) {
-                html.append("<h\(heading.level)>\(renderInline(heading.text))</h\(heading.level)>")
+                let slug = allocateHeadingSlug(for: heading.text, usedCounts: &usedHeadingSlugs)
+                html.append("<h\(heading.level) id=\"\(escapeHTML(slug))\">\(renderInline(heading.text))</h\(heading.level)>")
                 i += 1
                 continue
             }
@@ -223,7 +372,7 @@ public enum MarkdownRenderer {
                     quoteLines.append(stripBlockquotePrefix(lines[i]))
                     i += 1
                 }
-                let inner = renderBlocks(quoteLines)
+                let inner = renderBlocks(quoteLines, usedHeadingSlugs: &usedHeadingSlugs)
                 html.append("<blockquote>\n\(inner)\n</blockquote>")
                 continue
             }

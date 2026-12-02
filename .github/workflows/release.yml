@@ -21,6 +21,7 @@ jobs:
         run: |
           test -d dist/Phasm.app/Contents/Resources/GhosttyKit_GhosttyTerminal.bundle
           test -d dist/Phasm.app/Contents/Resources/Phasm_PhasmApp.bundle
+          test -f dist/Phasm.app/Contents/Resources/Cookbook/README.md
           ACCESSORS=$(find .build/xcode-derived-data -name 'resource_bundle_accessor.swift')
           test -n "$ACCESSORS"
           while IFS= read -r accessor; do

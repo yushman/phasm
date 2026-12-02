@@ -143,6 +143,15 @@ for bundle in "$BIN_DIR"/*.bundle; do
 done
 shopt -u nullglob
 
+if [[ -d "$REPO_ROOT/docs/cookbook" ]]; then
+    mkdir -p "$RESOURCES_DIR/Cookbook"
+    shopt -s nullglob
+    for doc in "$REPO_ROOT/docs/cookbook"/*.md; do
+        cp "$doc" "$RESOURCES_DIR/Cookbook/"
+    done
+    shopt -u nullglob
+fi
+
 ICON_PNG="$REPO_ROOT/Packaging/AppIcon.png"
 ICON_ICNS="$REPO_ROOT/Packaging/AppIcon.icns"
 

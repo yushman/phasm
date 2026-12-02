@@ -25,8 +25,8 @@ final class MarkdownRendererTests: XCTestCase {
         """
         let html = MarkdownRenderer.renderBodyHTML(from: md)
 
-        XCTAssertTrue(html.contains("<h1>Title</h1>"))
-        XCTAssertTrue(html.contains("<h3>Sub <strong>bold</strong></h3>"))
+        XCTAssertTrue(html.contains(#"<h1 id="title">Title</h1>"#))
+        XCTAssertTrue(html.contains(#"<h3 id="sub-bold">Sub <strong>bold</strong></h3>"#))
         XCTAssertTrue(html.contains("<strong>bold</strong>"))
         XCTAssertTrue(html.contains("<em>italic</em>"))
         XCTAssertTrue(html.contains("<del>strike</del>"))
@@ -131,7 +131,7 @@ final class MarkdownRendererTests: XCTestCase {
         XCTAssertTrue(doc.contains(palette.background))
         XCTAssertTrue(doc.contains(palette.foreground))
         XCTAssertTrue(doc.contains(palette.accent))
-        XCTAssertTrue(doc.contains("<h1>Hello</h1>"))
+        XCTAssertTrue(doc.contains(#"<h1 id="hello">Hello</h1>"#))
         XCTAssertTrue(doc.contains(#"[align="center"] { text-align: center; }"#))
         XCTAssertTrue(doc.contains(#"table:has(td[width])"#))
     }
@@ -258,5 +258,23 @@ final class MarkdownRendererTests: XCTestCase {
         XCTAssertFalse(html.contains("&amp;amp;"))
         XCTAssertTrue(html.contains(#"<h1 align="center">Phasm</h1>"#))
         XCTAssertTrue(html.contains(#"<td align="center" width="50%">"#))
+    }
+
+    func testGeneratesDeterministicAndUniqueHeadingIDs() {
+        let md = """
+        # Configuration (`config.toml` & `.phasm.toml`)
+
+        ## Hooks
+
+        ### Hooks
+
+        ## Hooks
+        """
+        let html = MarkdownRenderer.renderBodyHTML(from: md)
+
+        XCTAssertTrue(html.contains(#"<h1 id="configuration-config-toml-phasm-toml">"#))
+        XCTAssertTrue(html.contains(#"<h2 id="hooks">Hooks</h2>"#))
+        XCTAssertTrue(html.contains(#"<h3 id="hooks-1">Hooks</h3>"#))
+        XCTAssertTrue(html.contains(#"<h2 id="hooks-2">Hooks</h2>"#))
     }
 }

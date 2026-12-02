@@ -45,6 +45,8 @@ final class PhasmAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidat
     private let notificationManager = AgentNotificationManager()
     private var onboardingController: OnboardingSheetController?
     private var keymapsController: KeymapsWindowController?
+    private var cookbookController: CookbookWindowController?
+    private lazy var cookbookIndex: CookbookIndex = CookbookResourceLocator.loadBundledIndex()
     private var settingsController: SettingsWindowController?
     private var customThemeController: CustomThemeWindowController?
     private var gitConsoleEntries: [GitCommandLogEntry] = []
@@ -404,6 +406,12 @@ final class PhasmAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidat
         }
         controller.onOpenGitConsole = { [weak self] in
             self?.showGitConsole(nil)
+        }
+        controller.onOpenCookbook = { [weak self] pageID, anchor in
+            self?.openCookbook(pageID: pageID, anchor: anchor)
+        }
+        controller.cookbookIndexProvider = { [weak self] in
+            self?.cookbookIndex ?? .empty
         }
         controller.onRequestSelectTheme = { [weak self] theme in
             self?.selectTheme(theme)
@@ -779,6 +787,7 @@ final class PhasmAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidat
         }
         onboardingController?.updateSelectedTheme(theme)
         keymapsController?.refreshTheme()
+        cookbookController?.refreshTheme()
         settingsController?.refreshTheme()
         customThemeController?.refreshTheme()
         gitConsoleController?.refreshTheme()
@@ -1348,6 +1357,23 @@ final class PhasmAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidat
         controller.present(relativeTo: activeWindowController?.window)
     }
 
+    @objc private func showCookbook(_ sender: Any?) {
+        openCookbook(pageID: nil, anchor: nil)
+    }
+
+    private func openCookbook(pageID: String?, anchor: String?) {
+        if let existing = cookbookController {
+            existing.present(relativeTo: activeWindowController?.window, pageID: pageID, anchor: anchor)
+            return
+        }
+        let controller = CookbookWindowController(index: cookbookIndex)
+        controller.onDismiss = { [weak self] in
+            self?.cookbookController = nil
+        }
+        cookbookController = controller
+        controller.present(relativeTo: activeWindowController?.window, pageID: pageID, anchor: anchor)
+    }
+
     @objc private func showGitConsole(_ sender: Any?) {
         if let existing = gitConsoleController {
             existing.update(entries: gitConsoleEntries)
@@ -1814,6 +1840,7 @@ final class PhasmAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidat
         let helpMenuItem = NSMenuItem()
         let helpMenu = NSMenu(title: "Help")
         helpMenu.addItem(withTitle: "Welcome Guide", action: #selector(showOnboarding(_:)), keyEquivalent: "")
+        helpMenu.addItem(withTitle: "Phasm Cookbook", action: #selector(showCookbook(_:)), keyEquivalent: "")
         helpMenu.addItem(withTitle: "Keyboard Shortcuts", action: #selector(showKeymaps(_:)), keyEquivalent: "")
         helpMenu.addItem(.separator())
         helpMenu.addItem(withTitle: "About Phasm", action: #selector(showAbout(_:)), keyEquivalent: "")
@@ -2010,6 +2037,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     var onRequestNewWindow: (() -> Void)?
     var onRequestShowSettings: (() -> Void)?
     var onOpenGitConsole: (() -> Void)?
+    var onOpenCookbook: ((String?, String?) -> Void)?
+    var cookbookIndexProvider: (() -> CookbookIndex)?
     var onRequestSelectTheme: ((PhasmTheme) -> Void)?
     var onRequestApplyTheme: ((PhasmTheme) -> Void)?
     var onPostNotification: ((String, String?, UUID?, UUID?) -> Void)?
@@ -3031,7 +3060,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             actions: matching,
             themes: availableThemePalettes,
             activeTheme: currentTheme,
-            includeGitFileCommands: canShowGitHistoryForActiveFile
+            includeGitFileCommands: canShowGitHistoryForActiveFile,
+            cookbookIndex: cookbookIndexProvider?()
         )
     }
 
@@ -5069,6 +5099,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         }
         commandPaletteController.onGitHistoryForFile = { [weak self] in
             self?.showGitHistoryForActiveFile()
+        }
+        commandPaletteController.onOpenCookbook = { [weak self] pageID, anchor in
+            self?.onOpenCookbook?(pageID, anchor)
         }
     }
 

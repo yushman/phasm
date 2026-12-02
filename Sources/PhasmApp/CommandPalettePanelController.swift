@@ -10,6 +10,7 @@ final class CommandPalettePanelController: NSWindowController, NSWindowDelegate,
     var onOpenGitConsole: (() -> Void)?
     var onGitBlameLine: (() -> Void)?
     var onGitHistoryForFile: (() -> Void)?
+    var onOpenCookbook: ((_ pageID: String?, _ anchor: String?) -> Void)?
 
     private enum PaletteItem {
         case openSettings
@@ -19,6 +20,8 @@ final class CommandPalettePanelController: NSWindowController, NSWindowDelegate,
         case gitHistoryForFile
         case action(PluginAction)
         case theme(title: String, subtitle: String, theme: PhasmTheme, isActive: Bool)
+        case browseCookbook
+        case cookbookSection(CookbookSection)
 
         var title: String {
             switch self {
@@ -29,6 +32,8 @@ final class CommandPalettePanelController: NSWindowController, NSWindowDelegate,
             case .gitHistoryForFile: return "Git History for File"
             case .action(let action): return action.name
             case .theme(let title, _, _, _): return title
+            case .browseCookbook: return "Browse Cookbook"
+            case .cookbookSection(let section): return section.title
             }
         }
 
@@ -48,6 +53,13 @@ final class CommandPalettePanelController: NSWindowController, NSWindowDelegate,
                 return ([action.command] + action.args).joined(separator: " ")
             case .theme(_, let subtitle, _, _):
                 return subtitle
+            case .browseCookbook:
+                return "Open built-in guides and recipes (prefix with ? to search docs)"
+            case .cookbookSection(let section):
+                if section.snippet.isEmpty {
+                    return section.pageTitle
+                }
+                return "\(section.pageTitle) — \(section.snippet)"
             }
         }
 
@@ -67,6 +79,8 @@ final class CommandPalettePanelController: NSWindowController, NSWindowDelegate,
                 return action.inTerminal ? "Terminal" : nil
             case .theme(_, _, _, let isActive):
                 return isActive ? "Active" : "Theme"
+            case .browseCookbook, .cookbookSection:
+                return "Cookbook"
             }
         }
 
@@ -90,6 +104,10 @@ final class CommandPalettePanelController: NSWindowController, NSWindowDelegate,
                 return title.lowercased().contains(query)
                     || subtitle.lowercased().contains(query)
                     || theme.rawValue.lowercased().contains(query)
+            case .browseCookbook:
+                return "browse open cookbook docs documentation help guide recipes".contains(query)
+            case .cookbookSection:
+                return false
             }
         }
     }
@@ -102,6 +120,7 @@ final class CommandPalettePanelController: NSWindowController, NSWindowDelegate,
 
     private var allItems: [PaletteItem] = []
     private var displayedItems: [PaletteItem] = []
+    private var cookbookIndex: CookbookIndex?
 
     init() {
         let panel = CommandPalettePanel(
@@ -138,8 +157,10 @@ final class CommandPalettePanelController: NSWindowController, NSWindowDelegate,
         actions: [PluginAction],
         themes: [PhasmColorPalette] = PhasmThemePresets.all,
         activeTheme: PhasmTheme = .system,
-        includeGitFileCommands: Bool = false
+        includeGitFileCommands: Bool = false,
+        cookbookIndex: CookbookIndex? = nil
     ) {
+        self.cookbookIndex = cookbookIndex
         var items: [PaletteItem] = [.openSettings, .newWindow, .gitConsole]
         if includeGitFileCommands {
             items.append(.gitBlameLine)
@@ -174,7 +195,7 @@ final class CommandPalettePanelController: NSWindowController, NSWindowDelegate,
         }
 
         self.allItems = items
-        searchField.placeholderString = "Type a command or theme name..."
+        searchField.placeholderString = "Type a command, theme, or ? to search Cookbook..."
         searchField.stringValue = ""
         refreshTheme()
         applyFilter()
@@ -330,11 +351,32 @@ final class CommandPalettePanelController: NSWindowController, NSWindowDelegate,
     }
 
     private func applyFilter() {
-        let query = searchField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let rawQuery = searchField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        if rawQuery.hasPrefix("?") {
+            let docQuery = String(rawQuery.dropFirst()).trimmingCharacters(in: .whitespacesAndNewlines)
+            if let cookbookIndex, !cookbookIndex.isEmpty {
+                displayedItems = cookbookIndex.search(docQuery, limit: 20).map { .cookbookSection($0.section) }
+            } else {
+                displayedItems = []
+            }
+            emptyLabel.stringValue = "No matching cookbook topics"
+            emptyLabel.isHidden = !displayedItems.isEmpty
+            tableView.reloadData()
+            if !displayedItems.isEmpty {
+                tableView.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+                tableView.scrollRowToVisible(0)
+            }
+            return
+        }
+
+        let query = rawQuery.lowercased()
         if query.isEmpty {
-            displayedItems = allItems
+            var items = allItems
+            items.append(.browseCookbook)
+            displayedItems = items
         } else {
-            displayedItems = allItems
+            var matches = allItems
                 .filter { $0.matches(query: query) }
                 .sorted { lhs, rhs in
                     let lPrefix = lhs.title.lowercased().hasPrefix(query)
@@ -342,6 +384,17 @@ final class CommandPalettePanelController: NSWindowController, NSWindowDelegate,
                     if lPrefix != rPrefix { return lPrefix }
                     return lhs.title.localizedCaseInsensitiveCompare(rhs.title) == .orderedAscending
                 }
+
+            if PaletteItem.browseCookbook.matches(query: query) {
+                matches.append(.browseCookbook)
+            }
+
+            if let cookbookIndex, !cookbookIndex.isEmpty {
+                let docMatches = cookbookIndex.search(rawQuery, limit: 3)
+                matches.append(contentsOf: docMatches.map { .cookbookSection($0.section) })
+            }
+
+            displayedItems = matches
         }
 
         emptyLabel.stringValue = allItems.isEmpty
@@ -394,6 +447,10 @@ final class CommandPalettePanelController: NSWindowController, NSWindowDelegate,
             onSelectAction?(action)
         case .theme(_, _, let theme, _):
             onSelectTheme?(theme)
+        case .browseCookbook:
+            onOpenCookbook?(nil, nil)
+        case .cookbookSection(let section):
+            onOpenCookbook?(section.pageID, section.anchor)
         }
     }
 }
