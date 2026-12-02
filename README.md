@@ -52,7 +52,7 @@ Native hooks for **Claude Code**, **Codex**, and **Antigravity**, plus a built-i
 
 ### Built-in Git, Inline Review & 45+ Formats
 
-Inspect syntax-highlighted unified and side-by-side diffs, stage or revert individual hunks, stash changes, switch branches, and fetch/pull/push from the Git sidebar (`⌘9`). Click any diff line to write an inline review comment and dispatch it straight to an active agent terminal with exact file and line context. Powered by TextMate (`ShikiCore`) grammars with filename and shebang auto-detection.
+Inspect syntax-highlighted unified and side-by-side diffs, compare any two files from the project tree, stage or revert individual hunks, stash changes, switch branches, and fetch/pull/push from the Git sidebar (`⌘9`). Click any diff line to write an inline review comment and dispatch it straight to an active agent terminal with exact file and line context. Powered by TextMate (`ShikiCore`) grammars with filename and shebang auto-detection.
 
 <p align="center">
   <img src="Sources/PhasmApp/Resources/Onboarding/git-inline-review.png" alt="Git & Inline Code Review">

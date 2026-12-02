@@ -24,6 +24,7 @@ Clicking any changed file in the Git sidebar opens its diff in the unified tab b
 - **Syntax Highlighting** — Diff hunks are tokenized using Phasm's built-in TextMate (`ShikiCore`) grammars for the file's detected language.
 - **Hunk Actions** — Stage, unstage, or revert individual hunks directly from the hunk header (`git apply --cached` / `--reverse`).
 - **Change & File Navigation** — Jump between diff hunks with **`F7`** (**Next Change**) and **`⇧F7`** (**Previous Change**), or use the **`↑` / `↓`** file navigation buttons in the diff header to step through files in-place within the current Staged or Changes section.
+- **Compare Any Two Files** — Select any two files in the **Project Files** tree (`⌘1`), right-click, and choose **Compare Files** to open a read-only unified or side-by-side diff tab (works even outside Git repositories), with a **Swap** button in the header to reverse left and right files.
 
 ## Inline Diff Review → Agent Terminal
 

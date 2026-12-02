@@ -338,6 +338,7 @@ public struct SavedTabItem: Codable, Identifiable, Equatable, Sendable {
         case file(path: String)
         case projectTree
         case diff(path: String, staged: Bool)
+        case compareFiles(leftPath: String, rightPath: String)
         case terminal(
             sessionID: UUID,
             workingDirectoryPath: String,
@@ -387,6 +388,14 @@ public struct SavedTabItem: Codable, Identifiable, Equatable, Sendable {
             self.title = tab.title
             self.kind = .diff(path: path, staged: staged)
             self.isPinned = tab.isPinned
+        case .compareFiles(let left, let right):
+            self.id = tab.id
+            self.title = tab.title
+            self.kind = .compareFiles(
+                leftPath: left.standardizedFileURL.path,
+                rightPath: right.standardizedFileURL.path
+            )
+            self.isPinned = tab.isPinned
         case .terminal(let session):
             self.id = tab.id
             self.title = tab.title
@@ -426,6 +435,16 @@ public struct SavedTabItem: Codable, Identifiable, Equatable, Sendable {
                 title: title,
                 fileURL: url,
                 kind: .diff(staged: staged),
+                isPinned: isPinned
+            )
+        case .compareFiles(let leftPath, let rightPath):
+            let leftURL = URL(fileURLWithPath: leftPath).standardizedFileURL
+            let rightURL = URL(fileURLWithPath: rightPath).standardizedFileURL
+            return MainTabItem(
+                id: id,
+                title: title,
+                fileURL: rightURL,
+                kind: .compareFiles(left: leftURL, right: rightURL),
                 isPinned: isPinned
             )
         case .terminal(let sessionID, let workingDirectoryPath, let initialCommand, let splitRoot):

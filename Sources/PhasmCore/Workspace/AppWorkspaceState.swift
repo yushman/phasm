@@ -9,6 +9,7 @@ public enum SidebarSection: String, Sendable, Equatable, Codable, CaseIterable {
 public enum MainTabKind: Sendable, Equatable {
     case file(line: Int? = nil, column: Int? = nil)
     case diff(staged: Bool)
+    case compareFiles(left: URL, right: URL)
     case projectTree
     case terminal(TerminalSession)
 }
@@ -56,6 +57,8 @@ public struct MainTabItem: Identifiable, Sendable, Equatable {
         case .diff:
             let name = fileURL?.lastPathComponent ?? "Diff"
             return "\(name) (Diff)"
+        case .compareFiles(let left, let right):
+            return "\(left.lastPathComponent) ↔ \(right.lastPathComponent)"
         case .projectTree:
             return "Files"
         case .terminal(let session):
@@ -66,7 +69,7 @@ public struct MainTabItem: Identifiable, Sendable, Equatable {
     public var isUnmodifiedClosable: Bool {
         guard !isDirty else { return false }
         switch kind {
-        case .file, .diff:
+        case .file, .diff, .compareFiles:
             return true
         case .terminal, .projectTree:
             return false
@@ -150,7 +153,7 @@ public struct MainTabGroup: Identifiable, Sendable, Equatable {
             return false
         }
         switch tab.kind {
-        case .file, .diff:
+        case .file, .diff, .compareFiles:
             return true
         case .terminal, .projectTree:
             return false
@@ -604,6 +607,55 @@ public struct WorkspaceContext: Identifiable, Sendable {
     }
 
     @discardableResult
+    public mutating func openCompareFiles(
+        left: URL,
+        right: URL,
+        inGroup groupID: UUID? = nil
+    ) -> MainTabItem {
+        let normalizedLeft = left.standardizedFileURL
+        let normalizedRight = right.standardizedFileURL
+        let leftPath = resolvedPath(for: normalizedLeft)
+        let rightPath = resolvedPath(for: normalizedRight)
+        resolvedPathCache[normalizedLeft] = leftPath
+        resolvedPathCache[normalizedRight] = rightPath
+        let targetGroupID = resolvedGroupID(groupID)
+        activeGroupID = targetGroupID
+
+        if let group = mainPaneRoot.group(for: targetGroupID),
+           let existing = group.tabs.first(where: { tab in
+               guard case .compareFiles(let existingLeft, let existingRight) = tab.kind else {
+                   return false
+               }
+               return resolvedPath(for: existingLeft) == leftPath
+                   && resolvedPath(for: existingRight) == rightPath
+           }) {
+            mainPaneRoot.selectTab(id: existing.id, in: targetGroupID)
+            return existing
+        }
+
+        let tab = MainTabItem(
+            fileURL: normalizedRight,
+            kind: .compareFiles(left: normalizedLeft, right: normalizedRight)
+        )
+        mainPaneRoot.openTab(tab, in: targetGroupID, tabLimit: tabLimit)
+        return tab
+    }
+
+    @discardableResult
+    public mutating func swapCompareFiles(tabID: UUID) -> MainTabItem? {
+        var updatedTab: MainTabItem?
+        let didUpdate = mainPaneRoot.updateTab(id: tabID) { item in
+            guard case .compareFiles(let left, let right) = item.kind else { return }
+            let nextKind: MainTabKind = .compareFiles(left: right, right: left)
+            item.kind = nextKind
+            item.fileURL = left
+            item.title = MainTabItem.defaultTitle(for: nextKind, fileURL: left)
+            updatedTab = item
+        }
+        return didUpdate ? updatedTab : nil
+    }
+
+    @discardableResult
     public mutating func openProjectTree(inGroup groupID: UUID? = nil) -> MainTabItem {
         let targetGroupID = resolvedGroupID(groupID)
         activeGroupID = targetGroupID
@@ -959,29 +1011,47 @@ public struct WorkspaceContext: Identifiable, Sendable {
 
         for group in mainPaneRoot.allTabGroups {
             for tab in group.tabs {
-                guard let tabPath = tab.resolvedFilePath else { continue }
                 switch tab.kind {
                 case .file, .diff:
-                    break
+                    guard let tabPath = tab.resolvedFilePath,
+                          let remapped = Self.remappedURL(itemPath: tabPath, fromOldPath: oldPath, to: normalizedNew) else {
+                        continue
+                    }
+                    mainPaneRoot.updateTab(id: tab.id) { item in
+                        item.fileURL = remapped
+                        switch item.kind {
+                        case .file:
+                            item.title = remapped.lastPathComponent
+                        case .diff:
+                            item.title = "\(remapped.lastPathComponent) (Diff)"
+                        case .compareFiles, .projectTree, .terminal:
+                            break
+                        }
+                    }
+                    resolvedPathCache[remapped] = remapped.resolvingSymlinksInPath().path
+                    updatedTabIDs.append(tab.id)
+                case .compareFiles(let left, let right):
+                    let remappedLeft = Self.remappedURL(itemPath: resolvedPath(for: left), fromOldPath: oldPath, to: normalizedNew)
+                    let remappedRight = Self.remappedURL(itemPath: resolvedPath(for: right), fromOldPath: oldPath, to: normalizedNew)
+                    guard remappedLeft != nil || remappedRight != nil else { continue }
+                    let nextLeft = remappedLeft ?? left
+                    let nextRight = remappedRight ?? right
+                    mainPaneRoot.updateTab(id: tab.id) { item in
+                        let nextKind: MainTabKind = .compareFiles(left: nextLeft, right: nextRight)
+                        item.kind = nextKind
+                        item.fileURL = nextRight
+                        item.title = MainTabItem.defaultTitle(for: nextKind, fileURL: nextRight)
+                    }
+                    if let remappedLeft {
+                        resolvedPathCache[remappedLeft] = remappedLeft.resolvingSymlinksInPath().path
+                    }
+                    if let remappedRight {
+                        resolvedPathCache[remappedRight] = remappedRight.resolvingSymlinksInPath().path
+                    }
+                    updatedTabIDs.append(tab.id)
                 case .projectTree, .terminal:
                     continue
                 }
-                guard let remapped = Self.remappedURL(itemPath: tabPath, fromOldPath: oldPath, to: normalizedNew) else {
-                    continue
-                }
-                mainPaneRoot.updateTab(id: tab.id) { item in
-                    item.fileURL = remapped
-                    switch item.kind {
-                    case .file:
-                        item.title = remapped.lastPathComponent
-                    case .diff:
-                        item.title = "\(remapped.lastPathComponent) (Diff)"
-                    case .projectTree, .terminal:
-                        break
-                    }
-                }
-                resolvedPathCache[remapped] = remapped.resolvingSymlinksInPath().path
-                updatedTabIDs.append(tab.id)
             }
         }
 
@@ -1007,15 +1077,19 @@ public struct WorkspaceContext: Identifiable, Sendable {
         var tabsToClose: [(groupID: UUID, tabID: UUID)] = []
         for group in mainPaneRoot.allTabGroups {
             for tab in group.tabs {
-                guard let tabPath = tab.resolvedFilePath else { continue }
                 switch tab.kind {
                 case .file, .diff:
-                    break
+                    guard let tabPath = tab.resolvedFilePath else { continue }
+                    if Self.matchesAnyPath(tabPath, targetPaths: targetPaths) {
+                        tabsToClose.append((group.id, tab.id))
+                    }
+                case .compareFiles(let left, let right):
+                    if Self.matchesAnyPath(resolvedPath(for: left), targetPaths: targetPaths)
+                        || Self.matchesAnyPath(resolvedPath(for: right), targetPaths: targetPaths) {
+                        tabsToClose.append((group.id, tab.id))
+                    }
                 case .projectTree, .terminal:
                     continue
-                }
-                if Self.matchesAnyPath(tabPath, targetPaths: targetPaths) {
-                    tabsToClose.append((group.id, tab.id))
                 }
             }
         }

@@ -11,6 +11,18 @@ struct DiffTerminalTarget: Equatable {
     let title: String
 }
 
+struct CachedDiffEntry {
+    let diff: GitFileDiff?
+    let isUntracked: Bool
+    let errorMessage: String?
+
+    init(diff: GitFileDiff?, isUntracked: Bool = false, errorMessage: String? = nil) {
+        self.diff = diff
+        self.isUntracked = isUntracked
+        self.errorMessage = errorMessage
+    }
+}
+
 @MainActor
 final class DiffContentView: NSView, PhasmThemeRefreshable {
     var onStageHunk: ((GitFileDiff, Int) -> Void)?
@@ -19,6 +31,7 @@ final class DiffContentView: NSView, PhasmThemeRefreshable {
     var onOpenFileAtLine: ((URL, Int) -> Void)?
     var onSelectPreviousFile: (() -> Void)?
     var onSelectNextFile: (() -> Void)?
+    var onSwapCompareFiles: (() -> Void)?
     var onAddReviewComment: ((InlineReviewComment) -> Void)?
     var onUpdateReviewComment: ((UUID, String) -> Void)?
     var onDeleteReviewComment: ((UUID) -> Void)?
@@ -88,6 +101,18 @@ final class DiffContentView: NSView, PhasmThemeRefreshable {
         cornerRadius: PhasmRadius.s,
         toolTip: "Next Change (F7)"
     )
+    private let swapButton = PhasmPillButton(
+        title: "Swap",
+        symbolName: "arrow.left.arrow.right",
+        lucideName: "arrow-left-right",
+        iconSize: 12,
+        symbolPointSize: 11,
+        fontSize: 11.5,
+        cornerRadius: PhasmRadius.s,
+        horizontalPadding: 8,
+        verticalPadding: 3,
+        toolTip: "Swap Left and Right Files"
+    )
     private let openFileButton = PhasmPillButton(
         title: "Open",
         symbolName: "arrow.up.right.square",
@@ -116,16 +141,21 @@ final class DiffContentView: NSView, PhasmThemeRefreshable {
     private var currentTabID: UUID?
     private var currentWorkspaceRootURL: URL?
     private var currentFileURL: URL?
+    private var currentCompareLeftURL: URL?
     private var currentFileName: String = ""
     private var currentDiff: GitFileDiff?
     private var currentStaged: Bool = false
     private var currentIsUntracked: Bool = false
+    private var currentIsLoaded: Bool = true
+    private var currentErrorMessage: String?
     private var canSelectPreviousFile: Bool = false
     private var canSelectNextFile: Bool = false
     private var currentFileComments: [InlineReviewComment] = []
     private var totalWorkspaceCommentCount: Int = 0
     private var availableTerminals: [DiffTerminalTarget] = []
     private var preferredTerminalTabID: UUID?
+
+    private var isCompareMode: Bool { currentCompareLeftURL != nil }
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -178,6 +208,10 @@ final class DiffContentView: NSView, PhasmThemeRefreshable {
         nextButton.target = self
         nextButton.action = #selector(nextTapped)
 
+        swapButton.target = self
+        swapButton.action = #selector(swapTapped)
+        swapButton.isHidden = true
+
         openFileButton.target = self
         openFileButton.action = #selector(openFileTapped)
 
@@ -195,6 +229,7 @@ final class DiffContentView: NSView, PhasmThemeRefreshable {
             hunkIndicatorLabel,
             prevButton,
             nextButton,
+            swapButton,
             openFileButton,
             modeControl,
         ])
@@ -341,6 +376,9 @@ final class DiffContentView: NSView, PhasmThemeRefreshable {
         diff: GitFileDiff?,
         staged: Bool,
         isUntracked: Bool,
+        compareLeftURL: URL? = nil,
+        isLoaded: Bool = true,
+        errorMessage: String? = nil,
         canSelectPreviousFile: Bool = false,
         canSelectNextFile: Bool = false,
         fileReviewComments: [InlineReviewComment],
@@ -349,22 +387,29 @@ final class DiffContentView: NSView, PhasmThemeRefreshable {
         preferredTerminalTabID: UUID?
     ) {
         let isNewTab = currentTabID != tabID
-        let isNewFile = currentFileURL != fileURL || currentStaged != staged
+        let isNewFile = currentFileURL != fileURL
+            || currentCompareLeftURL != compareLeftURL
+            || currentStaged != staged
         let needsRerender = isNewTab
             || currentWorkspaceRootURL != workspaceRootURL
             || isNewFile
             || currentFileName != fileName
             || currentDiff != diff
             || currentIsUntracked != isUntracked
+            || currentIsLoaded != isLoaded
+            || currentErrorMessage != errorMessage
             || currentFileComments != fileReviewComments
 
         currentTabID = tabID
         currentWorkspaceRootURL = workspaceRootURL
         currentFileURL = fileURL
+        currentCompareLeftURL = compareLeftURL
         currentFileName = fileName
         currentDiff = diff
         currentStaged = staged
         currentIsUntracked = isUntracked
+        currentIsLoaded = isLoaded
+        currentErrorMessage = errorMessage
         self.canSelectPreviousFile = canSelectPreviousFile
         self.canSelectNextFile = canSelectNextFile
         currentFileComments = fileReviewComments
@@ -376,8 +421,15 @@ final class DiffContentView: NSView, PhasmThemeRefreshable {
             selectedHunkIndex = 0
         }
 
-        prevFileButton.isEnabled = canSelectPreviousFile
-        nextFileButton.isEnabled = canSelectNextFile
+        let compareMode = isCompareMode
+        prevFileButton.isHidden = compareMode
+        nextFileButton.isHidden = compareMode
+        fileNavSeparator.isHidden = compareMode
+        swapButton.isHidden = !compareMode
+        openFileButton.toolTip = compareMode ? "Open Both Files at Selected Hunk" : "Open File at Selected Hunk"
+
+        prevFileButton.isEnabled = !compareMode && canSelectPreviousFile
+        nextFileButton.isEnabled = !compareMode && canSelectNextFile
         updateReviewBar()
         if needsRerender {
             renderCurrentDiff(preserveComposers: !(isNewTab || isNewFile))
@@ -427,14 +479,39 @@ final class DiffContentView: NSView, PhasmThemeRefreshable {
             savedEditCommentDraft = nil
         }
 
-        let modeTitle = currentStaged ? "Staged" : (currentIsUntracked ? "Untracked" : "Unstaged")
-        headerLabel.stringValue = "\(currentFileName) — \(modeTitle)"
+        let compareLeftURL = currentCompareLeftURL
+        let compareMode = compareLeftURL != nil
+        if let leftURL = compareLeftURL, let rightURL = currentFileURL {
+            let leftDisplay = FileTreeOperations.formatCopyPath(
+                leftURL,
+                style: .relativePath,
+                rootURL: currentWorkspaceRootURL
+            )
+            let rightDisplay = FileTreeOperations.formatCopyPath(
+                rightURL,
+                style: .relativePath,
+                rootURL: currentWorkspaceRootURL
+            )
+            headerLabel.stringValue = "\(leftDisplay) ↔ \(rightDisplay)"
+        } else {
+            let modeTitle = currentStaged ? "Staged" : (currentIsUntracked ? "Untracked" : "Unstaged")
+            headerLabel.stringValue = "\(currentFileName) — \(modeTitle)"
+        }
 
         let hunks = currentDiff?.hunks ?? []
         guard let diff = currentDiff, !hunks.isEmpty else {
             clearRenderedCards()
             selectedHunkIndex = 0
-            if currentFileComments.isEmpty {
+            if let errorMessage = currentErrorMessage {
+                emptyLabel.stringValue = errorMessage
+            } else if currentDiff?.isBinary == true {
+                emptyLabel.stringValue = "Binary files differ"
+            } else if compareMode {
+                emptyLabel.stringValue = currentIsLoaded ? "Files are identical" : "Comparing files..."
+            } else {
+                emptyLabel.stringValue = "No diff hunks"
+            }
+            if compareMode || currentFileComments.isEmpty {
                 emptyLabel.isHidden = false
             } else {
                 emptyLabel.isHidden = true
@@ -510,16 +587,18 @@ final class DiffContentView: NSView, PhasmThemeRefreshable {
             self.applyRenderedDiff(
                 diff: diff,
                 fileURL: fileURL,
+                leftFileURL: compareLeftURL,
                 workspaceRootURL: workspaceRootURL,
                 relativePath: relativePath,
                 staged: staged,
                 isUntracked: isUntracked,
+                isReadOnlyCompare: compareMode,
                 viewMode: viewMode,
-                fileComments: fileComments,
+                fileComments: compareMode ? [] : fileComments,
                 sideBySideRowsByHunk: sideBySideRowsByHunk,
                 tokenStreamsByHunk: tokenStreamsByHunk,
-                savedNewCommentDraft: savedNewCommentDraft,
-                savedEditCommentDraft: savedEditCommentDraft
+                savedNewCommentDraft: compareMode ? nil : savedNewCommentDraft,
+                savedEditCommentDraft: compareMode ? nil : savedEditCommentDraft
             )
         }
     }
@@ -527,10 +606,12 @@ final class DiffContentView: NSView, PhasmThemeRefreshable {
     private func applyRenderedDiff(
         diff: GitFileDiff,
         fileURL: URL,
+        leftFileURL: URL?,
         workspaceRootURL: URL?,
         relativePath: String,
         staged: Bool,
         isUntracked: Bool,
+        isReadOnlyCompare: Bool,
         viewMode: DiffViewMode,
         fileComments: [InlineReviewComment],
         sideBySideRowsByHunk: [[GitSideBySideRow]],
@@ -566,9 +647,11 @@ final class DiffContentView: NSView, PhasmThemeRefreshable {
             let card = DiffHunkCardView(
                 hunk: hunk,
                 fileURL: fileURL,
+                leftFileURL: leftFileURL,
                 workspaceRootURL: workspaceRootURL,
                 staged: staged,
                 isUntracked: isUntracked,
+                isReadOnlyCompare: isReadOnlyCompare,
                 viewMode: viewMode,
                 sideBySideRows: sideBySideRows,
                 tokenStreams: tokenStreams,
@@ -708,7 +791,7 @@ final class DiffContentView: NSView, PhasmThemeRefreshable {
     }
 
     private func updateReviewBar() {
-        let hasComments = totalWorkspaceCommentCount > 0
+        let hasComments = !isCompareMode && totalWorkspaceCommentCount > 0
         reviewBar.isHidden = !hasComments
         reviewBarSeparator.isHidden = !hasComments
         reviewBarHeightConstraint?.constant = hasComments ? 32 : 0
@@ -764,15 +847,24 @@ final class DiffContentView: NSView, PhasmThemeRefreshable {
         selectNextHunk()
     }
 
+    @objc private func swapTapped() {
+        onSwapCompareFiles?()
+    }
+
     @objc private func openFileTapped() {
-        guard let url = currentFileURL else { return }
-        let targetLine: Int
-        if let hunks = currentDiff?.hunks, hunks.indices.contains(selectedHunkIndex) {
-            targetLine = max(1, hunks[selectedHunkIndex].newStart)
-        } else {
-            targetLine = 1
+        guard let rightURL = currentFileURL else { return }
+        let selectedHunk: GitDiffHunk? = {
+            guard let hunks = currentDiff?.hunks, hunks.indices.contains(selectedHunkIndex) else {
+                return nil
+            }
+            return hunks[selectedHunkIndex]
+        }()
+        if let leftURL = currentCompareLeftURL {
+            let leftTargetLine = selectedHunk.map { max(1, $0.oldStart) } ?? 1
+            onOpenFileAtLine?(leftURL, leftTargetLine)
         }
-        onOpenFileAtLine?(url, targetLine)
+        let rightTargetLine = selectedHunk.map { max(1, $0.newStart) } ?? 1
+        onOpenFileAtLine?(rightURL, rightTargetLine)
     }
 }
 
@@ -889,9 +981,11 @@ private final class DiffHunkCardView: NSView, PhasmThemeRefreshable {
 
     private let hunk: GitDiffHunk
     private let fileURL: URL
+    private let leftFileURL: URL?
     private let workspaceRootURL: URL?
     private let staged: Bool
     private let isUntracked: Bool
+    private let isReadOnlyCompare: Bool
     private let viewMode: DiffViewMode
     private let sideBySideRows: [GitSideBySideRow]
     private let tokenStreams: DiffHunkTokenStreams?
@@ -925,9 +1019,11 @@ private final class DiffHunkCardView: NSView, PhasmThemeRefreshable {
     init(
         hunk: GitDiffHunk,
         fileURL: URL,
+        leftFileURL: URL? = nil,
         workspaceRootURL: URL?,
         staged: Bool,
         isUntracked: Bool,
+        isReadOnlyCompare: Bool = false,
         viewMode: DiffViewMode,
         sideBySideRows: [GitSideBySideRow],
         tokenStreams: DiffHunkTokenStreams?,
@@ -947,9 +1043,11 @@ private final class DiffHunkCardView: NSView, PhasmThemeRefreshable {
     ) {
         self.hunk = hunk
         self.fileURL = fileURL
+        self.leftFileURL = leftFileURL
         self.workspaceRootURL = workspaceRootURL
         self.staged = staged
         self.isUntracked = isUntracked
+        self.isReadOnlyCompare = isReadOnlyCompare
         self.viewMode = viewMode
         self.sideBySideRows = sideBySideRows
         self.tokenStreams = tokenStreams
@@ -986,7 +1084,7 @@ private final class DiffHunkCardView: NSView, PhasmThemeRefreshable {
         var trailingAnchorTarget = headerBar.trailingAnchor
         var trailingSpacing: CGFloat = -8
 
-        if !isUntracked {
+        if !isReadOnlyCompare && !isUntracked {
             if staged {
                 let unstageButton = PhasmPillButton(
                     title: "Unstage Hunk",
@@ -1038,23 +1136,25 @@ private final class DiffHunkCardView: NSView, PhasmThemeRefreshable {
             }
         }
 
-        let commentButton = PhasmPillButton(
-            title: "Comment",
-            fontSize: 11,
-            cornerRadius: PhasmRadius.s,
-            horizontalPadding: 8,
-            verticalPadding: 2,
-            toolTip: "Add Review Comment on Selected Lines or Hunk"
-        )
-        commentButton.target = self
-        commentButton.action = #selector(commentTapped)
-        headerBar.addSubview(commentButton)
-        NSLayoutConstraint.activate([
-            commentButton.trailingAnchor.constraint(equalTo: trailingAnchorTarget, constant: trailingSpacing),
-            commentButton.centerYAnchor.constraint(equalTo: headerBar.centerYAnchor),
-        ])
-        trailingAnchorTarget = commentButton.leadingAnchor
-        trailingSpacing = -6
+        if !isReadOnlyCompare {
+            let commentButton = PhasmPillButton(
+                title: "Comment",
+                fontSize: 11,
+                cornerRadius: PhasmRadius.s,
+                horizontalPadding: 8,
+                verticalPadding: 2,
+                toolTip: "Add Review Comment on Selected Lines or Hunk"
+            )
+            commentButton.target = self
+            commentButton.action = #selector(commentTapped)
+            headerBar.addSubview(commentButton)
+            NSLayoutConstraint.activate([
+                commentButton.trailingAnchor.constraint(equalTo: trailingAnchorTarget, constant: trailingSpacing),
+                commentButton.centerYAnchor.constraint(equalTo: headerBar.centerYAnchor),
+            ])
+            trailingAnchorTarget = commentButton.leadingAnchor
+            trailingSpacing = -6
+        }
 
         let bodyView = makeBodyView()
 
@@ -1759,13 +1859,15 @@ private final class DiffHunkCardView: NSView, PhasmThemeRefreshable {
         sendItem.submenu = sendSubmenu
         menu.addItem(sendItem)
 
-        let addCommentItem = NSMenuItem(
-            title: "Add Review Comment...",
-            action: #selector(contextAddComment),
-            keyEquivalent: ""
-        )
-        addCommentItem.target = self
-        menu.addItem(addCommentItem)
+        if !isReadOnlyCompare {
+            let addCommentItem = NSMenuItem(
+                title: "Add Review Comment...",
+                action: #selector(contextAddComment),
+                keyEquivalent: ""
+            )
+            addCommentItem.target = self
+            menu.addItem(addCommentItem)
+        }
 
         menu.addItem(.separator())
 
@@ -1796,7 +1898,7 @@ private final class DiffHunkCardView: NSView, PhasmThemeRefreshable {
         openFileItem.target = self
         menu.addItem(openFileItem)
 
-        if !isUntracked {
+        if !isReadOnlyCompare && !isUntracked {
             menu.addItem(.separator())
             if staged {
                 let unstageItem = NSMenuItem(
@@ -1839,10 +1941,20 @@ private final class DiffHunkCardView: NSView, PhasmThemeRefreshable {
         return menu
     }
 
+    private func targetFileURL(for codeView: DiffCodeTextView?) -> URL {
+        if isReadOnlyCompare,
+           viewMode == .sideBySide,
+           codeView === leftCodeView,
+           let leftFileURL {
+            return leftFileURL
+        }
+        return fileURL
+    }
+
     private func formattedReference(for codeView: DiffCodeTextView?) -> String {
         let target = resolveCommentTarget(preferredCodeView: codeView)
         return InlineReviewFormatter.formatEditorReference(
-            fileURL: fileURL,
+            fileURL: targetFileURL(for: codeView),
             workspaceRoot: workspaceRootURL,
             lineRange: target.startLine...target.endLine
         )
@@ -1868,7 +1980,7 @@ private final class DiffHunkCardView: NSView, PhasmThemeRefreshable {
 
     @objc private func contextOpenFileAtLine() {
         let target = resolveCommentTarget(preferredCodeView: contextMenuCodeView)
-        onOpenFileAtLine(fileURL, target.startLine)
+        onOpenFileAtLine(targetFileURL(for: contextMenuCodeView), target.startLine)
     }
 
     @objc private func stageTapped() {

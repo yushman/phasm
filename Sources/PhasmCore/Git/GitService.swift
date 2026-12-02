@@ -74,6 +74,39 @@ public actor GitService {
         return result.stdout
     }
 
+    public func diffFiles(
+        left: URL,
+        right: URL,
+        in workingDirectory: URL? = nil
+    ) async throws -> String {
+        let leftURL = left.standardizedFileURL
+        let rightURL = right.standardizedFileURL
+        let fm = FileManager.default
+        for url in [leftURL, rightURL] {
+            var isDirectory: ObjCBool = false
+            guard fm.fileExists(atPath: url.path, isDirectory: &isDirectory) else {
+                throw GitServiceError.invalidOutput("File not found: \(url.lastPathComponent)")
+            }
+            guard !isDirectory.boolValue else {
+                throw GitServiceError.invalidOutput("Cannot compare directory: \(url.lastPathComponent)")
+            }
+            guard fm.isReadableFile(atPath: url.path) else {
+                throw GitServiceError.invalidOutput("File is not readable: \(url.lastPathComponent)")
+            }
+        }
+        let candidateDir = (workingDirectory ?? leftURL.deletingLastPathComponent()).standardizedFileURL
+        var isDir: ObjCBool = false
+        let cwd = fm.fileExists(atPath: candidateDir.path, isDirectory: &isDir) && isDir.boolValue
+            ? candidateDir
+            : fm.temporaryDirectory
+        let result = try await runGit(
+            ["diff", "--no-index", "--no-color", "--", leftURL.path, rightURL.path],
+            in: cwd,
+            acceptedExitCodes: [0, 1]
+        )
+        return result.stdout
+    }
+
     public func diffAgainstHead(in repoURL: URL, path: String) async -> String? {
         guard let result = try? await runGit(["diff", "--no-color", "HEAD", "--", path], in: repoURL) else {
             return nil

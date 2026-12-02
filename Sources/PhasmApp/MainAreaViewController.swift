@@ -22,6 +22,7 @@ final class MainAreaViewController: NSViewController {
     var onQuickOpen: (() -> Void)?
 
     var onOpenFile: ((URL) -> Void)?
+    var onCompareFiles: ((URL, URL) -> Void)?
     var onOpenInTerminal: ((URL) -> Void)?
     var onWillMutateFileTreePaths: (([URL]) -> Void)?
     var onDidRenameFileTreeItem: ((URL, URL) -> Void)?
@@ -46,6 +47,7 @@ final class MainAreaViewController: NSViewController {
     var onRevertHunk: ((GitFileDiff, Int) -> Void)?
     var onOpenFileAtLine: ((URL, Int) -> Void)?
     var onNavigateDiffFile: ((UUID, Int) -> Void)?
+    var onSwapCompareFiles: ((UUID) -> Void)?
     var onAddReviewComment: ((InlineReviewComment) -> Void)?
     var onUpdateReviewComment: ((UUID, String) -> Void)?
     var onDeleteReviewComment: ((UUID) -> Void)?
@@ -187,7 +189,7 @@ final class MainAreaViewController: NSViewController {
         configs: [UUID: PhasmConfig],
         agents: [AgentPreset],
         gitStatuses: [UUID: GitRepositoryStatus],
-        diffCache: [UUID: (diff: GitFileDiff?, isUntracked: Bool)],
+        diffCache: [UUID: CachedDiffEntry],
         terminalEnvProvider: ((WorkspaceContext, TerminalSession) -> [String: String])? = nil,
         fileContentProvider: (WorkspaceContext, MainTabItem) -> String?
     ) {
@@ -308,10 +310,38 @@ final class MainAreaViewController: NSViewController {
                         diff: cached?.diff,
                         staged: staged,
                         isUntracked: cached?.isUntracked ?? false,
+                        isLoaded: cached != nil,
+                        errorMessage: cached?.errorMessage,
                         canSelectPreviousFile: neighbors?.previous != nil,
                         canSelectNextFile: neighbors?.next != nil,
                         fileReviewComments: workspace.reviewComments(for: fileURL),
                         totalWorkspaceReviewCommentCount: workspace.reviewComments.count,
+                        availableTerminals: terminalTargets,
+                        preferredTerminalTabID: workspace.preferredTerminalTabID()
+                    )
+                    contentViewsByTabID[tab.id] = diffView
+
+                case .compareFiles(let leftURL, let rightURL):
+                    let diffView = ensureDiffView(for: tab.id)
+                    let cached = diffCache[tab.id]
+                    let terminalTargets = workspace.terminalTabs().map {
+                        DiffTerminalTarget(tabID: $0.id, title: $0.title)
+                    }
+                    diffView.update(
+                        tabID: tab.id,
+                        workspaceRootURL: workspace.rootURL,
+                        fileURL: rightURL,
+                        fileName: rightURL.lastPathComponent,
+                        diff: cached?.diff,
+                        staged: false,
+                        isUntracked: false,
+                        compareLeftURL: leftURL,
+                        isLoaded: cached != nil,
+                        errorMessage: cached?.errorMessage,
+                        canSelectPreviousFile: false,
+                        canSelectNextFile: false,
+                        fileReviewComments: [],
+                        totalWorkspaceReviewCommentCount: 0,
                         availableTerminals: terminalTargets,
                         preferredTerminalTabID: workspace.preferredTerminalTabID()
                     )
@@ -502,18 +532,27 @@ final class MainAreaViewController: NSViewController {
         terminalViews[tabID]?.pasteText(text) ?? false
     }
 
+    private static func isDiffKind(_ kind: MainTabKind) -> Bool {
+        switch kind {
+        case .diff, .compareFiles:
+            return true
+        case .file, .projectTree, .terminal:
+            return false
+        }
+    }
+
     func isShowingDiff(in workspace: WorkspaceContext) -> Bool {
-        guard let activeTab = workspace.activeTab, case .diff = activeTab.kind else { return false }
-        return true
+        guard let activeTab = workspace.activeTab else { return false }
+        return Self.isDiffKind(activeTab.kind)
     }
 
     func selectNextDiffHunk(in workspace: WorkspaceContext) {
-        guard let activeTab = workspace.activeTab, case .diff = activeTab.kind else { return }
+        guard let activeTab = workspace.activeTab, Self.isDiffKind(activeTab.kind) else { return }
         diffViews[activeTab.id]?.selectNextHunk()
     }
 
     func selectPreviousDiffHunk(in workspace: WorkspaceContext) {
-        guard let activeTab = workspace.activeTab, case .diff = activeTab.kind else { return }
+        guard let activeTab = workspace.activeTab, Self.isDiffKind(activeTab.kind) else { return }
         diffViews[activeTab.id]?.selectPreviousHunk()
     }
 
@@ -652,6 +691,9 @@ final class MainAreaViewController: NSViewController {
         controller.onOpenFile = { [weak self] url in
             self?.onOpenFile?(url)
         }
+        controller.onCompareFiles = { [weak self] leftURL, rightURL in
+            self?.onCompareFiles?(leftURL, rightURL)
+        }
         controller.onOpenInTerminal = { [weak self] url in
             self?.onOpenInTerminal?(url)
         }
@@ -745,6 +787,9 @@ final class MainAreaViewController: NSViewController {
         }
         diffView.onSelectNextFile = { [weak self] in
             self?.onNavigateDiffFile?(tabID, 1)
+        }
+        diffView.onSwapCompareFiles = { [weak self] in
+            self?.onSwapCompareFiles?(tabID)
         }
         diffView.onAddReviewComment = { [weak self] comment in
             self?.onAddReviewComment?(comment)
@@ -894,6 +939,7 @@ final class MainTabGroupViewController: NSViewController {
             case projectTree
             case file(URL?)
             case diff(staged: Bool)
+            case compareFiles
             case terminal(activity: TerminalActivityState)
         }
 
@@ -1171,6 +1217,9 @@ final class MainTabGroupViewController: NSViewController {
             case .diff(let staged):
                 isAgentBadge = false
                 kindTag = .diff(staged: staged)
+            case .compareFiles:
+                isAgentBadge = false
+                kindTag = .compareFiles
             case .projectTree:
                 isAgentBadge = false
                 kindTag = .projectTree
@@ -1452,7 +1501,7 @@ final class MainTabGroupViewController: NSViewController {
         switch tab.kind {
         case .file, .diff:
             return tab.fileURL
-        case .projectTree, .terminal:
+        case .compareFiles, .projectTree, .terminal:
             return nil
         }
     }
@@ -2012,6 +2061,9 @@ private final class MainTabPillView: NSControl, NSDraggingSource, PhasmThemeRefr
         case .diff:
             kindIcon.image = PhasmIcons.lucide("git-branch", size: 13, fallbackSymbol: "arrow.triangle.branch")
             kindIcon.contentTintColor = PhasmColors.gitModified
+        case .compareFiles:
+            kindIcon.image = PhasmIcons.lucide("arrow-left-right", size: 13, fallbackSymbol: "arrow.left.arrow.right")
+            kindIcon.contentTintColor = PhasmColors.accentBlue
         case .terminal(let session):
             kindIcon.image = PhasmIcons.lucide("terminal", size: 13, fallbackSymbol: "terminal")
             switch session.activity {

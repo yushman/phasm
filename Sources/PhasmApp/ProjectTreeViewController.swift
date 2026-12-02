@@ -4,6 +4,7 @@ import PhasmCore
 @MainActor
 final class ProjectTreeViewController: NSViewController {
     var onOpenFile: ((URL) -> Void)?
+    var onCompareFiles: ((URL, URL) -> Void)?
     var onOpenInTerminal: ((URL) -> Void)?
     var onWillMutatePaths: (([URL]) -> Void)?
     var onDidRenameItem: ((URL, URL) -> Void)?
@@ -1422,6 +1423,17 @@ extension ProjectTreeViewController: NSMenuDelegate {
         if hasTargets {
             menu.addItem(.separator())
 
+            if targets.count == 2 && targets.allSatisfy({ !$0.node.isDirectory }) {
+                let compareItem = NSMenuItem(
+                    title: "Compare Files",
+                    action: #selector(contextCompareFiles),
+                    keyEquivalent: ""
+                )
+                compareItem.target = self
+                menu.addItem(compareItem)
+                menu.addItem(.separator())
+            }
+
             if isSingleTarget {
                 let f6Key = String(UnicodeScalar(NSF6FunctionKey)!)
                 let renameItem = NSMenuItem(title: "Rename...", action: #selector(contextRename), keyEquivalent: f6Key)
@@ -1544,6 +1556,12 @@ extension ProjectTreeViewController: NSMenuDelegate {
 
         sendItem.submenu = submenu
         return sendItem
+    }
+
+    @objc private func contextCompareFiles() {
+        let targets = activeContextNodes
+        guard targets.count == 2, targets.allSatisfy({ !$0.node.isDirectory }) else { return }
+        onCompareFiles?(targets[0].node.url, targets[1].node.url)
     }
 
     @objc private func contextSendToTerminal(_ sender: NSMenuItem) {

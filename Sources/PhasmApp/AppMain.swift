@@ -2002,7 +2002,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     private var gitGutterGenerations: [UUID: UInt64] = [:]
     private var configLoadGenerations: [UUID: UInt64] = [:]
     private var configs: [UUID: PhasmConfig] = [:]
-    private var diffCache: [UUID: (diff: GitFileDiff?, isUntracked: Bool)] = [:]
+    private var diffCache: [UUID: CachedDiffEntry] = [:]
     private var formattingTabIDs: Set<UUID> = []
     private var pendingSaveTabIDs: Set<UUID> = []
     private var temporaryHookSettingsURLs: [URL] = []
@@ -3669,7 +3669,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         switch sourceTab.kind {
         case .file, .diff:
             break
-        case .projectTree, .terminal:
+        case .compareFiles, .projectTree, .terminal:
             return
         }
 
@@ -4240,7 +4240,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             self.syncUI()
             if let tab = self.appState.activeWorkspace?.mainPaneRoot.tab(withID: tabID) {
                 switch tab.kind {
-                case .diff:
+                case .diff, .compareFiles:
                     self.loadDiff(for: tab, in: wsID)
                 case .terminal:
                     self.mainAreaController.focusActiveTerminal(in: self.appState.activeWorkspace!)
@@ -4304,6 +4304,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         }
         mainAreaController.onOpenFile = { [weak self] url in
             self?.openFileAndFocusEditor(url)
+        }
+        mainAreaController.onCompareFiles = { [weak self] leftURL, rightURL in
+            self?.openCompareFiles(left: leftURL, right: rightURL)
         }
         mainAreaController.onOpenInTerminal = { [weak self] directoryURL in
             self?.addTerminalSession(workingDirectory: directoryURL)
@@ -4395,6 +4398,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         }
         mainAreaController.onNavigateDiffFile = { [weak self] tabID, delta in
             self?.navigateDiffFile(tabID: tabID, delta: delta)
+        }
+        mainAreaController.onSwapCompareFiles = { [weak self] tabID in
+            self?.swapCompareFiles(tabID: tabID)
         }
         mainAreaController.onAddReviewComment = { [weak self] comment in
             self?.appState.updateActiveWorkspace { context in
@@ -4588,7 +4594,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                         return
                     }
                 }
-            case .diff, .projectTree:
+            case .diff, .compareFiles, .projectTree:
                 break
             }
         }
@@ -4643,7 +4649,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 if let fileURL = tab.fileURL, !ScratchFileStore.isScratchFile(fileURL), tab.isDirty {
                     dirtyNonScratchTabs.append((workspace.id, tab.id, fileURL, tab.title))
                 }
-            case .diff, .projectTree:
+            case .diff, .compareFiles, .projectTree:
                 break
             }
         }
@@ -5254,8 +5260,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     private func refreshOpenDiffTabs(in workspace: WorkspaceContext) {
         for group in workspace.mainPaneRoot.allTabGroups {
             for tab in group.tabs {
-                if case .diff = tab.kind {
+                switch tab.kind {
+                case .diff, .compareFiles:
                     loadDiff(for: tab, in: workspace.id)
+                case .file, .projectTree, .terminal:
+                    break
                 }
             }
         }
@@ -5347,40 +5356,103 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         }
     }
 
-    private func loadDiff(for tab: MainTabItem, in workspaceID: UUID) {
-        guard let workspace = appState.workspaces.first(where: { $0.id == workspaceID }),
-              case .diff(let staged) = tab.kind,
-              let fileURL = tab.fileURL,
-              let relPath = relativePath(for: fileURL, rootURL: workspace.rootURL)
-        else { return }
+    private func openCompareFiles(left: URL, right: URL) {
+        guard let wsID = appState.activeWorkspaceID else { return }
+        var createdTab: MainTabItem?
+        appState.updateActiveWorkspace { context in
+            createdTab = context.openCompareFiles(left: left, right: right)
+        }
+        syncUI()
+        if let createdTab {
+            loadDiff(for: createdTab, in: wsID)
+        }
+    }
 
-        let isUntracked = !staged && (gitStatuses[workspaceID]?.entries.first { $0.path == relPath }?.isUntracked ?? false)
+    private func swapCompareFiles(tabID: UUID) {
+        guard let wsIndex = appState.workspaces.firstIndex(where: { $0.mainPaneRoot.tab(withID: tabID) != nil }) else {
+            return
+        }
+        let wsID = appState.workspaces[wsIndex].id
+        guard let updatedTab = appState.workspaces[wsIndex].swapCompareFiles(tabID: tabID) else {
+            return
+        }
+        diffCache.removeValue(forKey: tabID)
+        syncUI()
+        loadDiff(for: updatedTab, in: wsID)
+    }
+
+    private func loadDiff(for tab: MainTabItem, in workspaceID: UUID) {
+        guard let workspace = appState.workspaces.first(where: { $0.id == workspaceID }) else {
+            return
+        }
+
         let service = gitService
         let tabID = tab.id
         let rootURL = workspace.rootURL
-        let generation = (diffLoadGenerations[tabID] ?? 0) &+ 1
-        diffLoadGenerations[tabID] = generation
 
-        Task { [weak self] in
-            let parsed: GitFileDiff? = await Task.detached(priority: .userInitiated) {
-                do {
-                    let rawDiff: String
-                    if isUntracked {
-                        rawDiff = try await service.untrackedDiff(in: rootURL, path: relPath)
-                    } else {
-                        rawDiff = try await service.diff(in: rootURL, path: relPath, staged: staged)
-                    }
-                    return GitDiffParser.parseSingle(rawDiff)
-                } catch {
-                    return nil
-                }
-            }.value
-            guard let self,
-                  self.diffLoadGenerations[tabID] == generation,
-                  self.appState.workspaces.first(where: { $0.id == workspaceID })?.mainPaneRoot.tab(withID: tabID) != nil
+        switch tab.kind {
+        case .diff(let staged):
+            guard let fileURL = tab.fileURL,
+                  let relPath = relativePath(for: fileURL, rootURL: rootURL)
             else { return }
-            self.diffCache[tabID] = (parsed, isUntracked)
-            self.syncUI()
+
+            let isUntracked = !staged && (gitStatuses[workspaceID]?.entries.first { $0.path == relPath }?.isUntracked ?? false)
+            let generation = (diffLoadGenerations[tabID] ?? 0) &+ 1
+            diffLoadGenerations[tabID] = generation
+
+            Task { [weak self] in
+                let parsed: GitFileDiff? = await Task.detached(priority: .userInitiated) {
+                    do {
+                        let rawDiff: String
+                        if isUntracked {
+                            rawDiff = try await service.untrackedDiff(in: rootURL, path: relPath)
+                        } else {
+                            rawDiff = try await service.diff(in: rootURL, path: relPath, staged: staged)
+                        }
+                        return GitDiffParser.parseSingle(rawDiff)
+                    } catch {
+                        return nil
+                    }
+                }.value
+                guard let self,
+                      self.diffLoadGenerations[tabID] == generation,
+                      self.appState.workspaces.first(where: { $0.id == workspaceID })?.mainPaneRoot.tab(withID: tabID) != nil
+                else { return }
+                self.diffCache[tabID] = CachedDiffEntry(diff: parsed, isUntracked: isUntracked)
+                self.syncUI()
+            }
+
+        case .compareFiles(let leftURL, let rightURL):
+            let generation = (diffLoadGenerations[tabID] ?? 0) &+ 1
+            diffLoadGenerations[tabID] = generation
+
+            Task { [weak self] in
+                let entry: CachedDiffEntry = await Task.detached(priority: .userInitiated) {
+                    do {
+                        let rawDiff = try await service.diffFiles(
+                            left: leftURL,
+                            right: rightURL,
+                            in: rootURL
+                        )
+                        let parsed = GitDiffParser.parseSingle(rawDiff)
+                        return CachedDiffEntry(diff: parsed)
+                    } catch {
+                        return CachedDiffEntry(
+                            diff: nil,
+                            errorMessage: "Unable to compare files: \(error.localizedDescription)"
+                        )
+                    }
+                }.value
+                guard let self,
+                      self.diffLoadGenerations[tabID] == generation,
+                      self.appState.workspaces.first(where: { $0.id == workspaceID })?.mainPaneRoot.tab(withID: tabID) != nil
+                else { return }
+                self.diffCache[tabID] = entry
+                self.syncUI()
+            }
+
+        case .file, .projectTree, .terminal:
+            return
         }
     }
 

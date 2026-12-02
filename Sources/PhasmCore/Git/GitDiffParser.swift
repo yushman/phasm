@@ -211,6 +211,13 @@ public struct GitFileDiff: Sendable, Equatable {
         self.hunks = hunks
     }
 
+    public var isBinary: Bool {
+        headerLines.contains { line in
+            (line.hasPrefix("Binary files ") && line.hasSuffix(" differ"))
+                || line == "GIT binary patch"
+        }
+    }
+
     public var firstLineContent: String? {
         for hunk in hunks {
             if let newFirst = hunk.lines.first(where: { $0.newLineNumber == 1 }) {
