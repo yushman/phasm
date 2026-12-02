@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.4.16] - 2026-12-03
+
+### Added
+- Bundled offline Phasm Cookbook inside the app with ranked section search in Command Palette (`⌘⇧P`, or `?` prefix for Cookbook-only results), a native themed read-only Cookbook reader with anchor scrolling and internal `.md` link navigation, and **Help → Phasm Cookbook**.
+- Git History for File, inline Git Blame popover (`⌥⌘B`), and multi-file staging in the Git panel.
+
 ## [0.4.15] - 2026-12-02
 
 ### Added
