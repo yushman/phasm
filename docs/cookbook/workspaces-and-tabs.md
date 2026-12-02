@@ -32,6 +32,14 @@ You can also split inside a single Ghostty terminal tab itself:
 
 Drag any tab to reorder it within its tab bar or drop it onto another split pane to move it between panes.
 
+### Tab Context Menu
+
+Right-click any tab in the main area for quick actions:
+
+- **Close**, **Close Other Tabs**, **Close All Tabs**, and **Close Unmodified Tabs**
+- **Copy Path**, **Copy Relative Path**, and **Reveal in Finder** (for file and diff tabs)
+- **Split Right** and **Split Down** (moves the clicked tab into a new split pane)
+
 ## Automatic LRU Tab Cleanup
 
 To prevent dozens of agent-opened or briefly inspected files from cluttering your tab bar, Phasm automatically evicts least-recently-used tabs per pane when the tab count exceeds `tab_limit` (default: `10`).
@@ -46,13 +54,11 @@ Configure `tab_limit` in **Settings** (`⌘,`) → **General** or in `config.tom
 tab_limit = 12
 ```
 
-## Restoring Terminals on Relaunch
+## Terminals, Font & Updates
 
-By default, Phasm restores open file, diff, and project tree tabs when reopening the app or switching projects, while starting with fresh terminals. To automatically re-launch open terminal tabs (including split panes, last working directory, and initial command), enable **Restore terminals on relaunch** in **Settings** (`⌘,`) → **General & Editor** or set in `config.toml`:
-
-```toml
-restore_terminals = true
-```
+- **Restore terminals on relaunch** — By default, Phasm restores open file, diff, and project tree tabs when reopening the app or switching projects, while starting with fresh terminals. Enable **Restore terminals on relaunch** in **Settings** (`⌘,`) → **Terminals** (or set `restore_terminals = true` in `config.toml`) to automatically re-launch open terminal tabs, split panes, working directories, and initial commands.
+- **Terminal font overrides** — Configure `terminal_font_name` and `terminal_font_size` in **Settings** (`⌘,`) → **Terminals** or `config.toml`. When set, they layer cleanly on top of `~/.config/ghostty/config`; when unset, Phasm falls back to your Ghostty defaults.
+- **In-app updates** — Check manually via **Phasm → Check for Updates…** or **Settings → Updates → Check Now**, or leave `check_for_updates_automatically = true` for silent 24-hour checks on launch. Updates verify SHA-256 checksums, perform an atomic `.app` swap and relaunch, and respect HTTP/HTTPS/SOCKS proxy settings.
 
 ## Markdown Preview & Scratch Files
 
@@ -63,10 +69,10 @@ restore_terminals = true
 
 | Feature | Shortcut | What It Does |
 | --- | --- | --- |
-| **Search Everywhere** | `⇧⇧` | Unified floating search with **All** / **Classes** / **Files** tabs (`Tab` or `⌘1`–`⌘3` to switch) and fuzzy class/type symbol search across Swift, Kotlin, Java, TS/JS, Python, Go, Rust, C/C++, and more. |
-| **Quick Open** | `⌘⇧O` | Fuzzy-find any file in the active workspace (respects `ignored_directories`). |
+| **Search Everywhere** | `⇧⇧` | Unified floating search with **All** / **Classes** / **Files** tabs (`Tab` or `⌘1`–`⌘3` to switch), `.gitignore`-aware file indexing, and fuzzy class/type symbol search across Swift, Kotlin, Java, TS/JS, Python, Go, Rust, C/C++, and more. |
+| **Quick Open** | `⌘P` / `⌘⇧O` | Fuzzy-find any file in the active workspace (respects `.gitignore` and `ignored_directories`). |
 | **Recent & Agent Files** | `⌘E` | Jump to recently opened files and files modified externally by AI agents. |
-| **Find in Files** | `⌘⇧F` | Project-wide text search (`rg` with fallback to `git grep` and native Swift search), with a **Match Case** toggle (`Aa`, `⌥⌘C`), file mask filters (`*.swift, *.ts`, exclusions like `!*.md`), and a live read-only syntax-highlighted preview pane below results. |
+| **Find in Files** | `⌘⇧F` | Project-wide text search (`rg` with fallback to `git grep` and native Swift search), with a **Match Case** toggle (`Aa`, `⌥⌘C`), **Exclude binaries** enabled by default, file mask filters (`*.swift, *.ts`, exclusions like `!*.md`), and a live read-only syntax-highlighted preview pane below results. |
 | **Command Palette** | `⌘⇧P` | Run built-in commands, Git actions, theme switches, and custom plugin actions. |
 | **Project Files** | `⌘1` | Toggle or focus the Project Files sidebar. |
 | **Terminals Sidebar** | `⌘2` | Toggle or focus the live Terminals & Agents sidebar. |

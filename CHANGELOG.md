@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.4.13] - 2026-12-02
+
+### Added
+- Configurable terminal font family and size (`terminal_font_name`, `terminal_font_size`) in Settings (**Terminals**) and `config.toml`, layering cleanly on top of `~/.config/ghostty/config` and falling back to Ghostty defaults when unset.
+- Exclude binary files (`.class`, `.jar`, `.pyc`, `.o`, `.dylib`, archives, media, fonts, databases, etc.) from project search by default with an **Exclude binaries** toggle in Find in Files (`⌘⇧F`), plus `.gitignore`-aware file indexing in Search Everywhere (`⇧⇧`) and Quick Open (`⌘P`).
+- Right-click context menu on main area tabs with **Close**, **Close Other Tabs**, **Close All Tabs**, **Close Unmodified Tabs**, **Copy Path**, **Copy Relative Path**, **Reveal in Finder**, and **Split Right** / **Split Down** (moving the tab into the new split).
+- Native in-app updater (**Phasm → Check for Updates…**) with silent 24-hour automatic launch checks (`check_for_updates_automatically`), a Settings **Updates** card, a dedicated update window with release notes and download progress, CryptoKit SHA-256 verification, atomic `.app` swap and relaunch, and HTTP/HTTPS/SOCKS proxy support (including login-shell proxy env fallback).
+
 ## [0.4.12] - 2026-12-02
 
 ### Fixed

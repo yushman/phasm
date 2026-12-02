@@ -17,6 +17,8 @@ Changes saved in **Settings** (`⌘,`) are written to `~/.config/phasm/config.to
 | `theme` | String | `"system"` | `"system"`, `"dark"`, `"light"`, `"ghostty"`, a built-in preset ID (`ayu-dark`, `tokyo-night`, `catppuccin-mocha`, `catppuccin-latte`, `gruvbox-dark`, `nord`, `solarized-light`), or a custom theme ID/name |
 | `editor_font_name` | String | `"SFMono-Regular"` | Any installed macOS font PostScript/family name |
 | `editor_font_size` | Number | `13` | `6` – `72` |
+| `terminal_font_name` | String | *(unset)* | Optional terminal font family/PostScript name; layers over `~/.config/ghostty/config` and falls back to Ghostty defaults when unset |
+| `terminal_font_size` | Number | *(unset)* | Optional terminal font size (`9` – `32`); layers over `~/.config/ghostty/config` and falls back to Ghostty defaults when unset or `<= 0` |
 | `tab_width` | Integer | `4` | `1` – `16` |
 | `tab_limit` | Integer | `10` | `0` – `100` (`0` disables automatic LRU tab cleanup) |
 | `left_sidebar_width` | Number | `250` | `120` – `1000` |
@@ -26,12 +28,14 @@ Changes saved in **Settings** (`⌘,`) are written to `~/.config/phasm/config.to
 | `enable_agent_control` | Bool | `false` | Enables the local control socket (`~/Library/Caches/Phasm/control.sock`) and native agent hook tracking |
 | `format_on_save` | Bool | `true` | Enables running matching `[[formatters]]` with `on_save = true` on `⌘S` |
 | `restore_terminals` | Bool | `false` | Re-launches previously open terminal tabs in their last directory using their original command on relaunch or project switch |
+| `check_for_updates_automatically` | Bool | `true` | Silently checks GitHub Releases on launch (at most once every 24 hours) for new Phasm versions |
 
 ### Optional Section Aliases
 
 The parser also accepts grouped TOML sections for convenience:
 
 - `[editor]` — `font_name` → `editor_font_name`, `font_size` → `editor_font_size`
+- `[terminal]` — `font_name` → `terminal_font_name`, `font_size` → `terminal_font_size`
 - `[layout]` / `[ui]` / `[sidebar]` — `left_width` → `left_sidebar_width`, `right_width` → `right_terminal_width`
 - `[features]` / `[experimental]` — `agent_control` → `enable_agent_control`
 
@@ -96,6 +100,8 @@ Defines custom color palettes selectable via `theme = "<id>"`.
 theme = "tokyo-night"
 editor_font_name = "SFMono-Regular"
 editor_font_size = 13
+# terminal_font_name = "JetBrains Mono"
+# terminal_font_size = 13
 tab_width = 4
 tab_limit = 10
 left_sidebar_width = 250
@@ -105,6 +111,7 @@ large_file_threshold_bytes = 1048576
 enable_agent_control = true
 format_on_save = true
 restore_terminals = false
+check_for_updates_automatically = true
 
 [[agents]]
 name = "Claude Code"

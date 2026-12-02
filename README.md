@@ -60,7 +60,7 @@ Inspect syntax-highlighted unified and side-by-side diffs, stage or revert indiv
 
 ### Everything in Tabs
 
-Code editors, Git diffs, Ghostty terminals, and AI agents live in one unified tab bar — no separate bottom terminal drawer. Split panes right (`⌘\`) or down (`⌘⇧\`), drag tabs across panes, and rely on automatic LRU cleanup to keep old unmodified tabs out of the way.
+Code editors, Git diffs, Ghostty terminals, and AI agents live in one unified tab bar — no separate bottom terminal drawer. Split panes right (`⌘\`) or down (`⌘⇧\`), drag tabs across panes, use the right-click tab menu (close others/unmodified, copy path, reveal in Finder, or move into a split), and rely on automatic LRU cleanup to keep old unmodified tabs out of the way.
 
 <p align="center">
   <img src="Sources/PhasmApp/Resources/Onboarding/unified-tabs.png" alt="Unified Tab Space">
@@ -76,8 +76,8 @@ Keep multiple repositories open side by side in a single window with isolated fi
 
 ### Fast Navigation & Search
 
-- **Search Everywhere (`⇧⇧`)** — Unified floating search with **All** / **Classes** / **Files** tabs (`Tab` or `⌘1`–`⌘3` to switch) and fuzzy class/type symbol search across Swift, Kotlin, Java, TS/JS, Python, Go, Rust, C/C++, and more.
-- **Find in Files (`⌘⇧F`)** — Project-wide text search (`rg` with `git grep` and native Swift fallbacks) featuring a **Match Case** toggle (`Aa`, `⌥⌘C`), file mask filters (`*.swift, *.ts`, exclusions like `!*.md`), and a live read-only syntax-highlighted preview pane below results.
+- **Search Everywhere (`⇧⇧`)** — Unified floating search with **All** / **Classes** / **Files** tabs (`Tab` or `⌘1`–`⌘3` to switch), `.gitignore`-aware file indexing, and fuzzy class/type symbol search across Swift, Kotlin, Java, TS/JS, Python, Go, Rust, C/C++, and more.
+- **Find in Files (`⌘⇧F`)** — Project-wide text search (`rg` with `git grep` and native Swift fallbacks) featuring a **Match Case** toggle (`Aa`, `⌥⌘C`), **Exclude binaries** enabled by default, file mask filters (`*.swift, *.ts`, exclusions like `!*.md`), and a live read-only syntax-highlighted preview pane below results.
 
 <table>
   <tr>
@@ -98,7 +98,7 @@ Keep multiple repositories open side by side in a single window with isolated fi
 
 - **Markdown Live Preview (`⌘⇧V`) & Scratch Files (`⌘⇧N`)** — Toggle themed GitHub-Flavored Markdown preview directly in the editor path bar (or open HTML files in your default browser), and jot down ephemeral notes in global Scratch files with automatic empty-file cleanup and 30-day TTL pruning.
 - **One Monokai Dark, Ghostty Sync & Custom Theme Editor** — Ships with a crisp One Monokai Dark default palette, automatic **Ghostty (Auto)** theme sync, and a visual **Custom Theme Editor (`Custom...`)** to tweak UI and syntax colors with live preview.
-- **Optional Terminal Restoration** — Enable `restore_terminals = true` (or toggle it in **Settings**) to automatically re-launch open terminal tabs, splits, directories, and commands on relaunch or project switch.
+- **Terminal Font, Restoration & In-App Updates** — Customize terminal font family/size (`terminal_font_name`, `terminal_font_size`) layered over `~/.config/ghostty/config`, enable `restore_terminals = true` to re-launch open terminal tabs/splits on relaunch, and stay up to date via **Phasm → Check for Updates…** with automatic SHA-256 verification.
 
 <table>
   <tr>
@@ -141,7 +141,7 @@ Downloads the latest release, verifies its SHA-256 checksum, and installs `Phasm
 
 ### Manual Download
 
-1. Download `Phasm-0.4.12-arm64.zip` from [GitHub Releases](../../releases).
+1. Download `Phasm-0.4.13-arm64.zip` from [GitHub Releases](../../releases).
 2. Unzip and drag `Phasm.app` into `/Applications`.
 3. Release builds are ad-hoc signed. If macOS Gatekeeper blocks the app on first launch, clear quarantine:
 
