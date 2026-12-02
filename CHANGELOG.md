@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.4.15] - 2026-12-02
+
+### Added
+- Right-click **Compare Files** in the project file tree when exactly two files are selected to open a read-only unified/side-by-side diff tab (`left ↔ right`, works outside Git repositories) with a **Swap** button, hunk navigation (`F7` / `Shift+F7`), and **Open** opening both files at the selected hunk.
+
 ## [0.4.14] - 2026-12-02
 
 ### Added
