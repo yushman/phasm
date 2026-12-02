@@ -1,5 +1,97 @@
 import Foundation
 
+public enum GitCheckState: Sendable, Equatable {
+    case unchecked
+    case checked
+    case mixed
+}
+
+public struct GitUnifiedChangeEntry: Sendable, Equatable {
+    public let path: String
+    public let originalPath: String?
+    public let indexStatus: GitFileChangeKind?
+    public let worktreeStatus: GitFileChangeKind?
+    public let isUntracked: Bool
+
+    public init(
+        path: String,
+        originalPath: String? = nil,
+        indexStatus: GitFileChangeKind? = nil,
+        worktreeStatus: GitFileChangeKind? = nil,
+        isUntracked: Bool = false
+    ) {
+        self.path = path
+        self.originalPath = originalPath
+        self.indexStatus = indexStatus
+        self.worktreeStatus = worktreeStatus
+        self.isUntracked = isUntracked || worktreeStatus == .untracked
+    }
+
+    public var hasStagedChanges: Bool {
+        indexStatus != nil
+    }
+
+    public var hasUnstagedChanges: Bool {
+        isUntracked || worktreeStatus != nil
+    }
+
+    public var checkState: GitCheckState {
+        if hasStagedChanges && !hasUnstagedChanges {
+            return .checked
+        }
+        if hasStagedChanges && hasUnstagedChanges {
+            return .mixed
+        }
+        return .unchecked
+    }
+
+    public var preferredDiffStaged: Bool {
+        !hasUnstagedChanges
+    }
+
+    public var primaryStatus: GitFileChangeKind? {
+        if indexStatus == .unmerged || worktreeStatus == .unmerged {
+            return .unmerged
+        }
+        if isUntracked {
+            return .untracked
+        }
+        return worktreeStatus ?? indexStatus
+    }
+
+    public var statusBadge: String {
+        switch primaryStatus {
+        case .modified: return "M"
+        case .added: return "A"
+        case .deleted: return "D"
+        case .renamed: return "R"
+        case .copied: return "C"
+        case .typeChanged: return "T"
+        case .unmerged: return "U"
+        case .untracked: return "?"
+        case nil: return " "
+        }
+    }
+}
+
+public enum GitUnifiedTreeRow: Sendable, Equatable {
+    case directory(
+        key: String,
+        displayName: String,
+        fullPath: String,
+        depth: Int,
+        fileCount: Int,
+        checkState: GitCheckState,
+        filePaths: [String],
+        isCollapsed: Bool
+    )
+    case file(
+        entry: GitUnifiedChangeEntry,
+        displayName: String,
+        depth: Int
+    )
+}
+
 public enum GitFileTreeRow: Sendable, Equatable {
     case directory(
         key: String,
@@ -136,6 +228,222 @@ public enum GitFileTreeBuilder {
                     of: dir,
                     depth: depth + 1,
                     sectionKey: sectionKey,
+                    collapsedDirectoryKeys: collapsedDirectoryKeys,
+                    into: &rows
+                )
+            }
+        }
+
+        let sortedFiles = parent.files.sorted { lhs, rhs in
+            let cmp = lhs.name.localizedStandardCompare(rhs.name)
+            if cmp != .orderedSame { return cmp == .orderedAscending }
+            return lhs.entry.path < rhs.entry.path
+        }
+
+        for file in sortedFiles {
+            rows.append(
+                .file(
+                    entry: file.entry,
+                    displayName: file.name,
+                    depth: depth
+                )
+            )
+        }
+    }
+
+    public static func filter(
+        _ entries: [GitUnifiedChangeEntry],
+        query: String
+    ) -> [GitUnifiedChangeEntry] {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return entries }
+        return entries.filter { entry in
+            entry.path.localizedCaseInsensitiveContains(trimmed)
+        }
+    }
+
+    public static func unifiedEntries(from status: GitRepositoryStatus) -> [GitUnifiedChangeEntry] {
+        var orderedPaths: [String] = []
+        var mergedByPath: [String: GitUnifiedChangeEntry] = [:]
+
+        for entry in status.entries {
+            let incomingIndex = entry.stagedStatus
+            let incomingWorktree = entry.unstagedStatus
+            let incomingUntracked = entry.isUntracked
+
+            if let existing = mergedByPath[entry.path] {
+                let indexStatus = existing.indexStatus ?? incomingIndex
+                let worktreeStatus = existing.worktreeStatus ?? incomingWorktree
+                let isUntracked = (existing.isUntracked || incomingUntracked) && indexStatus == nil
+                mergedByPath[entry.path] = GitUnifiedChangeEntry(
+                    path: entry.path,
+                    originalPath: existing.originalPath ?? entry.originalPath,
+                    indexStatus: indexStatus,
+                    worktreeStatus: worktreeStatus,
+                    isUntracked: isUntracked
+                )
+            } else {
+                orderedPaths.append(entry.path)
+                mergedByPath[entry.path] = GitUnifiedChangeEntry(
+                    path: entry.path,
+                    originalPath: entry.originalPath,
+                    indexStatus: incomingIndex,
+                    worktreeStatus: incomingWorktree,
+                    isUntracked: incomingUntracked
+                )
+            }
+        }
+
+        return orderedPaths.compactMap { mergedByPath[$0] }
+    }
+
+    public static func aggregatedCheckState(for entries: [GitUnifiedChangeEntry]) -> GitCheckState {
+        guard let first = entries.first else { return .unchecked }
+        var allChecked = first.checkState == .checked
+        var allUnchecked = first.checkState == .unchecked
+
+        for entry in entries.dropFirst() {
+            switch entry.checkState {
+            case .checked:
+                allUnchecked = false
+            case .unchecked:
+                allChecked = false
+            case .mixed:
+                return .mixed
+            }
+            if !allChecked && !allUnchecked {
+                return .mixed
+            }
+        }
+
+        if allChecked { return .checked }
+        if allUnchecked { return .unchecked }
+        return .mixed
+    }
+
+    public static func buildUnifiedRows(
+        from entries: [GitUnifiedChangeEntry],
+        collapsedDirectoryKeys: Set<String> = []
+    ) -> [GitUnifiedTreeRow] {
+        let root = UnifiedDirectoryNode(name: "", fullPath: "")
+
+        for entry in entries {
+            let components = entry.path.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
+            guard let fileName = components.last else {
+                root.files.append((name: entry.path, entry: entry))
+                continue
+            }
+
+            if components.count == 1 {
+                root.files.append((name: fileName, entry: entry))
+            } else {
+                var current = root
+                var prefix = ""
+                for dirName in components.dropLast() {
+                    prefix = prefix.isEmpty ? dirName : "\(prefix)/\(dirName)"
+                    if let existing = current.subdirectories[dirName] {
+                        current = existing
+                    } else {
+                        let child = UnifiedDirectoryNode(name: dirName, fullPath: prefix)
+                        current.subdirectories[dirName] = child
+                        current = child
+                    }
+                }
+                current.files.append((name: fileName, entry: entry))
+            }
+        }
+
+        var rows: [GitUnifiedTreeRow] = []
+        emitUnifiedChildren(
+            of: root,
+            depth: 0,
+            collapsedDirectoryKeys: collapsedDirectoryKeys,
+            into: &rows
+        )
+        return rows
+    }
+
+    private final class UnifiedDirectoryNode {
+        var name: String
+        var fullPath: String
+        var subdirectories: [String: UnifiedDirectoryNode] = [:]
+        var files: [(name: String, entry: GitUnifiedChangeEntry)] = []
+
+        init(name: String, fullPath: String) {
+            self.name = name
+            self.fullPath = fullPath
+        }
+
+        func collectAllEntries(into result: inout [GitUnifiedChangeEntry]) {
+            let sortedDirs = subdirectories.values.sorted { lhs, rhs in
+                let cmp = lhs.name.localizedStandardCompare(rhs.name)
+                if cmp != .orderedSame { return cmp == .orderedAscending }
+                return lhs.fullPath < rhs.fullPath
+            }
+            for dir in sortedDirs {
+                dir.collectAllEntries(into: &result)
+            }
+            let sortedFiles = files.sorted { lhs, rhs in
+                let cmp = lhs.name.localizedStandardCompare(rhs.name)
+                if cmp != .orderedSame { return cmp == .orderedAscending }
+                return lhs.entry.path < rhs.entry.path
+            }
+            for file in sortedFiles {
+                result.append(file.entry)
+            }
+        }
+
+        func compacted() -> UnifiedDirectoryNode {
+            var displayName = name
+            var node = self
+            while node.files.isEmpty && node.subdirectories.count == 1,
+                  let onlyChild = node.subdirectories.values.first
+            {
+                displayName = displayName.isEmpty ? onlyChild.name : "\(displayName)/\(onlyChild.name)"
+                node = onlyChild
+            }
+            let result = UnifiedDirectoryNode(name: displayName, fullPath: node.fullPath)
+            result.subdirectories = node.subdirectories
+            result.files = node.files
+            return result
+        }
+    }
+
+    private static func emitUnifiedChildren(
+        of parent: UnifiedDirectoryNode,
+        depth: Int,
+        collapsedDirectoryKeys: Set<String>,
+        into rows: inout [GitUnifiedTreeRow]
+    ) {
+        let sortedDirs = parent.subdirectories.values
+            .map { $0.compacted() }
+            .sorted { lhs, rhs in
+                let cmp = lhs.name.localizedStandardCompare(rhs.name)
+                if cmp != .orderedSame { return cmp == .orderedAscending }
+                return lhs.fullPath < rhs.fullPath
+            }
+
+        for dir in sortedDirs {
+            let key = dir.fullPath
+            let isCollapsed = collapsedDirectoryKeys.contains(key)
+            var allEntries: [GitUnifiedChangeEntry] = []
+            dir.collectAllEntries(into: &allEntries)
+            rows.append(
+                .directory(
+                    key: key,
+                    displayName: dir.name,
+                    fullPath: dir.fullPath,
+                    depth: depth,
+                    fileCount: allEntries.count,
+                    checkState: aggregatedCheckState(for: allEntries),
+                    filePaths: allEntries.map(\.path),
+                    isCollapsed: isCollapsed
+                )
+            )
+            if !isCollapsed {
+                emitUnifiedChildren(
+                    of: dir,
+                    depth: depth + 1,
                     collapsedDirectoryKeys: collapsedDirectoryKeys,
                     into: &rows
                 )

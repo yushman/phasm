@@ -1286,9 +1286,79 @@ final class EditorDocumentViewController: NSViewController {
             menu.addItem(.separator())
         }
         menu.addItem(makeSendToTerminalMenuItem())
+        if fileURL != nil {
+            let blameItem = NSMenuItem(
+                title: "Git Blame Line",
+                action: #selector(gitBlameLineMenuItemTapped(_:)),
+                keyEquivalent: ""
+            )
+            blameItem.target = self
+            blameItem.isEnabled = isEditableTextDocument
+            menu.addItem(blameItem)
+
+            let historyItem = NSMenuItem(
+                title: "Git History for File",
+                action: #selector(gitHistoryForFileMenuItemTapped(_:)),
+                keyEquivalent: ""
+            )
+            historyItem.target = self
+            menu.addItem(historyItem)
+        }
         if let pluginActionsItem = makePluginActionsMenuItem() {
             menu.addItem(pluginActionsItem)
         }
+    }
+
+    func currentBlameContext() -> (fileURL: URL, line: Int, content: String, anchorView: NSView, anchorRect: NSRect)? {
+        guard isEditableTextDocument, let fileURL else { return nil }
+        let content = textView.text ?? ""
+        let rawSelection = textView.textSelection
+        let location = rawSelection.location == NSNotFound ? 0 : rawSelection.location
+        let length = rawSelection.location == NSNotFound ? 0 : rawSelection.length
+        let line = InlineReviewFormatter.lineRange(
+            for: NSRange(location: location, length: length),
+            in: content
+        ).lowerBound
+
+        var anchorRect = NSRect(
+            x: max(12, textView.visibleRect.minX + 24),
+            y: textView.visibleRect.minY + 24,
+            width: 2,
+            height: 16
+        )
+        let docStart = textView.textContentManager.documentRange.location
+        if let textLoc = textView.textContentManager.location(docStart, offsetBy: min(location, content.utf16.count)) {
+            let textRange = NSTextRange(location: textLoc)
+            textView.textLayoutManager.enumerateTextSegments(
+                in: textRange,
+                type: .standard,
+                options: []
+            ) { _, rect, _, _ in
+                if !rect.isEmpty {
+                    anchorRect = NSRect(x: rect.minX, y: rect.minY, width: max(2, rect.width), height: max(14, rect.height))
+                }
+                return false
+            }
+        }
+        if !textView.visibleRect.intersects(anchorRect) {
+            anchorRect = NSRect(
+                x: textView.visibleRect.minX + 24,
+                y: textView.visibleRect.minY + 24,
+                width: 2,
+                height: 16
+            )
+        }
+
+        return (fileURL: fileURL, line: line, content: content, anchorView: textView, anchorRect: anchorRect)
+    }
+
+    @objc private func gitBlameLineMenuItemTapped(_ sender: Any?) {
+        NSApp.sendAction(Selector(("gitBlameLine:")), to: nil, from: self)
+    }
+
+    @objc private func gitHistoryForFileMenuItemTapped(_ sender: Any?) {
+        guard let fileURL else { return }
+        NSApp.sendAction(Selector(("gitHistoryForFileFromSender:")), to: nil, from: fileURL)
     }
 
     private func makePluginActionsMenuItem() -> NSMenuItem? {

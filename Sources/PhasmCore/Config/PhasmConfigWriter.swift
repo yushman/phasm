@@ -13,6 +13,7 @@ public enum PhasmConfigWriter: Sendable {
         public var enableAgentControl: Bool
         public var restoreTerminals: Bool
         public var checkForUpdatesAutomatically: Bool
+        public var gitStagingMode: GitStagingMode
 
         public init(
             theme: PhasmTheme = .system,
@@ -25,7 +26,8 @@ public enum PhasmConfigWriter: Sendable {
             formatOnSave: Bool = true,
             enableAgentControl: Bool = false,
             restoreTerminals: Bool = false,
-            checkForUpdatesAutomatically: Bool = true
+            checkForUpdatesAutomatically: Bool = true,
+            gitStagingMode: GitStagingMode = .multiFile
         ) {
             self.theme = theme
             self.editorFontName = editorFontName
@@ -38,6 +40,7 @@ public enum PhasmConfigWriter: Sendable {
             self.enableAgentControl = enableAgentControl
             self.restoreTerminals = restoreTerminals
             self.checkForUpdatesAutomatically = checkForUpdatesAutomatically
+            self.gitStagingMode = gitStagingMode
         }
 
         public init(config: PhasmConfig) {
@@ -52,6 +55,7 @@ public enum PhasmConfigWriter: Sendable {
             self.enableAgentControl = config.enableAgentControl
             self.restoreTerminals = config.restoreTerminals
             self.checkForUpdatesAutomatically = config.checkForUpdatesAutomatically
+            self.gitStagingMode = config.gitStagingMode
         }
     }
 
@@ -138,6 +142,7 @@ public enum PhasmConfigWriter: Sendable {
             ("enableagentcontrol", "enable_agent_control", settings.enableAgentControl ? "true" : "false"),
             ("restoreterminals", "restore_terminals", settings.restoreTerminals ? "true" : "false"),
             ("checkforupdatesautomatically", "check_for_updates_automatically", settings.checkForUpdatesAutomatically ? "true" : "false"),
+            ("gitstagingmode", "git_staging_mode", quoteTOMLString(settings.gitStagingMode.rawValue)),
         ]
     }
 
@@ -659,6 +664,12 @@ public enum PhasmConfigWriter: Sendable {
         if cleanSection == "features" || cleanSection == "experimental" {
             switch cleanKey {
             case "agentcontrol", "enableagentcontrol": return "enableagentcontrol"
+            default: return cleanKey
+            }
+        }
+        if cleanSection == "git" {
+            switch cleanKey {
+            case "stagingmode": return "gitstagingmode"
             default: return cleanKey
             }
         }

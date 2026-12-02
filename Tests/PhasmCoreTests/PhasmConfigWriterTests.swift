@@ -765,4 +765,69 @@ struct PhasmConfigWriterTests {
         )
         #expect(loadedTrue.checkForUpdatesAutomatically == true)
     }
+
+    @Test("GitStagingMode parses canonical and alias values and round-trips through PhasmConfigWriter")
+    func parsesAndWritesGitStagingMode() throws {
+        #expect(PhasmConfig().gitStagingMode == .multiFile)
+        #expect(PhasmConfigWriter.EditableSettings().gitStagingMode == .multiFile)
+
+        for raw in ["multi", "MULTI", "multi_file", "multifile", "unified", "checkboxes", "  Multi_File  "] {
+            #expect(GitStagingMode.parse(raw) == .multiFile)
+        }
+        for raw in ["single", "SINGLE", "single_file", "singlefile", "split", "classic", "  Classic  "] {
+            #expect(GitStagingMode.parse(raw) == .singleFile)
+        }
+        #expect(GitStagingMode.parse("") == nil)
+        #expect(GitStagingMode.parse("unknown") == nil)
+
+        #expect(PhasmConfigLoader.parse("git_staging_mode = \"single\"").gitStagingMode == .singleFile)
+        #expect(PhasmConfigLoader.parse("git_staging_mode = \"classic\"").gitStagingMode == .singleFile)
+        #expect(PhasmConfigLoader.parse("[git]\nstaging_mode = \"split\"").gitStagingMode == .singleFile)
+        #expect(PhasmConfigLoader.parse("git_staging_mode = \"unified\"").gitStagingMode == .multiFile)
+        #expect(PhasmConfigLoader.parse("git_staging_mode = \"invalid\"").gitStagingMode == .multiFile)
+
+        let dir = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let configURL = dir.appendingPathComponent("config.toml")
+        let projectRoot = dir.appendingPathComponent("repo", isDirectory: true)
+        try FileManager.default.createDirectory(at: projectRoot, withIntermediateDirectories: true)
+
+        var settings = PhasmConfigWriter.EditableSettings()
+        settings.gitStagingMode = .singleFile
+        try PhasmConfigWriter.updateGlobalSettings(settings, at: configURL)
+
+        let rawSingle = try String(contentsOf: configURL, encoding: .utf8)
+        #expect(rawSingle.contains("git_staging_mode = \"single\""))
+
+        let loadedSingle = PhasmConfigLoader.load(
+            globalURL: configURL,
+            globalPluginsDirectory: nil,
+            projectRoot: projectRoot
+        )
+        #expect(loadedSingle.gitStagingMode == .singleFile)
+
+        // Project .phasm.toml overrides global config
+        let projectConfigURL = projectRoot.appendingPathComponent(".phasm.toml")
+        try "git_staging_mode = \"checkboxes\"\n".write(to: projectConfigURL, atomically: true, encoding: .utf8)
+        let loadedOverridden = PhasmConfigLoader.load(
+            globalURL: configURL,
+            globalPluginsDirectory: nil,
+            projectRoot: projectRoot
+        )
+        #expect(loadedOverridden.gitStagingMode == .multiFile)
+
+        // Switching back to multiFile persists canonical "multi"
+        settings.gitStagingMode = .multiFile
+        try PhasmConfigWriter.updateGlobalSettings(settings, at: configURL)
+        let rawMulti = try String(contentsOf: configURL, encoding: .utf8)
+        #expect(rawMulti.contains("git_staging_mode = \"multi\""))
+
+        let loadedMulti = PhasmConfigLoader.load(
+            globalURL: configURL,
+            globalPluginsDirectory: nil,
+            projectRoot: nil
+        )
+        #expect(loadedMulti.gitStagingMode == .multiFile)
+    }
 }

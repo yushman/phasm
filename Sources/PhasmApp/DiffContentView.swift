@@ -11,6 +11,12 @@ struct DiffTerminalTarget: Equatable {
     let title: String
 }
 
+struct DiffCommitContext: Equatable {
+    let commitHash: String
+    let shortHash: String
+    let subject: String
+}
+
 struct CachedDiffEntry {
     let diff: GitFileDiff?
     let isUntracked: Bool
@@ -38,6 +44,7 @@ final class DiffContentView: NSView, PhasmThemeRefreshable {
     var onClearReviewComments: (() -> Void)?
     var onSendReviewToTerminal: ((UUID?) -> Void)?
     var onSendReferenceToTerminal: ((String, UUID) -> Void)?
+    var onSendCommitToAgent: ((DiffCommitContext, URL, Int?) -> Void)?
 
     private let headerBar = NSView()
     private let headerSeparator = PhasmHairlineView(orientation: .horizontal)
@@ -113,6 +120,18 @@ final class DiffContentView: NSView, PhasmThemeRefreshable {
         verticalPadding: 3,
         toolTip: "Swap Left and Right Files"
     )
+    private let sendCommitButton = PhasmPillButton(
+        title: "Send Commit to Agent",
+        symbolName: "paperplane",
+        lucideName: "send",
+        iconSize: 11.5,
+        symbolPointSize: 10.5,
+        fontSize: 11.5,
+        cornerRadius: PhasmRadius.s,
+        horizontalPadding: 8,
+        verticalPadding: 3,
+        toolTip: "Send Commit Reference to Preferred Terminal"
+    )
     private let openFileButton = PhasmPillButton(
         title: "Open",
         symbolName: "arrow.up.right.square",
@@ -142,6 +161,7 @@ final class DiffContentView: NSView, PhasmThemeRefreshable {
     private var currentWorkspaceRootURL: URL?
     private var currentFileURL: URL?
     private var currentCompareLeftURL: URL?
+    private var currentCommitContext: DiffCommitContext?
     private var currentFileName: String = ""
     private var currentDiff: GitFileDiff?
     private var currentStaged: Bool = false
@@ -156,6 +176,7 @@ final class DiffContentView: NSView, PhasmThemeRefreshable {
     private var preferredTerminalTabID: UUID?
 
     private var isCompareMode: Bool { currentCompareLeftURL != nil }
+    private var isReadOnlyMode: Bool { isCompareMode || currentCommitContext != nil }
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -212,6 +233,10 @@ final class DiffContentView: NSView, PhasmThemeRefreshable {
         swapButton.action = #selector(swapTapped)
         swapButton.isHidden = true
 
+        sendCommitButton.target = self
+        sendCommitButton.action = #selector(sendCommitTapped)
+        sendCommitButton.isHidden = true
+
         openFileButton.target = self
         openFileButton.action = #selector(openFileTapped)
 
@@ -230,6 +255,7 @@ final class DiffContentView: NSView, PhasmThemeRefreshable {
             prevButton,
             nextButton,
             swapButton,
+            sendCommitButton,
             openFileButton,
             modeControl,
         ])
@@ -377,6 +403,7 @@ final class DiffContentView: NSView, PhasmThemeRefreshable {
         staged: Bool,
         isUntracked: Bool,
         compareLeftURL: URL? = nil,
+        commitContext: DiffCommitContext? = nil,
         isLoaded: Bool = true,
         errorMessage: String? = nil,
         canSelectPreviousFile: Bool = false,
@@ -389,6 +416,7 @@ final class DiffContentView: NSView, PhasmThemeRefreshable {
         let isNewTab = currentTabID != tabID
         let isNewFile = currentFileURL != fileURL
             || currentCompareLeftURL != compareLeftURL
+            || currentCommitContext != commitContext
             || currentStaged != staged
         let needsRerender = isNewTab
             || currentWorkspaceRootURL != workspaceRootURL
@@ -404,6 +432,7 @@ final class DiffContentView: NSView, PhasmThemeRefreshable {
         currentWorkspaceRootURL = workspaceRootURL
         currentFileURL = fileURL
         currentCompareLeftURL = compareLeftURL
+        currentCommitContext = commitContext
         currentFileName = fileName
         currentDiff = diff
         currentStaged = staged
@@ -422,14 +451,16 @@ final class DiffContentView: NSView, PhasmThemeRefreshable {
         }
 
         let compareMode = isCompareMode
-        prevFileButton.isHidden = compareMode
-        nextFileButton.isHidden = compareMode
-        fileNavSeparator.isHidden = compareMode
+        let readOnly = isReadOnlyMode
+        prevFileButton.isHidden = readOnly
+        nextFileButton.isHidden = readOnly
+        fileNavSeparator.isHidden = readOnly
         swapButton.isHidden = !compareMode
+        sendCommitButton.isHidden = (commitContext == nil)
         openFileButton.toolTip = compareMode ? "Open Both Files at Selected Hunk" : "Open File at Selected Hunk"
 
-        prevFileButton.isEnabled = !compareMode && canSelectPreviousFile
-        nextFileButton.isEnabled = !compareMode && canSelectNextFile
+        prevFileButton.isEnabled = !readOnly && canSelectPreviousFile
+        nextFileButton.isEnabled = !readOnly && canSelectNextFile
         updateReviewBar()
         if needsRerender {
             renderCurrentDiff(preserveComposers: !(isNewTab || isNewFile))
@@ -481,6 +512,8 @@ final class DiffContentView: NSView, PhasmThemeRefreshable {
 
         let compareLeftURL = currentCompareLeftURL
         let compareMode = compareLeftURL != nil
+        let commitContext = currentCommitContext
+        let readOnlyMode = compareMode || commitContext != nil
         if let leftURL = compareLeftURL, let rightURL = currentFileURL {
             let leftDisplay = FileTreeOperations.formatCopyPath(
                 leftURL,
@@ -493,9 +526,14 @@ final class DiffContentView: NSView, PhasmThemeRefreshable {
                 rootURL: currentWorkspaceRootURL
             )
             headerLabel.stringValue = "\(leftDisplay) ↔ \(rightDisplay)"
+            headerLabel.toolTip = headerLabel.stringValue
+        } else if let commitContext {
+            headerLabel.stringValue = "\(currentFileName) — \(commitContext.shortHash): \(commitContext.subject)"
+            headerLabel.toolTip = "\(commitContext.commitHash)\n\(commitContext.subject)"
         } else {
             let modeTitle = currentStaged ? "Staged" : (currentIsUntracked ? "Untracked" : "Unstaged")
             headerLabel.stringValue = "\(currentFileName) — \(modeTitle)"
+            headerLabel.toolTip = headerLabel.stringValue
         }
 
         let hunks = currentDiff?.hunks ?? []
@@ -508,10 +546,12 @@ final class DiffContentView: NSView, PhasmThemeRefreshable {
                 emptyLabel.stringValue = "Binary files differ"
             } else if compareMode {
                 emptyLabel.stringValue = currentIsLoaded ? "Files are identical" : "Comparing files..."
+            } else if commitContext != nil {
+                emptyLabel.stringValue = currentIsLoaded ? "No diff hunks" : "Loading commit diff..."
             } else {
                 emptyLabel.stringValue = "No diff hunks"
             }
-            if compareMode || currentFileComments.isEmpty {
+            if readOnlyMode || currentFileComments.isEmpty {
                 emptyLabel.isHidden = false
             } else {
                 emptyLabel.isHidden = true
@@ -592,13 +632,13 @@ final class DiffContentView: NSView, PhasmThemeRefreshable {
                 relativePath: relativePath,
                 staged: staged,
                 isUntracked: isUntracked,
-                isReadOnlyCompare: compareMode,
+                isReadOnlyCompare: readOnlyMode,
                 viewMode: viewMode,
-                fileComments: compareMode ? [] : fileComments,
+                fileComments: readOnlyMode ? [] : fileComments,
                 sideBySideRowsByHunk: sideBySideRowsByHunk,
                 tokenStreamsByHunk: tokenStreamsByHunk,
-                savedNewCommentDraft: compareMode ? nil : savedNewCommentDraft,
-                savedEditCommentDraft: compareMode ? nil : savedEditCommentDraft
+                savedNewCommentDraft: readOnlyMode ? nil : savedNewCommentDraft,
+                savedEditCommentDraft: readOnlyMode ? nil : savedEditCommentDraft
             )
         }
     }
@@ -791,7 +831,7 @@ final class DiffContentView: NSView, PhasmThemeRefreshable {
     }
 
     private func updateReviewBar() {
-        let hasComments = !isCompareMode && totalWorkspaceCommentCount > 0
+        let hasComments = !isReadOnlyMode && totalWorkspaceCommentCount > 0
         reviewBar.isHidden = !hasComments
         reviewBarSeparator.isHidden = !hasComments
         reviewBarHeightConstraint?.constant = hasComments ? 32 : 0
@@ -849,6 +889,18 @@ final class DiffContentView: NSView, PhasmThemeRefreshable {
 
     @objc private func swapTapped() {
         onSwapCompareFiles?()
+    }
+
+    @objc private func sendCommitTapped() {
+        guard let commitContext = currentCommitContext, let fileURL = currentFileURL else { return }
+        let line: Int?
+        if let hunks = currentDiff?.hunks, hunks.indices.contains(selectedHunkIndex) {
+            let start = hunks[selectedHunkIndex].newStart
+            line = start > 0 ? start : nil
+        } else {
+            line = nil
+        }
+        onSendCommitToAgent?(commitContext, fileURL, line)
     }
 
     @objc private func openFileTapped() {

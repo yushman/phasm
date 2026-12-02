@@ -4,12 +4,16 @@ public enum SidebarSection: String, Sendable, Equatable, Codable, CaseIterable {
     case workspaces
     case terminals
     case git
+    case gitHistory
+
+    public static let defaultVisibleSections: Set<SidebarSection> = [.workspaces, .terminals, .git]
 }
 
 public enum MainTabKind: Sendable, Equatable {
     case file(line: Int? = nil, column: Int? = nil)
     case diff(staged: Bool)
     case compareFiles(left: URL, right: URL)
+    case commitDiff(commitHash: String, shortHash: String, subject: String, path: String)
     case projectTree
     case terminal(TerminalSession)
 }
@@ -59,6 +63,9 @@ public struct MainTabItem: Identifiable, Sendable, Equatable {
             return "\(name) (Diff)"
         case .compareFiles(let left, let right):
             return "\(left.lastPathComponent) ↔ \(right.lastPathComponent)"
+        case .commitDiff(_, let shortHash, _, let path):
+            let name = fileURL?.lastPathComponent ?? URL(fileURLWithPath: path).lastPathComponent
+            return "\(name) (\(shortHash))"
         case .projectTree:
             return "Files"
         case .terminal(let session):
@@ -69,7 +76,7 @@ public struct MainTabItem: Identifiable, Sendable, Equatable {
     public var isUnmodifiedClosable: Bool {
         guard !isDirty else { return false }
         switch kind {
-        case .file, .diff, .compareFiles:
+        case .file, .diff, .compareFiles, .commitDiff:
             return true
         case .terminal, .projectTree:
             return false
@@ -153,7 +160,7 @@ public struct MainTabGroup: Identifiable, Sendable, Equatable {
             return false
         }
         switch tab.kind {
-        case .file, .diff, .compareFiles:
+        case .file, .diff, .compareFiles, .commitDiff:
             return true
         case .terminal, .projectTree:
             return false
@@ -591,11 +598,18 @@ public struct WorkspaceContext: Identifiable, Sendable {
 
         if let group = mainPaneRoot.group(for: targetGroupID),
            let existing = group.tabs.first(where: {
-               $0.resolvedFilePath == targetPath
-                   && $0.kind == .diff(staged: staged)
+               if case .diff = $0.kind {
+                   return $0.resolvedFilePath == targetPath
+               }
+               return false
            }) {
+            if existing.kind != .diff(staged: staged) {
+                mainPaneRoot.updateTab(id: existing.id) { tab in
+                    tab.kind = .diff(staged: staged)
+                }
+            }
             mainPaneRoot.selectTab(id: existing.id, in: targetGroupID)
-            return existing
+            return mainPaneRoot.tab(withID: existing.id) ?? existing
         }
 
         let tab = MainTabItem(
@@ -636,6 +650,43 @@ public struct WorkspaceContext: Identifiable, Sendable {
         let tab = MainTabItem(
             fileURL: normalizedRight,
             kind: .compareFiles(left: normalizedLeft, right: normalizedRight)
+        )
+        mainPaneRoot.openTab(tab, in: targetGroupID, tabLimit: tabLimit)
+        return tab
+    }
+
+    @discardableResult
+    public mutating func openCommitDiff(
+        commitHash: String,
+        shortHash: String,
+        subject: String,
+        path: String,
+        inGroup groupID: UUID? = nil
+    ) -> MainTabItem {
+        let resolvedShortHash = shortHash.isEmpty ? String(commitHash.prefix(7)) : shortHash
+        let fileURL = rootURL.appendingPathComponent(path).standardizedFileURL
+        let targetGroupID = resolvedGroupID(groupID)
+        activeGroupID = targetGroupID
+
+        if let group = mainPaneRoot.group(for: targetGroupID),
+           let existing = group.tabs.first(where: { tab in
+               guard case .commitDiff(let existingHash, _, _, let existingPath) = tab.kind else {
+                   return false
+               }
+               return existingHash == commitHash && existingPath == path
+           }) {
+            mainPaneRoot.selectTab(id: existing.id, in: targetGroupID)
+            return existing
+        }
+
+        let tab = MainTabItem(
+            fileURL: fileURL,
+            kind: .commitDiff(
+                commitHash: commitHash,
+                shortHash: resolvedShortHash,
+                subject: subject,
+                path: path
+            )
         )
         mainPaneRoot.openTab(tab, in: targetGroupID, tabLimit: tabLimit)
         return tab
@@ -1024,7 +1075,7 @@ public struct WorkspaceContext: Identifiable, Sendable {
                             item.title = remapped.lastPathComponent
                         case .diff:
                             item.title = "\(remapped.lastPathComponent) (Diff)"
-                        case .compareFiles, .projectTree, .terminal:
+                        case .compareFiles, .commitDiff, .projectTree, .terminal:
                             break
                         }
                     }
@@ -1049,7 +1100,7 @@ public struct WorkspaceContext: Identifiable, Sendable {
                         resolvedPathCache[remappedRight] = remappedRight.resolvingSymlinksInPath().path
                     }
                     updatedTabIDs.append(tab.id)
-                case .projectTree, .terminal:
+                case .commitDiff, .projectTree, .terminal:
                     continue
                 }
             }
@@ -1088,7 +1139,7 @@ public struct WorkspaceContext: Identifiable, Sendable {
                         || Self.matchesAnyPath(resolvedPath(for: right), targetPaths: targetPaths) {
                         tabsToClose.append((group.id, tab.id))
                     }
-                case .projectTree, .terminal:
+                case .commitDiff, .projectTree, .terminal:
                     continue
                 }
             }
@@ -1289,7 +1340,7 @@ public struct AppWorkspaceState: Sendable {
         workspaces: [WorkspaceContext] = [],
         activeWorkspaceID: UUID? = nil,
         isSidebarVisible: Bool = true,
-        visibleSections: Set<SidebarSection> = Set(SidebarSection.allCases),
+        visibleSections: Set<SidebarSection> = SidebarSection.defaultVisibleSections,
         focusedSection: SidebarSection? = .workspaces,
         sidebarWidth: Double = 260
     ) {
@@ -1626,7 +1677,7 @@ public struct AppWorkspaceState: Sendable {
     public mutating func toggleSidebarCollapse() {
         isSidebarVisible.toggle()
         if isSidebarVisible && visibleSections.isEmpty {
-            visibleSections = Set(SidebarSection.allCases)
+            visibleSections = SidebarSection.defaultVisibleSections
         }
     }
 

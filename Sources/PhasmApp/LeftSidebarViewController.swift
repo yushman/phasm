@@ -1,6 +1,17 @@
 import AppKit
 import PhasmCore
 
+struct GitHistoryViewState: Equatable {
+    var commits: [GitCommitSummary] = []
+    var isLoading: Bool = false
+    var hasMore: Bool = false
+    var fileFilterPath: String? = nil
+    var expandedCommitHash: String? = nil
+    var commitFilesByHash: [String: [GitCommitFileChange]] = [:]
+    var loadingCommitFilesHash: String? = nil
+    var errorMessage: String? = nil
+}
+
 @MainActor
 final class LeftSidebarViewController: NSViewController {
     var onFocusSection: ((SidebarSection) -> Void)?
@@ -21,10 +32,11 @@ final class LeftSidebarViewController: NSViewController {
     var onOpenFile: ((URL) -> Void)?
     var openTerminalTargetsProvider: (() -> [(tabID: UUID, title: String)])?
     var onSendFileToTerminal: ((URL, UUID) -> Void)?
-    var onStagePath: ((String) -> Void)?
-    var onUnstagePath: ((String) -> Void)?
-    var onDiscardPath: ((String, Bool) -> Void)?
+    var onStagePaths: (([String]) -> Void)?
+    var onUnstagePaths: (([String]) -> Void)?
+    var onDiscardEntries: (([(path: String, isUntracked: Bool)]) -> Void)?
     var onCommit: ((String, Bool) -> Void)?
+    var onCommitAndPush: ((String) -> Void)?
     var onSwitchBranch: ((String) -> Void)?
     var onNewBranch: (() -> Void)?
     var onNewBranchFrom: ((String) -> Void)?
@@ -42,6 +54,12 @@ final class LeftSidebarViewController: NSViewController {
     var onApplyStash: ((String) -> Void)?
     var onDropStash: ((String) -> Void)?
     var onOpenGitConsole: (() -> Void)?
+    var onLoadMoreHistory: (() -> Void)?
+    var onToggleExpandCommit: ((GitCommitSummary) -> Void)?
+    var onOpenCommitFileDiff: ((GitCommitSummary, GitCommitFileChange) -> Void)?
+    var onSendCommitToAgent: ((GitCommitSummary) -> Void)?
+    var onClearHistoryFileFilter: (() -> Void)?
+    var onShowFileHistory: ((URL) -> Void)?
 
     private let headerBar = PhasmTitlebarDragView()
     private let projectTitleLabel = SidebarHeaderTitleLabel(labelText: "Phasm")
@@ -72,26 +90,9 @@ final class LeftSidebarViewController: NSViewController {
     private let terminalsTableView = NSTableView()
     private let terminalsEmptyLabel = NSTextField(labelWithString: "No terminals running")
 
-    private let gitSectionView = SidebarSectionContainerView(title: "Git")
+    private let gitSectionView = SidebarSectionContainerView(title: "Git Changes")
+    private let gitHeaderAccessoryView = NSView()
     private let branchButton = SidebarBranchButton()
-    private let pullButton = PhasmHoverButton(
-        symbolName: "arrow.down",
-        lucideName: "arrow-down",
-        iconSize: 12,
-        pointSize: 11.5,
-        weight: .medium,
-        cornerRadius: PhasmRadius.xs,
-        toolTip: "Pull"
-    )
-    private let pushButton = PhasmHoverButton(
-        symbolName: "arrow.up",
-        lucideName: "arrow-up",
-        iconSize: 12,
-        pointSize: 11.5,
-        weight: .medium,
-        cornerRadius: PhasmRadius.xs,
-        toolTip: "Push"
-    )
     private let gitMoreButton = PhasmHoverButton(
         symbolName: "ellipsis.circle",
         lucideName: "ellipsis",
@@ -101,6 +102,7 @@ final class LeftSidebarViewController: NSViewController {
         cornerRadius: PhasmRadius.xs,
         toolTip: "More Git Actions"
     )
+    private let gitFilterRowView = NSView()
     private let gitFilterContainer = SidebarInputContainerView()
     private let gitFilterIconView = NSImageView()
     private let gitFilterField = NSTextField()
@@ -125,20 +127,42 @@ final class LeftSidebarViewController: NSViewController {
     private let commitDivider = PhasmHairlineView(orientation: .horizontal)
     private let commitFieldContainer = SidebarInputContainerView()
     private let commitField = NSTextField()
-    private let commitButton = PhasmPillButton(
-        title: "Commit",
-        fontSize: 11.5,
-        weight: .medium,
-        cornerRadius: PhasmRadius.s,
-        horizontalPadding: 10,
-        verticalPadding: 3,
-        toolTip: "Commit Staged Changes (Cmd+K)"
-    )
-    private let amendCheckbox = NSButton(checkboxWithTitle: "Amend", target: nil, action: nil)
+    private let commitSplitButton = SidebarSplitCommitButton()
     private let gitEmptyLabel = NSTextField(wrappingLabelWithString: "No Git repository")
     private let gitScrollView = NSScrollView()
-    private let gitTableView = NSTableView()
+    private let gitTableView = GitChangesTableView()
     private let gitContextMenu = NSMenu()
+
+    private let gitHistorySectionView = SidebarSectionContainerView(title: "Git History")
+    private let gitHistoryFilterContainer = SidebarInputContainerView()
+    private let gitHistoryFilterIconView = NSImageView()
+    private let gitHistoryFilterField = NSTextField()
+    private let gitHistoryFilterClearButton = PhasmHoverButton(
+        symbolName: "xmark.circle.fill",
+        lucideName: "x",
+        iconSize: 10,
+        pointSize: 9.5,
+        weight: .medium,
+        cornerRadius: PhasmRadius.xs,
+        toolTip: "Clear Filter"
+    )
+    private let historyFileFilterBar = NSView()
+    private let historyFileFilterLabel = NSTextField(labelWithString: "")
+    private let historyFileFilterClearButton = PhasmHoverButton(
+        symbolName: "xmark.circle.fill",
+        lucideName: "x",
+        iconSize: 10,
+        pointSize: 9.5,
+        weight: .medium,
+        cornerRadius: PhasmRadius.xs,
+        toolTip: "Clear File History Filter"
+    )
+    private var historyFileFilterTopConstraint: NSLayoutConstraint?
+    private var historyFileFilterHeightConstraint: NSLayoutConstraint?
+    private let gitHistoryEmptyLabel = NSTextField(wrappingLabelWithString: "No Git repository")
+    private let gitHistoryScrollView = NSScrollView()
+    private let gitHistoryTableView = NSTableView()
+    private let gitHistoryContextMenu = NSMenu()
 
     private var projects: [PhasmProject] = []
     private var activeProjectID: UUID?
@@ -153,13 +177,32 @@ final class LeftSidebarViewController: NSViewController {
     private var collapsedTerminalTabIDs: Set<UUID> = []
     private var showAgentStatus: Bool = false
     private var gitRows: [GitSidebarRow] = []
+    private var gitHistoryRows: [GitHistorySidebarRow] = []
     private var lastGitRowsInput: GitRowsInput?
     private var gitRowsBuildGeneration: UInt64 = 0
     private var gitRowsBuildTask: Task<Void, Never>?
     private var currentGitStatus: GitRepositoryStatus?
     private var gitStashes: [GitStashEntry] = []
+    private var gitHistoryState = GitHistoryViewState()
     private var isGitRemoteBusy = false
     private var gitFilterQuery: String = ""
+    private var gitHistoryFilterQuery: String = ""
+    var gitStagingMode: GitStagingMode = .multiFile {
+        didSet {
+            guard oldValue != gitStagingMode else { return }
+            if isViewLoaded {
+                gitTableView.allowsMultipleSelection = (gitStagingMode == .multiFile)
+            }
+            if currentGitStatus != nil {
+                rebuildGitRowsAndReload()
+            }
+        }
+    }
+
+    func setGitStagingMode(_ mode: GitStagingMode) {
+        gitStagingMode = mode
+    }
+
     private var isGitTreeMode: Bool = true
     private var collapsedGitDirectoryKeys: Set<String> = []
     private var availableBranches: [String] = []
@@ -167,12 +210,13 @@ final class LeftSidebarViewController: NSViewController {
     private var isReloadingTables = false
     private var suppressNextClickAction: (tableID: ObjectIdentifier, row: Int)?
 
-    private let canonicalSectionOrder: [SidebarSection] = [.workspaces, .terminals, .git]
-    private var visibleSections: Set<SidebarSection> = Set(SidebarSection.allCases)
+    private let canonicalSectionOrder: [SidebarSection] = [.workspaces, .terminals, .git, .gitHistory]
+    private var visibleSections: Set<SidebarSection> = SidebarSection.defaultVisibleSections
     private var sectionHeightRatios: [SidebarSection: CGFloat] = [
         .workspaces: 0.27,
         .terminals: 0.27,
         .git: 0.46,
+        .gitHistory: 0.30,
     ]
     private var visibleSectionWeights: [SidebarSection: CGFloat] = [
         .workspaces: 0.27,
@@ -184,6 +228,7 @@ final class LeftSidebarViewController: NSViewController {
     private var workspacesMinHeightConstraint: NSLayoutConstraint?
     private var terminalsMinHeightConstraint: NSLayoutConstraint?
     private var gitMinHeightConstraint: NSLayoutConstraint?
+    private var gitHistoryMinHeightConstraint: NSLayoutConstraint?
 
     override func loadView() {
         view = PhasmFrostedView(frame: .zero)
@@ -192,6 +237,7 @@ final class LeftSidebarViewController: NSViewController {
         setupWorkspacesSection()
         setupTerminalsSection()
         setupGitSection()
+        setupGitHistorySection()
 
         sectionsSplitView.isVertical = false
         sectionsSplitView.dividerStyle = .thin
@@ -211,9 +257,12 @@ final class LeftSidebarViewController: NSViewController {
         termMin.priority = NSLayoutConstraint.Priority(750)
         let gitMin = gitSectionView.heightAnchor.constraint(greaterThanOrEqualToConstant: 140)
         gitMin.priority = NSLayoutConstraint.Priority(750)
+        let gitHistoryMin = gitHistorySectionView.heightAnchor.constraint(greaterThanOrEqualToConstant: 120)
+        gitHistoryMin.priority = NSLayoutConstraint.Priority(750)
         workspacesMinHeightConstraint = wsMin
         terminalsMinHeightConstraint = termMin
         gitMinHeightConstraint = gitMin
+        gitHistoryMinHeightConstraint = gitHistoryMin
 
         NSLayoutConstraint.activate([
             headerBar.topAnchor.constraint(equalTo: view.topAnchor),
@@ -253,10 +302,16 @@ final class LeftSidebarViewController: NSViewController {
         gitStatus: GitRepositoryStatus?,
         branches: [String],
         stashes: [GitStashEntry] = [],
+        gitHistory: GitHistoryViewState = GitHistoryViewState(),
         isGitRemoteBusy: Bool = false,
-        showAgentStatus: Bool = false
+        showAgentStatus: Bool = false,
+        gitStagingMode: GitStagingMode? = nil
     ) {
         loadViewIfNeeded()
+
+        if let gitStagingMode, self.gitStagingMode != gitStagingMode {
+            self.gitStagingMode = gitStagingMode
+        }
 
         self.projects = projects
         self.activeProjectID = activeProjectID
@@ -288,6 +343,7 @@ final class LeftSidebarViewController: NSViewController {
         workspacesSectionView.setFocused(appState.focusedSection == .workspaces)
         terminalsSectionView.setFocused(appState.focusedSection == .terminals)
         gitSectionView.setFocused(appState.focusedSection == .git)
+        gitHistorySectionView.setFocused(appState.focusedSection == .gitHistory)
 
         isReloadingTables = true
         if newWorkspaceSnapshots != previousWorkspaceSnapshots {
@@ -326,8 +382,25 @@ final class LeftSidebarViewController: NSViewController {
             gitStatus: gitStatus,
             branches: branches,
             stashes: stashes,
+            gitHistory: gitHistory,
             isRemoteBusy: isGitRemoteBusy
         )
+    }
+
+    func revealCommitInHistory(hash: String) {
+        loadViewIfNeeded()
+        guard let row = gitHistoryRows.firstIndex(where: {
+            if case .commit(let commit, _) = $0 {
+                return commit.hash == hash
+            }
+            return false
+        }) else {
+            return
+        }
+        isReloadingTables = true
+        gitHistoryTableView.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+        gitHistoryTableView.scrollRowToVisible(row)
+        isReloadingTables = false
     }
 
     private func rebuildTerminalRows() {
@@ -364,32 +437,37 @@ final class LeftSidebarViewController: NSViewController {
         isReloadingTables = false
     }
 
-    func focusCommitInput(amend: Bool = false) {
+    func focusCommitInput() {
         loadViewIfNeeded()
-        if amend {
-            amendCheckbox.state = .on
-            updateCommitControls()
-        }
         view.window?.makeFirstResponder(commitField)
     }
 
     func submitCommitFromShortcut() {
-        let amend = amendCheckbox.state == .on
-        guard let gitStatus = currentGitStatus, amend || !gitStatus.stagedEntries.isEmpty else {
+        guard let gitStatus = currentGitStatus, !gitStatus.stagedEntries.isEmpty else {
             NSSound.beep()
             return
         }
         let message = commitField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !amend && message.isEmpty {
+        if message.isEmpty {
             focusCommitInput()
             return
         }
-        onCommit?(message, amend)
+        onCommit?(message, false)
+    }
+
+    func amendCommitFromMenu() {
+        loadViewIfNeeded()
+        let hasStaged = !(currentGitStatus?.stagedEntries.isEmpty ?? true)
+        let message = commitField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        if hasStaged || !message.isEmpty {
+            onCommit?(message, true)
+        } else {
+            focusCommitInput()
+        }
     }
 
     func clearCommitMessage() {
         commitField.stringValue = ""
-        amendCheckbox.state = .off
         updateCommitControls()
     }
 
@@ -461,6 +539,7 @@ final class LeftSidebarViewController: NSViewController {
         case .workspaces: return workspacesMinHeightConstraint
         case .terminals: return terminalsMinHeightConstraint
         case .git: return gitMinHeightConstraint
+        case .gitHistory: return gitHistoryMinHeightConstraint
         }
     }
 
@@ -620,6 +699,7 @@ final class LeftSidebarViewController: NSViewController {
         case .workspaces: return 56
         case .terminals: return 56
         case .git: return 140
+        case .gitHistory: return 120
         }
     }
 
@@ -628,6 +708,7 @@ final class LeftSidebarViewController: NSViewController {
         case .workspaces: return workspacesSectionView
         case .terminals: return terminalsSectionView
         case .git: return gitSectionView
+        case .gitHistory: return gitHistorySectionView
         }
     }
 
@@ -750,38 +831,52 @@ final class LeftSidebarViewController: NSViewController {
         gitSectionView.onSectionClicked = { [weak self] in
             self?.onFocusSection?(.git)
         }
+        gitSectionView.onPerformKeyEquivalent = { [weak self] event in
+            self?.handleGitSectionKeyEquivalent(event) ?? false
+        }
         gitSectionView.onRefreshTheme = { [weak self] in
             guard let self else { return }
+            self.branchButton.refreshTheme()
+            self.gitMoreButton.refreshTheme()
+            self.gitFilterContainer.refreshTheme()
             self.gitFilterField.textColor = PhasmColors.textPrimary
             self.gitFilterIconView.contentTintColor = PhasmColors.textTertiary
             self.gitFilterClearButton.normalTintColor = PhasmColors.textTertiary
+            self.gitViewModeButton.refreshTheme()
+            self.commitDivider.refreshTheme()
+            self.commitFieldContainer.refreshTheme()
             self.commitField.textColor = PhasmColors.textPrimary
-            self.applyAmendCheckboxAppearance()
+            self.commitSplitButton.refreshTheme()
             self.gitEmptyLabel.textColor = PhasmColors.textTertiary
-            let ahead = self.currentGitStatus?.branch.ahead ?? 0
-            let behind = self.currentGitStatus?.branch.behind ?? 0
-            self.pullButton.normalTintColor = behind > 0 ? PhasmColors.accentBlue : nil
-            self.pushButton.normalTintColor = ahead > 0 ? PhasmColors.accentBlue : nil
         }
 
         branchButton.target = self
         branchButton.action = #selector(branchButtonTapped)
         branchButton.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
-        pullButton.target = self
-        pullButton.action = #selector(pullButtonTapped)
-        pullButton.setContentHuggingPriority(.required, for: .horizontal)
-        pullButton.setContentCompressionResistancePriority(.required, for: .horizontal)
-
-        pushButton.target = self
-        pushButton.action = #selector(pushButtonTapped)
-        pushButton.setContentHuggingPriority(.required, for: .horizontal)
-        pushButton.setContentCompressionResistancePriority(.required, for: .horizontal)
-
         gitMoreButton.target = self
         gitMoreButton.action = #selector(gitMoreButtonTapped)
         gitMoreButton.setContentHuggingPriority(.required, for: .horizontal)
         gitMoreButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+
+        gitHeaderAccessoryView.translatesAutoresizingMaskIntoConstraints = false
+        gitHeaderAccessoryView.addSubview(branchButton)
+        gitHeaderAccessoryView.addSubview(gitMoreButton)
+        NSLayoutConstraint.activate([
+            branchButton.leadingAnchor.constraint(equalTo: gitHeaderAccessoryView.leadingAnchor),
+            branchButton.centerYAnchor.constraint(equalTo: gitHeaderAccessoryView.centerYAnchor),
+            branchButton.heightAnchor.constraint(equalToConstant: 22),
+
+            gitMoreButton.leadingAnchor.constraint(equalTo: branchButton.trailingAnchor, constant: 4),
+            gitMoreButton.trailingAnchor.constraint(equalTo: gitHeaderAccessoryView.trailingAnchor),
+            gitMoreButton.centerYAnchor.constraint(equalTo: gitHeaderAccessoryView.centerYAnchor),
+            gitMoreButton.widthAnchor.constraint(equalToConstant: 22),
+            gitMoreButton.heightAnchor.constraint(equalToConstant: 22),
+            gitHeaderAccessoryView.heightAnchor.constraint(equalToConstant: 22),
+        ])
+        gitSectionView.setHeaderTrailingAccessory(gitHeaderAccessoryView)
+
+        gitFilterRowView.translatesAutoresizingMaskIntoConstraints = false
 
         gitFilterIconView.image = PhasmIcons.lucide("search", size: 11, fallbackSymbol: "magnifyingglass")
         gitFilterIconView.imageScaling = .scaleProportionallyDown
@@ -822,21 +917,21 @@ final class LeftSidebarViewController: NSViewController {
         commitField.focusRingType = .none
         commitField.isBezeled = false
         commitField.drawsBackground = false
+        commitField.usesSingleLineMode = true
+        commitField.delegate = self
         commitField.translatesAutoresizingMaskIntoConstraints = false
         commitField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
         commitFieldContainer.addSubview(commitField)
 
-        commitButton.target = self
-        commitButton.action = #selector(commitTapped)
-        commitButton.setContentHuggingPriority(.required, for: .horizontal)
-
-        amendCheckbox.target = self
-        amendCheckbox.action = #selector(amendCheckboxToggled)
-        amendCheckbox.controlSize = .small
-        amendCheckbox.font = .systemFont(ofSize: 11)
-        amendCheckbox.translatesAutoresizingMaskIntoConstraints = false
-        applyAmendCheckboxAppearance()
+        commitSplitButton.onPrimaryClick = { [weak self] in
+            self?.commitPrimaryTapped()
+        }
+        commitSplitButton.onMenuClick = { [weak self] anchorView in
+            self?.showCommitMenu(anchoredTo: anchorView)
+        }
+        commitSplitButton.setContentHuggingPriority(.required, for: .horizontal)
+        commitSplitButton.setContentCompressionResistancePriority(.required, for: .horizontal)
 
         configureSidebarTable(
             gitTableView,
@@ -845,6 +940,10 @@ final class LeftSidebarViewController: NSViewController {
             rowHeight: 24,
             action: #selector(gitTableClicked)
         )
+        gitTableView.allowsMultipleSelection = (gitStagingMode == .multiFile)
+        gitTableView.onSpaceKey = { [weak self] in
+            self?.toggleStagingForSelectedGitRows()
+        }
         gitContextMenu.autoenablesItems = false
         gitContextMenu.delegate = self
         gitTableView.menu = gitContextMenu
@@ -855,43 +954,25 @@ final class LeftSidebarViewController: NSViewController {
         gitEmptyLabel.translatesAutoresizingMaskIntoConstraints = false
         gitEmptyLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
+        gitFilterRowView.addSubview(gitFilterContainer)
+        gitFilterRowView.addSubview(gitViewModeButton)
+
         let body = gitSectionView.contentView
-        body.addSubview(branchButton)
-        body.addSubview(pullButton)
-        body.addSubview(pushButton)
-        body.addSubview(gitMoreButton)
-        body.addSubview(gitFilterContainer)
-        body.addSubview(gitViewModeButton)
+        body.addSubview(gitFilterRowView)
         body.addSubview(gitScrollView)
         body.addSubview(commitDivider)
         body.addSubview(commitFieldContainer)
-        body.addSubview(commitButton)
-        body.addSubview(amendCheckbox)
+        body.addSubview(commitSplitButton)
         body.addSubview(gitEmptyLabel)
 
         NSLayoutConstraint.activate([
-            branchButton.topAnchor.constraint(equalTo: body.topAnchor, constant: 2),
-            branchButton.leadingAnchor.constraint(equalTo: body.leadingAnchor, constant: PhasmSpacing.sm),
-            branchButton.trailingAnchor.constraint(lessThanOrEqualTo: pullButton.leadingAnchor, constant: -4),
-            branchButton.heightAnchor.constraint(equalToConstant: 24),
+            gitFilterRowView.topAnchor.constraint(equalTo: body.topAnchor, constant: 4),
+            gitFilterRowView.leadingAnchor.constraint(equalTo: body.leadingAnchor, constant: PhasmSpacing.sm),
+            gitFilterRowView.trailingAnchor.constraint(equalTo: body.trailingAnchor, constant: -PhasmSpacing.sm),
+            gitFilterRowView.heightAnchor.constraint(equalToConstant: 24),
 
-            pullButton.centerYAnchor.constraint(equalTo: branchButton.centerYAnchor),
-            pullButton.trailingAnchor.constraint(equalTo: pushButton.leadingAnchor, constant: -2),
-            pullButton.widthAnchor.constraint(equalToConstant: 22),
-            pullButton.heightAnchor.constraint(equalToConstant: 22),
-
-            pushButton.centerYAnchor.constraint(equalTo: branchButton.centerYAnchor),
-            pushButton.trailingAnchor.constraint(equalTo: gitMoreButton.leadingAnchor, constant: -2),
-            pushButton.widthAnchor.constraint(equalToConstant: 22),
-            pushButton.heightAnchor.constraint(equalToConstant: 22),
-
-            gitMoreButton.centerYAnchor.constraint(equalTo: branchButton.centerYAnchor),
-            gitMoreButton.trailingAnchor.constraint(equalTo: body.trailingAnchor, constant: -PhasmSpacing.sm),
-            gitMoreButton.widthAnchor.constraint(equalToConstant: 22),
-            gitMoreButton.heightAnchor.constraint(equalToConstant: 22),
-
-            gitFilterContainer.topAnchor.constraint(equalTo: branchButton.bottomAnchor, constant: 6),
-            gitFilterContainer.leadingAnchor.constraint(equalTo: body.leadingAnchor, constant: PhasmSpacing.sm),
+            gitFilterContainer.centerYAnchor.constraint(equalTo: gitFilterRowView.centerYAnchor),
+            gitFilterContainer.leadingAnchor.constraint(equalTo: gitFilterRowView.leadingAnchor),
             gitFilterContainer.trailingAnchor.constraint(equalTo: gitViewModeButton.leadingAnchor, constant: -4),
             gitFilterContainer.heightAnchor.constraint(equalToConstant: 24),
 
@@ -909,12 +990,12 @@ final class LeftSidebarViewController: NSViewController {
             gitFilterClearButton.widthAnchor.constraint(equalToConstant: 16),
             gitFilterClearButton.heightAnchor.constraint(equalToConstant: 16),
 
-            gitViewModeButton.centerYAnchor.constraint(equalTo: gitFilterContainer.centerYAnchor),
-            gitViewModeButton.trailingAnchor.constraint(equalTo: body.trailingAnchor, constant: -PhasmSpacing.sm),
+            gitViewModeButton.centerYAnchor.constraint(equalTo: gitFilterRowView.centerYAnchor),
+            gitViewModeButton.trailingAnchor.constraint(equalTo: gitFilterRowView.trailingAnchor),
             gitViewModeButton.widthAnchor.constraint(equalToConstant: 22),
             gitViewModeButton.heightAnchor.constraint(equalToConstant: 22),
 
-            gitScrollView.topAnchor.constraint(equalTo: gitFilterContainer.bottomAnchor, constant: 4),
+            gitScrollView.topAnchor.constraint(equalTo: gitFilterRowView.bottomAnchor, constant: 4),
             gitScrollView.leadingAnchor.constraint(equalTo: body.leadingAnchor),
             gitScrollView.trailingAnchor.constraint(equalTo: body.trailingAnchor),
             gitScrollView.bottomAnchor.constraint(equalTo: commitDivider.topAnchor),
@@ -924,24 +1005,159 @@ final class LeftSidebarViewController: NSViewController {
             commitDivider.bottomAnchor.constraint(equalTo: commitFieldContainer.topAnchor, constant: -6),
 
             commitFieldContainer.leadingAnchor.constraint(equalTo: body.leadingAnchor, constant: PhasmSpacing.sm),
-            commitFieldContainer.trailingAnchor.constraint(equalTo: commitButton.leadingAnchor, constant: -6),
-            commitFieldContainer.bottomAnchor.constraint(equalTo: amendCheckbox.topAnchor, constant: -4),
+            commitFieldContainer.trailingAnchor.constraint(equalTo: commitSplitButton.leadingAnchor, constant: -6),
+            commitFieldContainer.bottomAnchor.constraint(equalTo: body.bottomAnchor, constant: -6),
             commitFieldContainer.heightAnchor.constraint(equalToConstant: 26),
 
             commitField.leadingAnchor.constraint(equalTo: commitFieldContainer.leadingAnchor, constant: PhasmSpacing.s),
             commitField.trailingAnchor.constraint(equalTo: commitFieldContainer.trailingAnchor, constant: -PhasmSpacing.s),
             commitField.centerYAnchor.constraint(equalTo: commitFieldContainer.centerYAnchor),
 
-            commitButton.centerYAnchor.constraint(equalTo: commitFieldContainer.centerYAnchor),
-            commitButton.trailingAnchor.constraint(equalTo: body.trailingAnchor, constant: -PhasmSpacing.sm),
-            commitButton.heightAnchor.constraint(equalToConstant: 26),
-
-            amendCheckbox.leadingAnchor.constraint(equalTo: body.leadingAnchor, constant: PhasmSpacing.sm),
-            amendCheckbox.bottomAnchor.constraint(equalTo: body.bottomAnchor, constant: -6),
+            commitSplitButton.centerYAnchor.constraint(equalTo: commitFieldContainer.centerYAnchor),
+            commitSplitButton.trailingAnchor.constraint(equalTo: body.trailingAnchor, constant: -PhasmSpacing.sm),
+            commitSplitButton.heightAnchor.constraint(equalToConstant: 26),
 
             gitEmptyLabel.centerYAnchor.constraint(equalTo: body.centerYAnchor),
             gitEmptyLabel.leadingAnchor.constraint(equalTo: body.leadingAnchor, constant: 14),
             gitEmptyLabel.trailingAnchor.constraint(equalTo: body.trailingAnchor, constant: -14),
+        ])
+    }
+
+    private func setupGitHistorySection() {
+        gitHistorySectionView.onSectionClicked = { [weak self] in
+            self?.onFocusSection?(.gitHistory)
+        }
+        gitHistorySectionView.onPerformKeyEquivalent = { [weak self] event in
+            self?.handleGitHistorySectionKeyEquivalent(event) ?? false
+        }
+        gitHistorySectionView.onRefreshTheme = { [weak self] in
+            guard let self else { return }
+            self.gitHistoryFilterContainer.refreshTheme()
+            self.gitHistoryFilterField.textColor = PhasmColors.textPrimary
+            self.gitHistoryFilterIconView.contentTintColor = PhasmColors.textTertiary
+            self.gitHistoryFilterClearButton.normalTintColor = PhasmColors.textTertiary
+            self.historyFileFilterLabel.textColor = PhasmColors.accentBlue
+            self.historyFileFilterClearButton.normalTintColor = PhasmColors.textTertiary
+            self.gitHistoryEmptyLabel.textColor = PhasmColors.textTertiary
+        }
+
+        gitHistoryFilterIconView.image = PhasmIcons.lucide("search", size: 11, fallbackSymbol: "magnifyingglass")
+        gitHistoryFilterIconView.imageScaling = .scaleProportionallyDown
+        gitHistoryFilterIconView.contentTintColor = PhasmColors.textTertiary
+        gitHistoryFilterIconView.translatesAutoresizingMaskIntoConstraints = false
+
+        gitHistoryFilterField.placeholderString = "Filter commits (message, author, sha)..."
+        gitHistoryFilterField.font = .systemFont(ofSize: 11.5)
+        gitHistoryFilterField.textColor = PhasmColors.textPrimary
+        gitHistoryFilterField.focusRingType = .none
+        gitHistoryFilterField.isBezeled = false
+        gitHistoryFilterField.drawsBackground = false
+        gitHistoryFilterField.usesSingleLineMode = true
+        gitHistoryFilterField.delegate = self
+        gitHistoryFilterField.translatesAutoresizingMaskIntoConstraints = false
+        gitHistoryFilterField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        gitHistoryFilterClearButton.target = self
+        gitHistoryFilterClearButton.action = #selector(gitHistoryFilterClearTapped)
+        gitHistoryFilterClearButton.normalTintColor = PhasmColors.textTertiary
+        gitHistoryFilterClearButton.isHidden = true
+        gitHistoryFilterClearButton.setContentHuggingPriority(.required, for: .horizontal)
+        gitHistoryFilterClearButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+
+        gitHistoryFilterContainer.addSubview(gitHistoryFilterIconView)
+        gitHistoryFilterContainer.addSubview(gitHistoryFilterField)
+        gitHistoryFilterContainer.addSubview(gitHistoryFilterClearButton)
+
+        historyFileFilterBar.translatesAutoresizingMaskIntoConstraints = false
+        historyFileFilterBar.isHidden = true
+        historyFileFilterLabel.font = .systemFont(ofSize: 11, weight: .medium)
+        historyFileFilterLabel.textColor = PhasmColors.accentBlue
+        historyFileFilterLabel.lineBreakMode = .byTruncatingMiddle
+        historyFileFilterLabel.translatesAutoresizingMaskIntoConstraints = false
+        historyFileFilterLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        historyFileFilterClearButton.target = self
+        historyFileFilterClearButton.action = #selector(historyFileFilterClearTapped)
+        historyFileFilterClearButton.normalTintColor = PhasmColors.textTertiary
+        historyFileFilterClearButton.setContentHuggingPriority(.required, for: .horizontal)
+        historyFileFilterClearButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+
+        historyFileFilterBar.addSubview(historyFileFilterLabel)
+        historyFileFilterBar.addSubview(historyFileFilterClearButton)
+
+        configureSidebarTable(
+            gitHistoryTableView,
+            scrollView: gitHistoryScrollView,
+            columnID: "GitHistoryColumn",
+            rowHeight: 44,
+            action: #selector(gitHistoryTableClicked)
+        )
+        gitHistoryContextMenu.autoenablesItems = false
+        gitHistoryContextMenu.delegate = self
+        gitHistoryTableView.menu = gitHistoryContextMenu
+
+        gitHistoryEmptyLabel.font = .systemFont(ofSize: 11.5)
+        gitHistoryEmptyLabel.textColor = PhasmColors.textTertiary
+        gitHistoryEmptyLabel.alignment = .center
+        gitHistoryEmptyLabel.translatesAutoresizingMaskIntoConstraints = false
+        gitHistoryEmptyLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        let body = gitHistorySectionView.contentView
+        body.addSubview(gitHistoryFilterContainer)
+        body.addSubview(historyFileFilterBar)
+        body.addSubview(gitHistoryScrollView)
+        body.addSubview(gitHistoryEmptyLabel)
+
+        let historyFilterTop = historyFileFilterBar.topAnchor.constraint(
+            equalTo: gitHistoryFilterContainer.bottomAnchor,
+            constant: 0
+        )
+        let historyFilterHeight = historyFileFilterBar.heightAnchor.constraint(equalToConstant: 0)
+        historyFileFilterTopConstraint = historyFilterTop
+        historyFileFilterHeightConstraint = historyFilterHeight
+
+        NSLayoutConstraint.activate([
+            gitHistoryFilterContainer.topAnchor.constraint(equalTo: body.topAnchor, constant: 4),
+            gitHistoryFilterContainer.leadingAnchor.constraint(equalTo: body.leadingAnchor, constant: PhasmSpacing.sm),
+            gitHistoryFilterContainer.trailingAnchor.constraint(equalTo: body.trailingAnchor, constant: -PhasmSpacing.sm),
+            gitHistoryFilterContainer.heightAnchor.constraint(equalToConstant: 24),
+
+            gitHistoryFilterIconView.leadingAnchor.constraint(equalTo: gitHistoryFilterContainer.leadingAnchor, constant: 6),
+            gitHistoryFilterIconView.centerYAnchor.constraint(equalTo: gitHistoryFilterContainer.centerYAnchor),
+            gitHistoryFilterIconView.widthAnchor.constraint(equalToConstant: 11),
+            gitHistoryFilterIconView.heightAnchor.constraint(equalToConstant: 11),
+
+            gitHistoryFilterField.leadingAnchor.constraint(equalTo: gitHistoryFilterIconView.trailingAnchor, constant: 4),
+            gitHistoryFilterField.trailingAnchor.constraint(equalTo: gitHistoryFilterClearButton.leadingAnchor, constant: -2),
+            gitHistoryFilterField.centerYAnchor.constraint(equalTo: gitHistoryFilterContainer.centerYAnchor),
+
+            gitHistoryFilterClearButton.trailingAnchor.constraint(equalTo: gitHistoryFilterContainer.trailingAnchor, constant: -3),
+            gitHistoryFilterClearButton.centerYAnchor.constraint(equalTo: gitHistoryFilterContainer.centerYAnchor),
+            gitHistoryFilterClearButton.widthAnchor.constraint(equalToConstant: 16),
+            gitHistoryFilterClearButton.heightAnchor.constraint(equalToConstant: 16),
+
+            historyFilterTop,
+            historyFileFilterBar.leadingAnchor.constraint(equalTo: body.leadingAnchor, constant: PhasmSpacing.sm),
+            historyFileFilterBar.trailingAnchor.constraint(equalTo: body.trailingAnchor, constant: -PhasmSpacing.sm),
+            historyFilterHeight,
+
+            historyFileFilterLabel.leadingAnchor.constraint(equalTo: historyFileFilterBar.leadingAnchor, constant: 2),
+            historyFileFilterLabel.trailingAnchor.constraint(lessThanOrEqualTo: historyFileFilterClearButton.leadingAnchor, constant: -4),
+            historyFileFilterLabel.centerYAnchor.constraint(equalTo: historyFileFilterBar.centerYAnchor),
+
+            historyFileFilterClearButton.trailingAnchor.constraint(equalTo: historyFileFilterBar.trailingAnchor),
+            historyFileFilterClearButton.centerYAnchor.constraint(equalTo: historyFileFilterBar.centerYAnchor),
+            historyFileFilterClearButton.widthAnchor.constraint(equalToConstant: 16),
+            historyFileFilterClearButton.heightAnchor.constraint(equalToConstant: 16),
+
+            gitHistoryScrollView.topAnchor.constraint(equalTo: historyFileFilterBar.bottomAnchor, constant: 4),
+            gitHistoryScrollView.leadingAnchor.constraint(equalTo: body.leadingAnchor),
+            gitHistoryScrollView.trailingAnchor.constraint(equalTo: body.trailingAnchor),
+            gitHistoryScrollView.bottomAnchor.constraint(equalTo: body.bottomAnchor),
+
+            gitHistoryEmptyLabel.centerYAnchor.constraint(equalTo: body.centerYAnchor),
+            gitHistoryEmptyLabel.leadingAnchor.constraint(equalTo: body.leadingAnchor, constant: 14),
+            gitHistoryEmptyLabel.trailingAnchor.constraint(equalTo: body.trailingAnchor, constant: -14),
         ])
     }
 
@@ -978,6 +1194,7 @@ final class LeftSidebarViewController: NSViewController {
         gitStatus: GitRepositoryStatus?,
         branches: [String],
         stashes: [GitStashEntry],
+        gitHistory: GitHistoryViewState,
         isRemoteBusy: Bool
     ) {
         let hasRepo = rootURL != nil && gitStatus != nil
@@ -987,20 +1204,21 @@ final class LeftSidebarViewController: NSViewController {
         }
         currentGitStatus = gitStatus
         gitStashes = hasRepo ? stashes : []
+        gitHistoryState = hasRepo ? gitHistory : GitHistoryViewState()
         isGitRemoteBusy = isRemoteBusy
 
-        branchButton.isHidden = !hasRepo
-        pullButton.isHidden = !hasRepo
-        pushButton.isHidden = !hasRepo
-        gitMoreButton.isHidden = !hasRepo
-        gitFilterContainer.isHidden = !hasRepo
-        gitViewModeButton.isHidden = !hasRepo
+        gitHeaderAccessoryView.isHidden = !hasRepo
+        gitFilterRowView.isHidden = !hasRepo
+        gitScrollView.isHidden = !hasRepo
         commitDivider.isHidden = !hasRepo
         commitFieldContainer.isHidden = !hasRepo
-        commitButton.isHidden = !hasRepo
-        amendCheckbox.isHidden = !hasRepo
-        gitScrollView.isHidden = !hasRepo
+        commitSplitButton.isHidden = !hasRepo
         gitEmptyLabel.isHidden = hasRepo
+
+        gitHistoryFilterContainer.isHidden = !hasRepo
+        gitHistoryScrollView.isHidden = !hasRepo
+        gitHistoryEmptyLabel.isHidden = hasRepo
+        updateHistoryFileFilterBar(hasRepo: hasRepo)
 
         guard let gitStatus else {
             availableBranches = []
@@ -1013,6 +1231,12 @@ final class LeftSidebarViewController: NSViewController {
                 gitRows = []
                 isReloadingTables = true
                 gitTableView.reloadData()
+                isReloadingTables = false
+            }
+            if !gitHistoryRows.isEmpty {
+                gitHistoryRows = []
+                isReloadingTables = true
+                gitHistoryTableView.reloadData()
                 isReloadingTables = false
             }
             return
@@ -1031,15 +1255,72 @@ final class LeftSidebarViewController: NSViewController {
         }
         branchButton.setBranchName(currentBranch, ahead: ahead, behind: behind)
 
-        pullButton.isEnabled = !isRemoteBusy
-        pushButton.isEnabled = !isRemoteBusy
-        pullButton.toolTip = behind > 0 ? "Pull (↓\(behind))" : "Pull"
-        pushButton.toolTip = ahead > 0 ? "Push (↑\(ahead))" : "Push"
-        pullButton.normalTintColor = behind > 0 ? PhasmColors.accentBlue : nil
-        pushButton.normalTintColor = ahead > 0 ? PhasmColors.accentBlue : nil
-
         updateCommitControls()
         rebuildGitRowsAndReload()
+        rebuildGitHistoryRowsAndReload()
+    }
+
+    private func updateHistoryFileFilterBar(hasRepo: Bool) {
+        if hasRepo, let filePath = gitHistoryState.fileFilterPath, !filePath.isEmpty {
+            historyFileFilterBar.isHidden = false
+            historyFileFilterLabel.stringValue = "File: \(URL(fileURLWithPath: filePath).lastPathComponent)"
+            historyFileFilterLabel.toolTip = filePath
+            historyFileFilterTopConstraint?.constant = 4
+            historyFileFilterHeightConstraint?.constant = 20
+        } else {
+            historyFileFilterBar.isHidden = true
+            historyFileFilterTopConstraint?.constant = 0
+            historyFileFilterHeightConstraint?.constant = 0
+        }
+    }
+
+    private func handleGitSectionKeyEquivalent(_ event: NSEvent) -> Bool {
+        guard !gitSectionView.isHidden,
+              activeWorkspaceRootURL != nil,
+              currentGitStatus != nil,
+              let firstResponderView = view.window?.firstResponder as? NSView,
+              firstResponderView.isDescendant(of: gitSectionView) else {
+            return false
+        }
+
+        let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        let chars = event.charactersIgnoringModifiers?.lowercased() ?? ""
+        if modifiers == .command, chars == "f" {
+            onFocusSection?(.git)
+            view.window?.makeFirstResponder(gitFilterField)
+            return true
+        }
+        if modifiers == .command,
+           (event.keyCode == 36 || event.keyCode == 76),
+           (firstResponderView === commitField || firstResponderView.isDescendant(of: commitField)) {
+            commitPrimaryTapped()
+            return true
+        }
+        return false
+    }
+
+    private func handleGitHistorySectionKeyEquivalent(_ event: NSEvent) -> Bool {
+        guard !gitHistorySectionView.isHidden,
+              activeWorkspaceRootURL != nil,
+              currentGitStatus != nil,
+              let firstResponderView = view.window?.firstResponder as? NSView,
+              firstResponderView.isDescendant(of: gitHistorySectionView) else {
+            return false
+        }
+
+        let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        let chars = event.charactersIgnoringModifiers?.lowercased() ?? ""
+        if modifiers == .command, chars == "f" {
+            onFocusSection?(.gitHistory)
+            view.window?.makeFirstResponder(gitHistoryFilterField)
+            return true
+        }
+        return false
+    }
+
+    @objc private func historyFileFilterClearTapped() {
+        onFocusSection?(.gitHistory)
+        onClearHistoryFileFilter?()
     }
 
     private func rebuildGitRowsAndReload() {
@@ -1050,7 +1331,8 @@ final class LeftSidebarViewController: NSViewController {
             stashes: gitStashes,
             filterQuery: gitFilterQuery.trimmingCharacters(in: .whitespacesAndNewlines),
             isTreeMode: isGitTreeMode,
-            collapsedDirectoryKeys: collapsedGitDirectoryKeys
+            collapsedDirectoryKeys: collapsedGitDirectoryKeys,
+            stagingMode: gitStagingMode
         )
         guard input != lastGitRowsInput else { return }
         lastGitRowsInput = input
@@ -1075,6 +1357,20 @@ final class LeftSidebarViewController: NSViewController {
         }
     }
 
+    private func rebuildGitHistoryRowsAndReload() {
+        guard currentGitStatus != nil else { return }
+        let rows = Self.buildHistoryRows(
+            state: gitHistoryState,
+            filterQuery: gitHistoryFilterQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        )
+        if gitHistoryRows != rows {
+            gitHistoryRows = rows
+            isReloadingTables = true
+            gitHistoryTableView.reloadData()
+            isReloadingTables = false
+        }
+    }
+
     private func applyBuiltGitRows(_ rows: [GitSidebarRow]) {
         let rowsChanged = gitRows != rows
         gitRows = rows
@@ -1087,41 +1383,83 @@ final class LeftSidebarViewController: NSViewController {
 
     nonisolated private static func buildGitRows(for input: GitRowsInput) -> [GitSidebarRow] {
         var rows: [GitSidebarRow] = []
-        let stagedAll = input.entries.filter(\.isStaged)
-        let changesAll = input.entries.filter { $0.isUnstaged || $0.isUntracked }
         let isFiltering = !input.filterQuery.isEmpty
-        let staged = GitFileTreeBuilder.filter(stagedAll, query: input.filterQuery)
-        let changes = GitFileTreeBuilder.filter(changesAll, query: input.filterQuery)
 
-        if !staged.isEmpty {
-            let countLabel = isFiltering ? "\(staged.count)/\(stagedAll.count)" : "\(staged.count)"
-            rows.append(.header("Staged (\(countLabel))"))
-            appendGitFileRows(
-                from: staged,
-                staged: true,
-                sectionKey: "staged",
-                isTreeMode: input.isTreeMode,
-                collapsedDirectoryKeys: input.collapsedDirectoryKeys,
-                into: &rows
+        switch input.stagingMode {
+        case .multiFile:
+            let allUnified = GitFileTreeBuilder.unifiedEntries(
+                from: GitRepositoryStatus(branch: GitBranchStatus(), entries: input.entries)
             )
+            let filtered = GitFileTreeBuilder.filter(allUnified, query: input.filterQuery)
+
+            if allUnified.isEmpty {
+                rows.append(.header("Working tree clean"))
+            } else if filtered.isEmpty {
+                rows.append(.header("No matching files"))
+            } else {
+                let stagedCount = allUnified.filter(\.hasStagedChanges).count
+                let title = isFiltering
+                    ? "Changes (\(filtered.count)/\(allUnified.count))"
+                    : "Changes (\(stagedCount)/\(allUnified.count))"
+                let headerCheckState = GitFileTreeBuilder.aggregatedCheckState(for: filtered)
+                rows.append(
+                    .changesHeader(
+                        title: title,
+                        checkState: headerCheckState,
+                        paths: filtered.map(\.path),
+                        isFiltered: isFiltering
+                    )
+                )
+                appendGitFileRows(
+                    from: filtered,
+                    isTreeMode: input.isTreeMode,
+                    collapsedDirectoryKeys: input.collapsedDirectoryKeys,
+                    into: &rows
+                )
+            }
+
+        case .singleFile:
+            let allStaged = input.entries.filter(\.isStaged)
+            let allChanges = input.entries.filter { $0.isUnstaged || $0.isUntracked }
+            let filteredStaged = GitFileTreeBuilder.filter(allStaged, query: input.filterQuery)
+            let filteredChanges = GitFileTreeBuilder.filter(allChanges, query: input.filterQuery)
+
+            if allStaged.isEmpty && allChanges.isEmpty {
+                rows.append(.header("Working tree clean"))
+            } else if filteredStaged.isEmpty && filteredChanges.isEmpty {
+                rows.append(.header("No matching files"))
+            } else {
+                if !filteredStaged.isEmpty {
+                    let stagedTitle = isFiltering
+                        ? "Staged (\(filteredStaged.count)/\(allStaged.count))"
+                        : "Staged (\(allStaged.count))"
+                    rows.append(.header(stagedTitle))
+                    appendClassicGitFileRows(
+                        from: filteredStaged,
+                        staged: true,
+                        sectionKey: "staged",
+                        isTreeMode: input.isTreeMode,
+                        collapsedDirectoryKeys: input.collapsedDirectoryKeys,
+                        into: &rows
+                    )
+                }
+                if !filteredChanges.isEmpty {
+                    let changesTitle = isFiltering
+                        ? "Changes (\(filteredChanges.count)/\(allChanges.count))"
+                        : "Changes (\(allChanges.count))"
+                    rows.append(.header(changesTitle))
+                    appendClassicGitFileRows(
+                        from: filteredChanges,
+                        staged: false,
+                        sectionKey: "changes",
+                        isTreeMode: input.isTreeMode,
+                        collapsedDirectoryKeys: input.collapsedDirectoryKeys,
+                        into: &rows
+                    )
+                }
+            }
         }
-        if !changes.isEmpty {
-            let countLabel = isFiltering ? "\(changes.count)/\(changesAll.count)" : "\(changes.count)"
-            rows.append(.header("Changes (\(countLabel))"))
-            appendGitFileRows(
-                from: changes,
-                staged: false,
-                sectionKey: "changes",
-                isTreeMode: input.isTreeMode,
-                collapsedDirectoryKeys: input.collapsedDirectoryKeys,
-                into: &rows
-            )
-        }
-        if stagedAll.isEmpty && changesAll.isEmpty {
-            rows.append(.header("Working tree clean"))
-        } else if staged.isEmpty && changes.isEmpty {
-            rows.append(.header("No matching files"))
-        }
+
         if !input.stashes.isEmpty {
             rows.append(.header("Stashes (\(input.stashes.count))"))
             rows.append(contentsOf: input.stashes.map { .stash($0) })
@@ -1129,7 +1467,118 @@ final class LeftSidebarViewController: NSViewController {
         return rows
     }
 
+    nonisolated private static func buildHistoryRows(
+        state: GitHistoryViewState,
+        filterQuery: String
+    ) -> [GitHistorySidebarRow] {
+        var rows: [GitHistorySidebarRow] = []
+        if let error = state.errorMessage, !error.isEmpty {
+            rows.append(.header(error))
+            return rows
+        }
+        if state.commits.isEmpty {
+            if state.isLoading {
+                rows.append(.header("Loading history..."))
+            } else {
+                rows.append(.header("No commits"))
+            }
+            return rows
+        }
+
+        let filtered: [GitCommitSummary]
+        if filterQuery.isEmpty {
+            filtered = state.commits
+        } else {
+            filtered = state.commits.filter { commit in
+                if commit.subject.localizedCaseInsensitiveContains(filterQuery)
+                    || commit.authorName.localizedCaseInsensitiveContains(filterQuery)
+                    || commit.authorEmail.localizedCaseInsensitiveContains(filterQuery)
+                    || commit.shortHash.localizedCaseInsensitiveContains(filterQuery)
+                    || commit.hash.localizedCaseInsensitiveContains(filterQuery)
+                    || commit.refs.contains(where: { $0.localizedCaseInsensitiveContains(filterQuery) }) {
+                    return true
+                }
+                if let files = state.commitFilesByHash[commit.hash],
+                   files.contains(where: { $0.path.localizedCaseInsensitiveContains(filterQuery) }) {
+                    return true
+                }
+                return false
+            }
+        }
+
+        if filtered.isEmpty {
+            rows.append(.header("No matching commits"))
+        } else {
+            for commit in filtered {
+                let isExpanded = state.expandedCommitHash == commit.hash
+                rows.append(.commit(commit, isExpanded: isExpanded))
+                if isExpanded {
+                    if state.loadingCommitFilesHash == commit.hash && state.commitFilesByHash[commit.hash] == nil {
+                        rows.append(.commitLoading(commitHash: commit.hash))
+                    } else if let files = state.commitFilesByHash[commit.hash] {
+                        if files.isEmpty {
+                            rows.append(.header("No changed files"))
+                        } else {
+                            for file in files {
+                                rows.append(.commitFile(commit: commit, file: file))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if state.hasMore {
+            rows.append(.loadMoreCommits(isLoading: state.isLoading))
+        }
+        return rows
+    }
+
     nonisolated private static func appendGitFileRows(
+        from entries: [GitUnifiedChangeEntry],
+        isTreeMode: Bool,
+        collapsedDirectoryKeys: Set<String>,
+        into rows: inout [GitSidebarRow]
+    ) {
+        if isTreeMode {
+            let treeRows = GitFileTreeBuilder.buildUnifiedRows(
+                from: entries,
+                collapsedDirectoryKeys: collapsedDirectoryKeys
+            )
+            for treeRow in treeRows {
+                switch treeRow {
+                case .directory(
+                    let key,
+                    let displayName,
+                    let fullPath,
+                    let depth,
+                    let fileCount,
+                    let checkState,
+                    let filePaths,
+                    let isCollapsed
+                ):
+                    rows.append(
+                        .directory(
+                            key: key,
+                            displayName: displayName,
+                            fullPath: fullPath,
+                            depth: depth,
+                            fileCount: fileCount,
+                            checkState: checkState,
+                            filePaths: filePaths,
+                            isCollapsed: isCollapsed
+                        )
+                    )
+                case .file(let entry, let displayName, let depth):
+                    rows.append(.entry(entry, displayName: displayName, depth: depth))
+                }
+            }
+        } else {
+            rows.append(contentsOf: entries.map { .entry($0, displayName: $0.path, depth: 0) })
+        }
+    }
+
+    nonisolated private static func appendClassicGitFileRows(
         from entries: [GitStatusEntry],
         staged: Bool,
         sectionKey: String,
@@ -1145,7 +1594,14 @@ final class LeftSidebarViewController: NSViewController {
             )
             for treeRow in treeRows {
                 switch treeRow {
-                case .directory(let key, let displayName, let fullPath, let depth, let fileCount, let isCollapsed):
+                case .directory(
+                    let key,
+                    let displayName,
+                    let fullPath,
+                    let depth,
+                    let fileCount,
+                    let isCollapsed
+                ):
                     rows.append(
                         .directory(
                             key: key,
@@ -1153,15 +1609,17 @@ final class LeftSidebarViewController: NSViewController {
                             fullPath: fullPath,
                             depth: depth,
                             fileCount: fileCount,
+                            checkState: nil,
+                            filePaths: [],
                             isCollapsed: isCollapsed
                         )
                     )
                 case .file(let entry, let displayName, let depth):
-                    rows.append(.entry(entry, staged: staged, displayName: displayName, depth: depth))
+                    rows.append(.classicEntry(entry, staged: staged, displayName: displayName, depth: depth))
                 }
             }
         } else {
-            rows.append(contentsOf: entries.map { .entry($0, staged: staged, displayName: $0.path, depth: 0) })
+            rows.append(contentsOf: entries.map { .classicEntry($0, staged: staged, displayName: $0.path, depth: 0) })
         }
     }
 
@@ -1178,6 +1636,14 @@ final class LeftSidebarViewController: NSViewController {
         gitFilterQuery = ""
         gitFilterClearButton.isHidden = true
         rebuildGitRowsAndReload()
+    }
+
+    @objc private func gitHistoryFilterClearTapped() {
+        onFocusSection?(.gitHistory)
+        gitHistoryFilterField.stringValue = ""
+        gitHistoryFilterQuery = ""
+        gitHistoryFilterClearButton.isHidden = true
+        rebuildGitHistoryRowsAndReload()
     }
 
     @objc private func gitViewModeTapped() {
@@ -1334,53 +1800,136 @@ final class LeftSidebarViewController: NSViewController {
         onFocusSection?(.git)
         guard gitRows.indices.contains(row) else { return }
         switch gitRows[row] {
-        case .directory(let key, _, _, _, _, _):
+        case .directory(let key, _, _, _, _, _, _, _):
             toggleGitDirectoryCollapsed(key: key)
-        case .entry(let entry, let staged, _, _):
+        case .entry(let entry, _, _):
+            guard gitTableView.selectedRowIndexes.count <= 1 else { return }
+            guard let rootURL = activeWorkspaceRootURL else { return }
+            let fileURL = rootURL.appendingPathComponent(entry.path).standardizedFileURL
+            onOpenDiff?(fileURL, entry.preferredDiffStaged)
+        case .classicEntry(let entry, let staged, _, _):
             guard let rootURL = activeWorkspaceRootURL else { return }
             let fileURL = rootURL.appendingPathComponent(entry.path).standardizedFileURL
             onOpenDiff?(fileURL, staged)
-        case .header, .stash:
+        case .header, .changesHeader, .stash:
             break
         }
     }
 
-    private func applyAmendCheckboxAppearance() {
-        amendCheckbox.attributedTitle = NSAttributedString(
-            string: "Amend",
-            attributes: [
-                .font: NSFont.systemFont(ofSize: 11),
-                .foregroundColor: PhasmColors.textSecondary,
-            ]
-        )
+    private func toggleStagingForSelectedGitRows() {
+        onFocusSection?(.git)
+        var selectedUnified: [GitUnifiedChangeEntry] = []
+        var selectedClassic: [(entry: GitStatusEntry, staged: Bool)] = []
+        for row in gitTableView.selectedRowIndexes where gitRows.indices.contains(row) {
+            switch gitRows[row] {
+            case .entry(let entry, _, _):
+                selectedUnified.append(entry)
+            case .classicEntry(let entry, let staged, _, _):
+                selectedClassic.append((entry, staged))
+            case .header, .changesHeader, .directory, .stash:
+                break
+            }
+        }
+        if !selectedUnified.isEmpty {
+            let paths = selectedUnified.map(\.path)
+            let state = GitFileTreeBuilder.aggregatedCheckState(for: selectedUnified)
+            if state == .checked {
+                onUnstagePaths?(paths)
+            } else {
+                onStagePaths?(paths)
+            }
+        } else if let first = selectedClassic.first {
+            if first.staged {
+                onUnstagePaths?([first.entry.path])
+            } else {
+                onStagePaths?([first.entry.path])
+            }
+        }
+    }
+
+    @objc private func gitHistoryTableClicked() {
+        let row = gitHistoryTableView.clickedRow
+        guard !consumeSuppressedClick(for: gitHistoryTableView, row: row) else { return }
+        onFocusSection?(.gitHistory)
+        guard gitHistoryRows.indices.contains(row) else { return }
+        switch gitHistoryRows[row] {
+        case .commit(let commit, _):
+            onToggleExpandCommit?(commit)
+        case .commitFile(let commit, let file):
+            onOpenCommitFileDiff?(commit, file)
+        case .loadMoreCommits(let isLoading):
+            if !isLoading {
+                onLoadMoreHistory?()
+            }
+        case .header, .commitLoading:
+            break
+        }
     }
 
     private func updateCommitControls() {
-        let amend = amendCheckbox.state == .on
-        commitField.placeholderString = amend ? "New message (empty keeps previous)" : "Commit message (Cmd+K)"
-        let title = amend ? "Amend" : "Commit"
-        if commitButton.title != title {
-            commitButton.title = title
-            commitButton.refreshTheme()
-            commitButton.invalidateIntrinsicContentSize()
-        }
-        commitButton.toolTip = amend ? "Amend Last Commit (Cmd+K)" : "Commit Staged Changes (Cmd+K)"
         let hasStaged = !(currentGitStatus?.stagedEntries.isEmpty ?? true)
-        commitButton.isEnabled = amend || hasStaged
+        let hasMessage = !commitField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        commitSplitButton.isPrimaryEnabled = hasStaged && hasMessage
     }
 
-    @objc private func amendCheckboxToggled() {
+    private func commitPrimaryTapped() {
         onFocusSection?(.git)
-        updateCommitControls()
-    }
-
-    @objc private func commitTapped() {
-        onFocusSection?(.git)
-        let amend = amendCheckbox.state == .on
-        guard let gitStatus = currentGitStatus, amend || !gitStatus.stagedEntries.isEmpty else { return }
+        guard let gitStatus = currentGitStatus, !gitStatus.stagedEntries.isEmpty else { return }
         let message = commitField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !amend && message.isEmpty { return }
-        onCommit?(message, amend)
+        guard !message.isEmpty else { return }
+        onCommit?(message, false)
+    }
+
+    private func showCommitMenu(anchoredTo anchorView: NSView) {
+        onFocusSection?(.git)
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+
+        let hasStaged = !(currentGitStatus?.stagedEntries.isEmpty ?? true)
+        let trimmedMessage = commitField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hasMessage = !trimmedMessage.isEmpty
+
+        let commitItem = NSMenuItem(title: "Commit", action: #selector(commitMenuCommitTapped), keyEquivalent: "")
+        commitItem.target = self
+        commitItem.isEnabled = hasStaged && hasMessage
+        menu.addItem(commitItem)
+
+        let amendItem = NSMenuItem(title: "Amend Last Commit", action: #selector(commitMenuAmendTapped), keyEquivalent: "")
+        amendItem.target = self
+        amendItem.isEnabled = hasStaged || hasMessage
+        menu.addItem(amendItem)
+
+        let commitAndPushItem = NSMenuItem(
+            title: "Commit & Push",
+            action: #selector(commitMenuCommitAndPushTapped),
+            keyEquivalent: ""
+        )
+        commitAndPushItem.target = self
+        commitAndPushItem.isEnabled = hasStaged && hasMessage && !isGitRemoteBusy
+        menu.addItem(commitAndPushItem)
+
+        let anchor = NSPoint(x: 0, y: anchorView.bounds.height + 4)
+        menu.popUp(positioning: nil, at: anchor, in: anchorView)
+    }
+
+    @objc private func commitMenuCommitTapped() {
+        commitPrimaryTapped()
+    }
+
+    @objc private func commitMenuAmendTapped() {
+        onFocusSection?(.git)
+        let hasStaged = !(currentGitStatus?.stagedEntries.isEmpty ?? true)
+        let message = commitField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard hasStaged || !message.isEmpty else { return }
+        onCommit?(message, true)
+    }
+
+    @objc private func commitMenuCommitAndPushTapped() {
+        onFocusSection?(.git)
+        guard let gitStatus = currentGitStatus, !gitStatus.stagedEntries.isEmpty, !isGitRemoteBusy else { return }
+        let message = commitField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !message.isEmpty else { return }
+        onCommitAndPush?(message)
     }
 
     @objc private func branchButtonTapped() {
@@ -1520,9 +2069,23 @@ final class LeftSidebarViewController: NSViewController {
         let menu = NSMenu()
         menu.autoenablesItems = false
 
+        let ahead = currentGitStatus?.branch.ahead ?? 0
+        let behind = currentGitStatus?.branch.behind ?? 0
         let hasUnstagedOrUntracked = currentGitStatus?.entries.contains { $0.isUnstaged || $0.isUntracked } ?? false
         let hasStaged = !(currentGitStatus?.stagedEntries.isEmpty ?? true)
         let hasAnyChanges = !(currentGitStatus?.entries.isEmpty ?? true)
+
+        let pullTitle = behind > 0 ? "Pull (↓\(behind))" : "Pull"
+        let pullItem = NSMenuItem(title: pullTitle, action: #selector(pullButtonTapped), keyEquivalent: "")
+        pullItem.target = self
+        pullItem.isEnabled = !isGitRemoteBusy
+        menu.addItem(pullItem)
+
+        let pushTitle = ahead > 0 ? "Push (↑\(ahead))" : "Push"
+        let pushItem = NSMenuItem(title: pushTitle, action: #selector(pushButtonTapped), keyEquivalent: "")
+        pushItem.target = self
+        pushItem.isEnabled = !isGitRemoteBusy
+        menu.addItem(pushItem)
 
         let fetchItem = NSMenuItem(title: "Fetch", action: #selector(gitFetchMenuTapped), keyEquivalent: "")
         fetchItem.target = self
@@ -1612,29 +2175,39 @@ final class LeftSidebarViewController: NSViewController {
         onSendFileToTerminal?(payload.fileURL, payload.targetTerminalTabID)
     }
 
-    @objc private func contextToggleStageTapped(_ sender: NSMenuItem) {
-        guard let payload = sender.representedObject as? GitEntryContextPayload else { return }
-        if payload.staged {
-            onUnstagePath?(payload.entry.path)
-        } else {
-            onStagePath?(payload.entry.path)
-        }
+    @objc private func contextStagePathsTapped(_ sender: NSMenuItem) {
+        guard let paths = sender.representedObject as? [String], !paths.isEmpty else { return }
+        onStagePaths?(paths)
     }
 
-    @objc private func contextDiscardTapped(_ sender: NSMenuItem) {
-        guard let payload = sender.representedObject as? GitEntryContextPayload else { return }
-        let entry = payload.entry
+    @objc private func contextUnstagePathsTapped(_ sender: NSMenuItem) {
+        guard let paths = sender.representedObject as? [String], !paths.isEmpty else { return }
+        onUnstagePaths?(paths)
+    }
+
+    @objc private func contextDiscardEntriesTapped(_ sender: NSMenuItem) {
+        guard let payload = sender.representedObject as? GitDiscardEntriesPayload, !payload.entries.isEmpty else {
+            return
+        }
         let alert = NSAlert()
         alert.alertStyle = .warning
-        alert.messageText = "Discard changes to \"\(entry.path)\"?"
-        alert.informativeText = entry.isUntracked
-            ? "This untracked file will be permanently deleted from disk."
-            : "Your uncommitted changes to this file will be permanently lost."
+        if payload.entries.count == 1, let entry = payload.entries.first {
+            alert.messageText = "Discard changes to \"\(entry.path)\"?"
+            alert.informativeText = entry.isUntracked
+                ? "This untracked file will be permanently deleted from disk."
+                : "Your uncommitted changes to this file will be permanently lost."
+        } else {
+            let hasUntracked = payload.entries.contains(where: \.isUntracked)
+            alert.messageText = "Discard changes to \(payload.entries.count) files?"
+            alert.informativeText = hasUntracked
+                ? "Uncommitted changes will be lost and untracked files will be permanently deleted from disk."
+                : "Your uncommitted changes to these \(payload.entries.count) files will be permanently lost."
+        }
         alert.addButton(withTitle: "Discard")
         alert.addButton(withTitle: "Cancel").keyEquivalent = "\u{1b}"
         alert.hideAppIcon()
         guard alert.runModal() == .alertFirstButtonReturn else { return }
-        onDiscardPath?(entry.path, entry.isUntracked)
+        onDiscardEntries?(payload.entries.map { ($0.path, $0.isUntracked) })
     }
 
     @objc private func contextPopStashTapped(_ sender: NSMenuItem) {
@@ -1659,6 +2232,27 @@ final class LeftSidebarViewController: NSViewController {
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         onDropStash?(stash.reference)
     }
+
+    @objc private func contextShowFileHistoryTapped(_ sender: NSMenuItem) {
+        guard let fileURL = sender.representedObject as? URL else { return }
+        onShowFileHistory?(fileURL)
+    }
+
+    @objc private func contextSendCommitToAgentTapped(_ sender: NSMenuItem) {
+        guard let commit = sender.representedObject as? GitCommitSummary else { return }
+        onSendCommitToAgent?(commit)
+    }
+
+    @objc private func contextCopyCommitHashTapped(_ sender: NSMenuItem) {
+        guard let hash = sender.representedObject as? String else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(hash, forType: .string)
+    }
+
+    @objc private func contextOpenCommitFileDiffTapped(_ sender: NSMenuItem) {
+        guard let payload = sender.representedObject as? GitCommitFileContextPayload else { return }
+        onOpenCommitFileDiff?(payload.commit, payload.file)
+    }
 }
 
 extension LeftSidebarViewController: NSTableViewDataSource, NSTableViewDelegate {
@@ -1668,6 +2262,9 @@ extension LeftSidebarViewController: NSTableViewDataSource, NSTableViewDelegate 
         }
         if tableView === terminalsTableView {
             return terminalRows.count
+        }
+        if tableView === gitHistoryTableView {
+            return gitHistoryRows.count
         }
         return gitRows.count
     }
@@ -1691,6 +2288,16 @@ extension LeftSidebarViewController: NSTableViewDataSource, NSTableViewDelegate 
                 return 24
             }
         }
+        if tableView === gitHistoryTableView, gitHistoryRows.indices.contains(row) {
+            switch gitHistoryRows[row] {
+            case .commit:
+                return 44
+            case .loadMoreCommits:
+                return 28
+            case .header, .commitLoading, .commitFile:
+                return 24
+            }
+        }
         return 24
     }
 
@@ -1698,11 +2305,22 @@ extension LeftSidebarViewController: NSTableViewDataSource, NSTableViewDelegate 
         if tableView === gitTableView,
            gitRows.indices.contains(row) {
             switch gitRows[row] {
-            case .header, .directory:
+            case .header, .changesHeader, .directory:
                 let rowView = NSTableRowView()
                 rowView.selectionHighlightStyle = .none
                 return rowView
-            case .entry, .stash:
+            case .entry, .classicEntry, .stash:
+                break
+            }
+        }
+        if tableView === gitHistoryTableView,
+           gitHistoryRows.indices.contains(row) {
+            switch gitHistoryRows[row] {
+            case .header, .commitLoading, .loadMoreCommits:
+                let rowView = NSTableRowView()
+                rowView.selectionHighlightStyle = .none
+                return rowView
+            case .commit, .commitFile:
                 break
             }
         }
@@ -1754,6 +2372,42 @@ extension LeftSidebarViewController: NSTableViewDataSource, NSTableViewDelegate 
             }
         }
 
+        if tableView === gitHistoryTableView {
+            guard gitHistoryRows.indices.contains(row) else { return nil }
+            switch gitHistoryRows[row] {
+            case .header(let title):
+                let id = NSUserInterfaceItemIdentifier("GitHistoryHeaderCell")
+                let cell = (tableView.makeView(withIdentifier: id, owner: self) as? NSTableCellView)
+                    ?? makeGitHeaderCell(identifier: id)
+                cell.textField?.stringValue = title
+                return cell
+            case .commit(let commit, let isExpanded):
+                let id = NSUserInterfaceItemIdentifier("GitCommitCell")
+                let cell = (tableView.makeView(withIdentifier: id, owner: self) as? GitCommitCellView)
+                    ?? GitCommitCellView(identifier: id)
+                cell.configure(commit: commit, isExpanded: isExpanded)
+                return cell
+            case .commitLoading:
+                let id = NSUserInterfaceItemIdentifier("GitHistoryHeaderCell")
+                let cell = (tableView.makeView(withIdentifier: id, owner: self) as? NSTableCellView)
+                    ?? makeGitHeaderCell(identifier: id)
+                cell.textField?.stringValue = "    Loading files..."
+                return cell
+            case .commitFile(_, let file):
+                let id = NSUserInterfaceItemIdentifier("GitCommitFileCell")
+                let cell = (tableView.makeView(withIdentifier: id, owner: self) as? GitCommitFileCellView)
+                    ?? GitCommitFileCellView(identifier: id)
+                cell.configure(file: file)
+                return cell
+            case .loadMoreCommits(let isLoading):
+                let id = NSUserInterfaceItemIdentifier("GitLoadMoreCell")
+                let cell = (tableView.makeView(withIdentifier: id, owner: self) as? GitLoadMoreCellView)
+                    ?? GitLoadMoreCellView(identifier: id)
+                cell.configure(isLoading: isLoading)
+                return cell
+            }
+        }
+
         guard gitRows.indices.contains(row) else { return nil }
         switch gitRows[row] {
         case .header(let title):
@@ -1762,7 +2416,29 @@ extension LeftSidebarViewController: NSTableViewDataSource, NSTableViewDelegate 
                 ?? makeGitHeaderCell(identifier: id)
             cell.textField?.stringValue = title
             return cell
-        case .directory(_, let displayName, let fullPath, let depth, let fileCount, let isCollapsed):
+        case .changesHeader(let title, let checkState, let paths, let isFiltered):
+            let id = NSUserInterfaceItemIdentifier("GitChangesHeaderCell")
+            let cell = (tableView.makeView(withIdentifier: id, owner: self) as? SidebarGitChangesHeaderCellView)
+                ?? SidebarGitChangesHeaderCellView(identifier: id)
+            cell.configure(title: title, checkState: checkState) { [weak self] in
+                guard let self else { return }
+                self.onFocusSection?(.git)
+                if checkState == .checked {
+                    if isFiltered {
+                        self.onUnstagePaths?(paths)
+                    } else {
+                        self.onUnstageAll?()
+                    }
+                } else {
+                    if isFiltered {
+                        self.onStagePaths?(paths)
+                    } else {
+                        self.onStageAll?()
+                    }
+                }
+            }
+            return cell
+        case .directory(_, let displayName, let fullPath, let depth, let fileCount, let checkState, let filePaths, let isCollapsed):
             let id = NSUserInterfaceItemIdentifier("GitDirectoryCell")
             let cell = (tableView.makeView(withIdentifier: id, owner: self) as? GitDirectoryCellView)
                 ?? GitDirectoryCellView(identifier: id)
@@ -1771,13 +2447,41 @@ extension LeftSidebarViewController: NSTableViewDataSource, NSTableViewDelegate 
                 fullPath: fullPath,
                 depth: depth,
                 fileCount: fileCount,
+                checkState: checkState,
                 isCollapsed: isCollapsed
-            )
+            ) { [weak self] in
+                guard let self, let checkState else { return }
+                self.onFocusSection?(.git)
+                if checkState == .checked {
+                    self.onUnstagePaths?(filePaths)
+                } else {
+                    self.onStagePaths?(filePaths)
+                }
+            }
             return cell
-        case .entry(let entry, let staged, let displayName, let depth):
+        case .entry(let entry, let displayName, let depth):
             let id = NSUserInterfaceItemIdentifier("GitEntryCell")
             let cell = (tableView.makeView(withIdentifier: id, owner: self) as? GitEntryCellView)
                 ?? GitEntryCellView(identifier: id)
+            cell.configure(
+                entry: entry,
+                displayName: displayName,
+                depth: depth,
+                isTreeMode: isGitTreeMode
+            ) { [weak self] in
+                guard let self else { return }
+                self.onFocusSection?(.git)
+                if entry.checkState == .checked {
+                    self.onUnstagePaths?([entry.path])
+                } else {
+                    self.onStagePaths?([entry.path])
+                }
+            }
+            return cell
+        case .classicEntry(let entry, let staged, let displayName, let depth):
+            let id = NSUserInterfaceItemIdentifier("GitClassicEntryCell")
+            let cell = (tableView.makeView(withIdentifier: id, owner: self) as? GitClassicEntryCellView)
+                ?? GitClassicEntryCellView(identifier: id)
             cell.configure(
                 entry: entry,
                 staged: staged,
@@ -1785,10 +2489,12 @@ extension LeftSidebarViewController: NSTableViewDataSource, NSTableViewDelegate 
                 depth: depth,
                 isTreeMode: isGitTreeMode
             ) { [weak self] in
+                guard let self else { return }
+                self.onFocusSection?(.git)
                 if staged {
-                    self?.onUnstagePath?(entry.path)
+                    self.onUnstagePaths?([entry.path])
                 } else {
-                    self?.onStagePath?(entry.path)
+                    self.onStagePaths?([entry.path])
                 }
             }
             return cell
@@ -1807,9 +2513,18 @@ extension LeftSidebarViewController: NSTableViewDataSource, NSTableViewDelegate 
         if tableView === gitTableView {
             guard gitRows.indices.contains(row) else { return false }
             switch gitRows[row] {
-            case .header, .directory:
+            case .header, .changesHeader, .directory:
                 return false
-            case .entry, .stash:
+            case .entry, .classicEntry, .stash:
+                return true
+            }
+        }
+        if tableView === gitHistoryTableView {
+            guard gitHistoryRows.indices.contains(row) else { return false }
+            switch gitHistoryRows[row] {
+            case .header, .commitLoading, .loadMoreCommits:
+                return false
+            case .commit, .commitFile:
                 return true
             }
         }
@@ -1843,17 +2558,46 @@ extension LeftSidebarViewController: NSTableViewDataSource, NSTableViewDelegate 
         }
 
         if tableView === gitTableView {
-            let row = gitTableView.selectedRow
-            guard gitRows.indices.contains(row),
-                  case .entry(let entry, let staged, _, _) = gitRows[row],
-                  let rootURL = activeWorkspaceRootURL
-            else {
+            guard gitTableView.selectedRowIndexes.count == 1 else {
+                onFocusSection?(.git)
                 return
             }
-            recordSelectionHandled(for: tableView, row: row)
-            onFocusSection?(.git)
-            let fileURL = rootURL.appendingPathComponent(entry.path).standardizedFileURL
-            onOpenDiff?(fileURL, staged)
+            let row = gitTableView.selectedRow
+            guard gitRows.indices.contains(row) else { return }
+            switch gitRows[row] {
+            case .entry(let entry, _, _):
+                guard let rootURL = activeWorkspaceRootURL else { return }
+                recordSelectionHandled(for: tableView, row: row)
+                onFocusSection?(.git)
+                let fileURL = rootURL.appendingPathComponent(entry.path).standardizedFileURL
+                onOpenDiff?(fileURL, entry.preferredDiffStaged)
+            case .classicEntry(let entry, let staged, _, _):
+                guard let rootURL = activeWorkspaceRootURL else { return }
+                recordSelectionHandled(for: tableView, row: row)
+                onFocusSection?(.git)
+                let fileURL = rootURL.appendingPathComponent(entry.path).standardizedFileURL
+                onOpenDiff?(fileURL, staged)
+            case .header, .changesHeader, .directory, .stash:
+                return
+            }
+            return
+        }
+
+        if tableView === gitHistoryTableView {
+            let row = gitHistoryTableView.selectedRow
+            guard gitHistoryRows.indices.contains(row) else { return }
+            switch gitHistoryRows[row] {
+            case .commit(let commit, _):
+                recordSelectionHandled(for: tableView, row: row)
+                onFocusSection?(.gitHistory)
+                onToggleExpandCommit?(commit)
+            case .commitFile(let commit, let file):
+                recordSelectionHandled(for: tableView, row: row)
+                onFocusSection?(.gitHistory)
+                onOpenCommitFileDiff?(commit, file)
+            case .header, .commitLoading, .loadMoreCommits:
+                return
+            }
         }
     }
 
@@ -1981,24 +2725,60 @@ private struct GitRowsInput: Equatable, Sendable {
     let filterQuery: String
     let isTreeMode: Bool
     let collapsedDirectoryKeys: Set<String>
+    let stagingMode: GitStagingMode
 }
 
 private enum GitSidebarRow: Equatable, Sendable {
     case header(String)
-    case directory(key: String, displayName: String, fullPath: String, depth: Int, fileCount: Int, isCollapsed: Bool)
-    case entry(GitStatusEntry, staged: Bool, displayName: String, depth: Int)
+    case changesHeader(title: String, checkState: GitCheckState, paths: [String], isFiltered: Bool)
+    case directory(
+        key: String,
+        displayName: String,
+        fullPath: String,
+        depth: Int,
+        fileCount: Int,
+        checkState: GitCheckState?,
+        filePaths: [String],
+        isCollapsed: Bool
+    )
+    case entry(GitUnifiedChangeEntry, displayName: String, depth: Int)
+    case classicEntry(GitStatusEntry, staged: Bool, displayName: String, depth: Int)
     case stash(GitStashEntry)
 }
 
-private final class GitEntryContextPayload: NSObject {
-    let entry: GitStatusEntry
-    let staged: Bool
-    let fileURL: URL
+private enum GitHistorySidebarRow: Equatable, Sendable {
+    case header(String)
+    case commit(GitCommitSummary, isExpanded: Bool)
+    case commitLoading(commitHash: String)
+    case commitFile(commit: GitCommitSummary, file: GitCommitFileChange)
+    case loadMoreCommits(isLoading: Bool)
+}
 
-    init(entry: GitStatusEntry, staged: Bool, fileURL: URL) {
-        self.entry = entry
-        self.staged = staged
+private final class GitCommitFileContextPayload: NSObject {
+    let commit: GitCommitSummary
+    let file: GitCommitFileChange
+
+    init(commit: GitCommitSummary, file: GitCommitFileChange) {
+        self.commit = commit
+        self.file = file
+    }
+}
+
+private final class GitEntryContextPayload: NSObject {
+    let fileURL: URL
+    let staged: Bool
+
+    init(fileURL: URL, staged: Bool) {
         self.fileURL = fileURL
+        self.staged = staged
+    }
+}
+
+private final class GitDiscardEntriesPayload: NSObject {
+    let entries: [(path: String, isUntracked: Bool)]
+
+    init(entries: [(path: String, isUntracked: Bool)]) {
+        self.entries = entries
     }
 }
 
@@ -2014,19 +2794,82 @@ private final class GitSendToTerminalPayload: NSObject {
 
 extension LeftSidebarViewController: NSMenuDelegate {
     func menuNeedsUpdate(_ menu: NSMenu) {
-        guard menu === gitContextMenu else { return }
+        if menu === gitContextMenu {
+            populateGitChangesContextMenu(menu)
+        } else if menu === gitHistoryContextMenu {
+            populateGitHistoryContextMenu(menu)
+        }
+    }
+
+    private func populateGitChangesContextMenu(_ menu: NSMenu) {
         menu.removeAllItems()
 
         let row = gitTableView.clickedRow
         guard gitRows.indices.contains(row) else { return }
 
         switch gitRows[row] {
-        case .header, .directory:
+        case .header, .changesHeader, .directory:
             return
-        case .entry(let entry, let staged, _, _):
+        case .entry(let clickedEntry, _, _):
             guard let rootURL = activeWorkspaceRootURL else { return }
+
+            let targetEntries: [GitUnifiedChangeEntry]
+            if gitTableView.selectedRowIndexes.contains(row) {
+                var selected: [GitUnifiedChangeEntry] = []
+                for idx in gitTableView.selectedRowIndexes where gitRows.indices.contains(idx) {
+                    if case .entry(let entry, _, _) = gitRows[idx] {
+                        selected.append(entry)
+                    }
+                }
+                targetEntries = selected.isEmpty ? [clickedEntry] : selected
+            } else {
+                targetEntries = [clickedEntry]
+            }
+
+            if targetEntries.count > 1 {
+                let stageablePaths = targetEntries.filter { $0.checkState != .checked }.map(\.path)
+                let unstageablePaths = targetEntries.filter(\.hasStagedChanges).map(\.path)
+                let discardableEntries = targetEntries.filter(\.hasUnstagedChanges)
+
+                let stageItem = NSMenuItem(
+                    title: "Stage Selected (\(targetEntries.count))",
+                    action: #selector(contextStagePathsTapped(_:)),
+                    keyEquivalent: ""
+                )
+                stageItem.target = self
+                stageItem.representedObject = stageablePaths
+                stageItem.isEnabled = !stageablePaths.isEmpty
+                menu.addItem(stageItem)
+
+                let unstageItem = NSMenuItem(
+                    title: "Unstage Selected (\(targetEntries.count))",
+                    action: #selector(contextUnstagePathsTapped(_:)),
+                    keyEquivalent: ""
+                )
+                unstageItem.target = self
+                unstageItem.representedObject = unstageablePaths
+                unstageItem.isEnabled = !unstageablePaths.isEmpty
+                menu.addItem(unstageItem)
+
+                if !discardableEntries.isEmpty {
+                    menu.addItem(.separator())
+                    let discardItem = NSMenuItem(
+                        title: "Discard Selected (\(discardableEntries.count))...",
+                        action: #selector(contextDiscardEntriesTapped(_:)),
+                        keyEquivalent: ""
+                    )
+                    discardItem.target = self
+                    discardItem.representedObject = GitDiscardEntriesPayload(
+                        entries: discardableEntries.map { ($0.path, $0.isUntracked) }
+                    )
+                    menu.addItem(discardItem)
+                }
+                return
+            }
+
+            let entry = targetEntries[0]
             let fileURL = rootURL.appendingPathComponent(entry.path).standardizedFileURL
-            let payload = GitEntryContextPayload(entry: entry, staged: staged, fileURL: fileURL)
+            let payload = GitEntryContextPayload(fileURL: fileURL, staged: entry.preferredDiffStaged)
 
             let openDiffItem = NSMenuItem(
                 title: "Open Diff",
@@ -2047,27 +2890,116 @@ extension LeftSidebarViewController: NSMenuDelegate {
             openFileItem.isEnabled = FileManager.default.fileExists(atPath: fileURL.path)
             menu.addItem(openFileItem)
 
+            let historyItem = NSMenuItem(
+                title: "Git History for File",
+                action: #selector(contextShowFileHistoryTapped(_:)),
+                keyEquivalent: ""
+            )
+            historyItem.target = self
+            historyItem.representedObject = fileURL
+            historyItem.isEnabled = !entry.isUntracked
+            menu.addItem(historyItem)
+
             menu.addItem(makeSendToTerminalMenuItem(for: fileURL))
 
             menu.addItem(.separator())
 
-            let stageItem = NSMenuItem(
-                title: staged ? "Unstage" : "Stage",
-                action: #selector(contextToggleStageTapped(_:)),
-                keyEquivalent: ""
-            )
-            stageItem.target = self
-            stageItem.representedObject = payload
-            menu.addItem(stageItem)
+            if entry.checkState != .checked {
+                let stageItem = NSMenuItem(
+                    title: "Stage",
+                    action: #selector(contextStagePathsTapped(_:)),
+                    keyEquivalent: ""
+                )
+                stageItem.target = self
+                stageItem.representedObject = [entry.path]
+                menu.addItem(stageItem)
+            }
 
-            if !staged {
+            if entry.hasStagedChanges {
+                let unstageItem = NSMenuItem(
+                    title: "Unstage",
+                    action: #selector(contextUnstagePathsTapped(_:)),
+                    keyEquivalent: ""
+                )
+                unstageItem.target = self
+                unstageItem.representedObject = [entry.path]
+                menu.addItem(unstageItem)
+            }
+
+            if entry.hasUnstagedChanges {
                 let discardItem = NSMenuItem(
                     title: "Discard Changes...",
-                    action: #selector(contextDiscardTapped(_:)),
+                    action: #selector(contextDiscardEntriesTapped(_:)),
                     keyEquivalent: ""
                 )
                 discardItem.target = self
-                discardItem.representedObject = payload
+                discardItem.representedObject = GitDiscardEntriesPayload(entries: [(entry.path, entry.isUntracked)])
+                menu.addItem(discardItem)
+            }
+        case .classicEntry(let entry, let staged, _, _):
+            guard let rootURL = activeWorkspaceRootURL else { return }
+            let fileURL = rootURL.appendingPathComponent(entry.path).standardizedFileURL
+            let payload = GitEntryContextPayload(fileURL: fileURL, staged: staged)
+
+            let openDiffItem = NSMenuItem(
+                title: "Open Diff",
+                action: #selector(contextOpenDiffTapped(_:)),
+                keyEquivalent: ""
+            )
+            openDiffItem.target = self
+            openDiffItem.representedObject = payload
+            menu.addItem(openDiffItem)
+
+            let openFileItem = NSMenuItem(
+                title: "Open File",
+                action: #selector(contextOpenFileTapped(_:)),
+                keyEquivalent: ""
+            )
+            openFileItem.target = self
+            openFileItem.representedObject = fileURL
+            openFileItem.isEnabled = FileManager.default.fileExists(atPath: fileURL.path)
+            menu.addItem(openFileItem)
+
+            let historyItem = NSMenuItem(
+                title: "Git History for File",
+                action: #selector(contextShowFileHistoryTapped(_:)),
+                keyEquivalent: ""
+            )
+            historyItem.target = self
+            historyItem.representedObject = fileURL
+            historyItem.isEnabled = !entry.isUntracked
+            menu.addItem(historyItem)
+
+            menu.addItem(makeSendToTerminalMenuItem(for: fileURL))
+
+            menu.addItem(.separator())
+
+            if staged {
+                let unstageItem = NSMenuItem(
+                    title: "Unstage",
+                    action: #selector(contextUnstagePathsTapped(_:)),
+                    keyEquivalent: ""
+                )
+                unstageItem.target = self
+                unstageItem.representedObject = [entry.path]
+                menu.addItem(unstageItem)
+            } else {
+                let stageItem = NSMenuItem(
+                    title: "Stage",
+                    action: #selector(contextStagePathsTapped(_:)),
+                    keyEquivalent: ""
+                )
+                stageItem.target = self
+                stageItem.representedObject = [entry.path]
+                menu.addItem(stageItem)
+
+                let discardItem = NSMenuItem(
+                    title: "Discard Changes...",
+                    action: #selector(contextDiscardEntriesTapped(_:)),
+                    keyEquivalent: ""
+                )
+                discardItem.target = self
+                discardItem.representedObject = GitDiscardEntriesPayload(entries: [(entry.path, entry.isUntracked)])
                 menu.addItem(discardItem)
             }
         case .stash(let stash):
@@ -2099,6 +3031,89 @@ extension LeftSidebarViewController: NSMenuDelegate {
             dropItem.target = self
             dropItem.representedObject = stash
             menu.addItem(dropItem)
+        }
+    }
+
+    private func populateGitHistoryContextMenu(_ menu: NSMenu) {
+        menu.removeAllItems()
+
+        let row = gitHistoryTableView.clickedRow
+        guard gitHistoryRows.indices.contains(row) else { return }
+
+        switch gitHistoryRows[row] {
+        case .header, .commitLoading, .loadMoreCommits:
+            return
+        case .commit(let commit, _):
+            let sendItem = NSMenuItem(
+                title: "Send Commit to Agent",
+                action: #selector(contextSendCommitToAgentTapped(_:)),
+                keyEquivalent: ""
+            )
+            sendItem.target = self
+            sendItem.representedObject = commit
+            menu.addItem(sendItem)
+
+            menu.addItem(.separator())
+
+            let copyShortItem = NSMenuItem(
+                title: "Copy Short SHA (\(commit.shortHash))",
+                action: #selector(contextCopyCommitHashTapped(_:)),
+                keyEquivalent: ""
+            )
+            copyShortItem.target = self
+            copyShortItem.representedObject = commit.shortHash
+            menu.addItem(copyShortItem)
+
+            let copyFullItem = NSMenuItem(
+                title: "Copy Full SHA",
+                action: #selector(contextCopyCommitHashTapped(_:)),
+                keyEquivalent: ""
+            )
+            copyFullItem.target = self
+            copyFullItem.representedObject = commit.hash
+            menu.addItem(copyFullItem)
+        case .commitFile(let commit, let file):
+            let openDiffItem = NSMenuItem(
+                title: "Open Diff",
+                action: #selector(contextOpenCommitFileDiffTapped(_:)),
+                keyEquivalent: ""
+            )
+            openDiffItem.target = self
+            openDiffItem.representedObject = GitCommitFileContextPayload(commit: commit, file: file)
+            menu.addItem(openDiffItem)
+
+            if let rootURL = activeWorkspaceRootURL {
+                let fileURL = rootURL.appendingPathComponent(file.path).standardizedFileURL
+                let openFileItem = NSMenuItem(
+                    title: "Open Current File",
+                    action: #selector(contextOpenFileTapped(_:)),
+                    keyEquivalent: ""
+                )
+                openFileItem.target = self
+                openFileItem.representedObject = fileURL
+                openFileItem.isEnabled = FileManager.default.fileExists(atPath: fileURL.path)
+                menu.addItem(openFileItem)
+
+                let historyItem = NSMenuItem(
+                    title: "Git History for File",
+                    action: #selector(contextShowFileHistoryTapped(_:)),
+                    keyEquivalent: ""
+                )
+                historyItem.target = self
+                historyItem.representedObject = fileURL
+                menu.addItem(historyItem)
+            }
+
+            menu.addItem(.separator())
+
+            let sendItem = NSMenuItem(
+                title: "Send Commit to Agent",
+                action: #selector(contextSendCommitToAgentTapped(_:)),
+                keyEquivalent: ""
+            )
+            sendItem.target = self
+            sendItem.representedObject = commit
+            menu.addItem(sendItem)
         }
     }
 
@@ -2135,20 +3150,274 @@ extension LeftSidebarViewController: NSMenuDelegate {
 
 extension LeftSidebarViewController: NSTextFieldDelegate {
     func controlTextDidChange(_ obj: Notification) {
-        guard obj.object as? NSTextField === gitFilterField else { return }
-        gitFilterQuery = gitFilterField.stringValue
-        gitFilterClearButton.isHidden = gitFilterQuery.isEmpty
-        rebuildGitRowsAndReload()
+        guard let field = obj.object as? NSTextField else { return }
+        if field === gitFilterField {
+            let query = gitFilterField.stringValue
+            gitFilterQuery = query
+            gitFilterClearButton.isHidden = query.isEmpty
+            rebuildGitRowsAndReload()
+        } else if field === gitHistoryFilterField {
+            let query = gitHistoryFilterField.stringValue
+            gitHistoryFilterQuery = query
+            gitHistoryFilterClearButton.isHidden = query.isEmpty
+            rebuildGitHistoryRowsAndReload()
+        } else if field === commitField {
+            updateCommitControls()
+        }
     }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
-        if control === gitFilterField,
-           commandSelector == #selector(NSResponder.cancelOperation(_:)),
-           !gitFilterQuery.isEmpty {
-            gitFilterClearTapped()
+        guard commandSelector == #selector(NSResponder.cancelOperation(_:)) else {
+            return false
+        }
+        if control === gitFilterField {
+            if !gitFilterQuery.isEmpty {
+                gitFilterClearTapped()
+            } else {
+                view.window?.makeFirstResponder(gitTableView)
+            }
+            return true
+        }
+        if control === gitHistoryFilterField {
+            if !gitHistoryFilterQuery.isEmpty {
+                gitHistoryFilterClearTapped()
+            } else {
+                view.window?.makeFirstResponder(gitHistoryTableView)
+            }
             return true
         }
         return false
+    }
+}
+
+@MainActor
+private final class GitChangesTableView: NSTableView {
+    var onSpaceKey: (() -> Void)?
+
+    override func keyDown(with event: NSEvent) {
+        let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        if event.keyCode == 49, modifiers.isEmpty, selectedRowIndexes.count > 0 {
+            onSpaceKey?()
+            return
+        }
+        super.keyDown(with: event)
+    }
+}
+
+@MainActor
+private final class PhasmCheckboxButton: NSView, PhasmThemeRefreshable {
+    var checkState: GitCheckState = .unchecked {
+        didSet {
+            if oldValue != checkState {
+                needsDisplay = true
+            }
+        }
+    }
+    var onToggle: (() -> Void)?
+
+    private var isHovered = false
+    private var isPressed = false
+    private var trackingAreaRef: NSTrackingArea?
+
+    override var isFlipped: Bool { true }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        translatesAutoresizingMaskIntoConstraints = false
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let existing = trackingAreaRef {
+            removeTrackingArea(existing)
+        }
+        let area = NSTrackingArea(
+            rect: bounds,
+            options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        trackingAreaRef = area
+
+        if let window {
+            let point = convert(window.mouseLocationOutsideOfEventStream, from: nil)
+            let hovered = bounds.contains(point)
+            if hovered != isHovered {
+                isHovered = hovered
+                needsDisplay = true
+            }
+        }
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        isHovered = true
+        needsDisplay = true
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        isHovered = false
+        isPressed = false
+        needsDisplay = true
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        isPressed = true
+        needsDisplay = true
+
+        guard let window else { return }
+        while true {
+            guard let nextEvent = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]) else { break }
+            let location = convert(nextEvent.locationInWindow, from: nil)
+            let inside = bounds.contains(location)
+            if nextEvent.type == .leftMouseUp {
+                isPressed = false
+                isHovered = inside
+                needsDisplay = true
+                if inside {
+                    onToggle?()
+                }
+                break
+            } else if isPressed != inside {
+                isPressed = inside
+                needsDisplay = true
+            }
+        }
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
+    }
+
+    func refreshTheme() {
+        needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let boxSize: CGFloat = 14
+        let boxRect = NSRect(
+            x: floor((bounds.width - boxSize) / 2),
+            y: floor((bounds.height - boxSize) / 2),
+            width: boxSize,
+            height: boxSize
+        )
+
+        switch checkState {
+        case .unchecked:
+            let strokeRect = boxRect.insetBy(dx: 0.75, dy: 0.75)
+            let path = NSBezierPath(
+                roundedRect: strokeRect,
+                xRadius: PhasmRadius.xs - 0.5,
+                yRadius: PhasmRadius.xs - 0.5
+            )
+            if isPressed {
+                PhasmColors.pillHover.setFill()
+                path.fill()
+            } else if isHovered {
+                PhasmColors.rowHover.setFill()
+                path.fill()
+            }
+            let borderColor = isHovered
+                ? PhasmColors.textSecondary
+                : PhasmColors.textTertiary.withAlphaComponent(0.65)
+            borderColor.setStroke()
+            path.lineWidth = 1.25
+            path.stroke()
+
+        case .checked, .mixed:
+            let fillPath = NSBezierPath(
+                roundedRect: boxRect,
+                xRadius: PhasmRadius.xs,
+                yRadius: PhasmRadius.xs
+            )
+            let baseColor = PhasmColors.accentBlue
+            let fillColor = isPressed ? baseColor.withAlphaComponent(0.82) : baseColor
+            fillColor.setFill()
+            fillPath.fill()
+
+            NSColor.white.setStroke()
+            let glyph = NSBezierPath()
+            glyph.lineCapStyle = .round
+            glyph.lineJoinStyle = .round
+
+            if checkState == .checked {
+                glyph.lineWidth = 1.65
+                glyph.move(to: NSPoint(x: boxRect.minX + 3.4, y: boxRect.minY + 7.2))
+                glyph.line(to: NSPoint(x: boxRect.minX + 5.9, y: boxRect.minY + 9.7))
+                glyph.line(to: NSPoint(x: boxRect.minX + 10.6, y: boxRect.minY + 4.4))
+            } else {
+                glyph.lineWidth = 1.75
+                glyph.move(to: NSPoint(x: boxRect.minX + 3.6, y: boxRect.midY))
+                glyph.line(to: NSPoint(x: boxRect.maxX - 3.6, y: boxRect.midY))
+            }
+            glyph.stroke()
+        }
+    }
+
+    override func isAccessibilityElement() -> Bool { true }
+    override func accessibilityRole() -> NSAccessibility.Role? { .checkBox }
+    override func accessibilityValue() -> Any? {
+        switch checkState {
+        case .unchecked: return 0
+        case .checked: return 1
+        case .mixed: return 2
+        }
+    }
+}
+
+@MainActor
+private final class SidebarGitChangesHeaderCellView: NSView, PhasmThemeRefreshable {
+    private let checkbox = PhasmCheckboxButton()
+    private let label = NSTextField(labelWithString: "")
+
+    init(identifier: NSUserInterfaceItemIdentifier) {
+        super.init(frame: .zero)
+        self.identifier = identifier
+
+        label.font = .systemFont(ofSize: 11, weight: .medium)
+        label.textColor = PhasmColors.textSecondary
+        label.lineBreakMode = .byTruncatingTail
+        label.usesSingleLineMode = true
+        label.translatesAutoresizingMaskIntoConstraints = false
+
+        addSubview(checkbox)
+        addSubview(label)
+
+        NSLayoutConstraint.activate([
+            checkbox.leadingAnchor.constraint(equalTo: leadingAnchor, constant: PhasmSpacing.sm - 2),
+            checkbox.centerYAnchor.constraint(equalTo: centerYAnchor),
+            checkbox.widthAnchor.constraint(equalToConstant: 18),
+            checkbox.heightAnchor.constraint(equalToConstant: 18),
+
+            label.leadingAnchor.constraint(equalTo: checkbox.trailingAnchor, constant: 4),
+            label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -PhasmSpacing.sm),
+            label.centerYAnchor.constraint(equalTo: centerYAnchor),
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    func configure(title: String, checkState: GitCheckState, onToggle: @escaping () -> Void) {
+        label.stringValue = title
+        checkbox.checkState = checkState
+        checkbox.onToggle = onToggle
+        checkbox.toolTip = checkState == .checked ? "Unstage all changes" : "Stage all changes"
+        checkbox.setAccessibilityLabel(checkState == .checked ? "Unstage all changes" : "Stage all changes")
+        refreshTheme()
+    }
+
+    func refreshTheme() {
+        label.textColor = PhasmColors.textSecondary
+        checkbox.refreshTheme()
     }
 }
 
@@ -2375,15 +3644,200 @@ private final class SidebarInputContainerView: NSView, PhasmThemeRefreshable {
 }
 
 @MainActor
+private final class SidebarSplitCommitButton: NSView, PhasmThemeRefreshable {
+    var onPrimaryClick: (() -> Void)?
+    var onMenuClick: ((NSView) -> Void)?
+
+    var isPrimaryEnabled: Bool = false {
+        didSet {
+            guard isPrimaryEnabled != oldValue else { return }
+            primaryButton.isEnabled = isPrimaryEnabled
+            applyAppearance()
+        }
+    }
+
+    private let primaryButton = NSButton()
+    private let dividerView = NSView()
+    private let menuButton = NSButton()
+    private var isPrimaryHovered = false
+    private var isMenuHovered = false
+    private var primaryTrackingArea: NSTrackingArea?
+    private var menuTrackingArea: NSTrackingArea?
+
+    override var mouseDownCanMoveWindow: Bool { false }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layer?.cornerRadius = PhasmRadius.s
+        layer?.borderWidth = 1
+        layer?.masksToBounds = true
+        translatesAutoresizingMaskIntoConstraints = false
+
+        primaryButton.title = "Commit"
+        primaryButton.font = .systemFont(ofSize: 11.5, weight: .medium)
+        primaryButton.isBordered = false
+        primaryButton.bezelStyle = .regularSquare
+        primaryButton.focusRingType = .none
+        primaryButton.imagePosition = .noImage
+        primaryButton.wantsLayer = true
+        primaryButton.isEnabled = false
+        primaryButton.toolTip = "Commit Staged Changes (Cmd+K)"
+        primaryButton.target = self
+        primaryButton.action = #selector(primaryTapped)
+        primaryButton.translatesAutoresizingMaskIntoConstraints = false
+        primaryButton.setContentHuggingPriority(.required, for: .horizontal)
+        primaryButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+
+        dividerView.wantsLayer = true
+        dividerView.translatesAutoresizingMaskIntoConstraints = false
+
+        menuButton.title = ""
+        menuButton.isBordered = false
+        menuButton.bezelStyle = .regularSquare
+        menuButton.focusRingType = .none
+        menuButton.imagePosition = .imageOnly
+        menuButton.image = PhasmIcons.lucide("chevron-down", size: 10, fallbackSymbol: "chevron.down")
+        menuButton.imageScaling = .scaleProportionallyDown
+        menuButton.wantsLayer = true
+        menuButton.toolTip = "More Commit Options"
+        menuButton.target = self
+        menuButton.action = #selector(menuTapped)
+        menuButton.translatesAutoresizingMaskIntoConstraints = false
+        menuButton.setContentHuggingPriority(.required, for: .horizontal)
+        menuButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+
+        addSubview(primaryButton)
+        addSubview(dividerView)
+        addSubview(menuButton)
+
+        NSLayoutConstraint.activate([
+            primaryButton.topAnchor.constraint(equalTo: topAnchor),
+            primaryButton.bottomAnchor.constraint(equalTo: bottomAnchor),
+            primaryButton.leadingAnchor.constraint(equalTo: leadingAnchor),
+            primaryButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 58),
+
+            dividerView.topAnchor.constraint(equalTo: topAnchor),
+            dividerView.bottomAnchor.constraint(equalTo: bottomAnchor),
+            dividerView.leadingAnchor.constraint(equalTo: primaryButton.trailingAnchor),
+            dividerView.widthAnchor.constraint(equalToConstant: 1),
+
+            menuButton.topAnchor.constraint(equalTo: topAnchor),
+            menuButton.bottomAnchor.constraint(equalTo: bottomAnchor),
+            menuButton.leadingAnchor.constraint(equalTo: dividerView.trailingAnchor),
+            menuButton.trailingAnchor.constraint(equalTo: trailingAnchor),
+            menuButton.widthAnchor.constraint(equalToConstant: 20),
+        ])
+
+        applyAppearance()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let primaryTrackingArea {
+            removeTrackingArea(primaryTrackingArea)
+        }
+        if let menuTrackingArea {
+            removeTrackingArea(menuTrackingArea)
+        }
+        let primaryArea = NSTrackingArea(
+            rect: primaryButton.frame,
+            options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect],
+            owner: self,
+            userInfo: ["segment": "primary"]
+        )
+        let menuArea = NSTrackingArea(
+            rect: menuButton.frame,
+            options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect],
+            owner: self,
+            userInfo: ["segment": "menu"]
+        )
+        addTrackingArea(primaryArea)
+        addTrackingArea(menuArea)
+        primaryTrackingArea = primaryArea
+        menuTrackingArea = menuArea
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        guard let segment = event.trackingArea?.userInfo?["segment"] as? String else { return }
+        if segment == "primary" {
+            isPrimaryHovered = true
+        } else if segment == "menu" {
+            isMenuHovered = true
+        }
+        applyAppearance()
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        guard let segment = event.trackingArea?.userInfo?["segment"] as? String else { return }
+        if segment == "primary" {
+            isPrimaryHovered = false
+        } else if segment == "menu" {
+            isMenuHovered = false
+        }
+        applyAppearance()
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        applyAppearance()
+    }
+
+    func refreshTheme() {
+        applyAppearance()
+    }
+
+    private func applyAppearance() {
+        layer?.backgroundColor = PhasmColors.pillFill.resolvedCGColor(in: self)
+        layer?.borderColor = PhasmColors.pillBorder.resolvedCGColor(in: self)
+        dividerView.layer?.backgroundColor = PhasmColors.pillBorder.resolvedCGColor(in: self)
+
+        let primaryBG = (isPrimaryHovered && isPrimaryEnabled) ? PhasmColors.pillHover : .clear
+        primaryButton.layer?.backgroundColor = primaryBG.resolvedCGColor(in: self)
+
+        let menuBG = isMenuHovered ? PhasmColors.pillHover : .clear
+        menuButton.layer?.backgroundColor = menuBG.resolvedCGColor(in: self)
+        menuButton.contentTintColor = PhasmColors.textSecondary
+
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.alignment = .center
+        primaryButton.attributedTitle = NSAttributedString(
+            string: "Commit",
+            attributes: [
+                .font: NSFont.systemFont(ofSize: 11.5, weight: .medium),
+                .foregroundColor: isPrimaryEnabled ? PhasmColors.textPrimary : PhasmColors.textTertiary,
+                .paragraphStyle: paragraph,
+            ]
+        )
+    }
+
+    @objc private func primaryTapped() {
+        guard isPrimaryEnabled else { return }
+        onPrimaryClick?()
+    }
+
+    @objc private func menuTapped() {
+        onMenuClick?(self)
+    }
+}
+
+@MainActor
 private final class SidebarSectionContainerView: NSView, PhasmThemeRefreshable {
     var onAddTapped: (() -> Void)?
     var onSectionClicked: (() -> Void)?
+    var onPerformKeyEquivalent: ((NSEvent) -> Bool)?
     var onRefreshTheme: (() -> Void)?
 
     let contentView = NSView()
     private let headerView = NSView()
     private let titleLabel = NSTextField(labelWithString: "")
     private let addButton: PhasmHoverButton?
+    private var trailingAccessoryView: NSView?
     private var isFocused = false
 
     init(title: String, addSymbolName: String? = nil, addLucideName: String? = nil, addToolTip: String? = nil) {
@@ -2408,6 +3862,7 @@ private final class SidebarSectionContainerView: NSView, PhasmThemeRefreshable {
         titleLabel.stringValue = title
         titleLabel.font = .systemFont(ofSize: 12, weight: .medium)
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
+        titleLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
 
         contentView.translatesAutoresizingMaskIntoConstraints = false
 
@@ -2457,6 +3912,42 @@ private final class SidebarSectionContainerView: NSView, PhasmThemeRefreshable {
     override func mouseDown(with event: NSEvent) {
         onSectionClicked?()
         super.mouseDown(with: event)
+    }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if let onPerformKeyEquivalent, onPerformKeyEquivalent(event) {
+            return true
+        }
+        return super.performKeyEquivalent(with: event)
+    }
+
+    func setHeaderTrailingAccessory(_ accessoryView: NSView) {
+        trailingAccessoryView?.removeFromSuperview()
+        trailingAccessoryView = accessoryView
+        accessoryView.translatesAutoresizingMaskIntoConstraints = false
+        headerView.addSubview(accessoryView)
+
+        let trailingConstraint: NSLayoutConstraint
+        if let addButton {
+            trailingConstraint = accessoryView.trailingAnchor.constraint(
+                equalTo: addButton.leadingAnchor,
+                constant: -PhasmSpacing.xs
+            )
+        } else {
+            trailingConstraint = accessoryView.trailingAnchor.constraint(
+                equalTo: headerView.trailingAnchor,
+                constant: -PhasmSpacing.sm
+            )
+        }
+
+        NSLayoutConstraint.activate([
+            accessoryView.leadingAnchor.constraint(
+                greaterThanOrEqualTo: titleLabel.trailingAnchor,
+                constant: PhasmSpacing.xs
+            ),
+            trailingConstraint,
+            accessoryView.centerYAnchor.constraint(equalTo: headerView.centerYAnchor),
+        ])
     }
 
     override func viewDidChangeEffectiveAppearance() {
@@ -2935,11 +4426,14 @@ private final class TerminalSubagentRowCellView: NSView {
 
 @MainActor
 private final class GitDirectoryCellView: NSView, PhasmThemeRefreshable {
+    private let checkbox = PhasmCheckboxButton()
     private let chevronView = NSImageView()
     private let folderIconView = NSImageView()
     private let nameLabel = NSTextField(labelWithString: "")
     private let countLabel = NSTextField(labelWithString: "")
-    private var leadingConstraint: NSLayoutConstraint?
+    private var checkboxLeadingConstraint: NSLayoutConstraint?
+    private var chevronWithCheckboxConstraint: NSLayoutConstraint?
+    private var chevronWithoutCheckboxConstraint: NSLayoutConstraint?
 
     init(identifier: NSUserInterfaceItemIdentifier) {
         super.init(frame: .zero)
@@ -2967,16 +4461,26 @@ private final class GitDirectoryCellView: NSView, PhasmThemeRefreshable {
         countLabel.setContentHuggingPriority(.required, for: .horizontal)
         countLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
 
+        addSubview(checkbox)
         addSubview(chevronView)
         addSubview(folderIconView)
         addSubview(nameLabel)
         addSubview(countLabel)
 
-        let leading = chevronView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12)
-        leadingConstraint = leading
+        let checkboxLeading = checkbox.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10)
+        let chevronWithCheckbox = chevronView.leadingAnchor.constraint(equalTo: checkbox.trailingAnchor, constant: 2)
+        let chevronWithoutCheckbox = chevronView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12)
+        checkboxLeadingConstraint = checkboxLeading
+        chevronWithCheckboxConstraint = chevronWithCheckbox
+        chevronWithoutCheckboxConstraint = chevronWithoutCheckbox
 
         NSLayoutConstraint.activate([
-            leading,
+            checkboxLeading,
+            checkbox.centerYAnchor.constraint(equalTo: centerYAnchor),
+            checkbox.widthAnchor.constraint(equalToConstant: 18),
+            checkbox.heightAnchor.constraint(equalToConstant: 18),
+
+            chevronWithCheckbox,
             chevronView.centerYAnchor.constraint(equalTo: centerYAnchor),
             chevronView.widthAnchor.constraint(equalToConstant: 10),
             chevronView.heightAnchor.constraint(equalToConstant: 10),
@@ -3005,9 +4509,27 @@ private final class GitDirectoryCellView: NSView, PhasmThemeRefreshable {
         fullPath: String,
         depth: Int,
         fileCount: Int,
-        isCollapsed: Bool
+        checkState: GitCheckState?,
+        isCollapsed: Bool,
+        onToggleCheck: @escaping () -> Void
     ) {
-        leadingConstraint?.constant = 12 + CGFloat(depth) * 12
+        let indent = CGFloat(depth) * 12
+        if let checkState {
+            checkbox.isHidden = false
+            checkboxLeadingConstraint?.constant = 10 + indent
+            chevronWithoutCheckboxConstraint?.isActive = false
+            chevronWithCheckboxConstraint?.isActive = true
+            checkbox.checkState = checkState
+            checkbox.onToggle = onToggleCheck
+            checkbox.toolTip = checkState == .checked ? "Unstage folder" : "Stage folder"
+            checkbox.setAccessibilityLabel(checkState == .checked ? "Unstage \(displayName)" : "Stage \(displayName)")
+        } else {
+            checkbox.isHidden = true
+            checkbox.onToggle = nil
+            chevronWithCheckboxConstraint?.isActive = false
+            chevronWithoutCheckboxConstraint?.constant = 12 + indent
+            chevronWithoutCheckboxConstraint?.isActive = true
+        }
         let chevronLucide = isCollapsed ? "chevron-right" : "chevron-down"
         let chevronSymbol = isCollapsed ? "chevron.right" : "chevron.down"
         chevronView.image = PhasmIcons.lucide(chevronLucide, size: 10, fallbackSymbol: chevronSymbol)
@@ -3018,6 +4540,7 @@ private final class GitDirectoryCellView: NSView, PhasmThemeRefreshable {
     }
 
     func refreshTheme() {
+        checkbox.refreshTheme()
         chevronView.contentTintColor = PhasmColors.textTertiary
         folderIconView.contentTintColor = PhasmColors.textSecondary
         nameLabel.textColor = PhasmColors.textSecondary
@@ -3027,6 +4550,96 @@ private final class GitDirectoryCellView: NSView, PhasmThemeRefreshable {
 
 @MainActor
 private final class GitEntryCellView: NSView, PhasmThemeRefreshable {
+    private let checkbox = PhasmCheckboxButton()
+    private let statusLabel = NSTextField(labelWithString: "")
+    private let pathLabel = NSTextField(labelWithString: "")
+    private var leadingConstraint: NSLayoutConstraint?
+
+    init(identifier: NSUserInterfaceItemIdentifier) {
+        super.init(frame: .zero)
+        self.identifier = identifier
+
+        statusLabel.font = .monospacedSystemFont(ofSize: 11, weight: .semibold)
+        statusLabel.translatesAutoresizingMaskIntoConstraints = false
+        statusLabel.setContentHuggingPriority(.required, for: .horizontal)
+
+        pathLabel.font = .systemFont(ofSize: 12)
+        pathLabel.textColor = PhasmColors.textPrimary
+        pathLabel.lineBreakMode = .byTruncatingTail
+        pathLabel.translatesAutoresizingMaskIntoConstraints = false
+        pathLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        addSubview(checkbox)
+        addSubview(statusLabel)
+        addSubview(pathLabel)
+
+        let leading = checkbox.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10)
+        leadingConstraint = leading
+
+        NSLayoutConstraint.activate([
+            leading,
+            checkbox.centerYAnchor.constraint(equalTo: centerYAnchor),
+            checkbox.widthAnchor.constraint(equalToConstant: 18),
+            checkbox.heightAnchor.constraint(equalToConstant: 18),
+
+            statusLabel.leadingAnchor.constraint(equalTo: checkbox.trailingAnchor, constant: 4),
+            statusLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
+
+            pathLabel.leadingAnchor.constraint(equalTo: statusLabel.trailingAnchor, constant: 5),
+            pathLabel.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -12),
+            pathLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    func configure(
+        entry: GitUnifiedChangeEntry,
+        displayName: String,
+        depth: Int,
+        isTreeMode: Bool,
+        onToggleCheck: @escaping () -> Void
+    ) {
+        leadingConstraint?.constant = 10 + CGFloat(depth) * 12
+        checkbox.checkState = entry.checkState
+        checkbox.onToggle = onToggleCheck
+        checkbox.toolTip = entry.checkState == .checked ? "Unstage file" : "Stage file"
+        checkbox.setAccessibilityLabel(entry.checkState == .checked ? "Unstage \(displayName)" : "Stage \(displayName)")
+        let (letter, color) = badge(for: entry.primaryStatus)
+        statusLabel.stringValue = letter
+        statusLabel.textColor = color
+        pathLabel.stringValue = displayName
+        pathLabel.lineBreakMode = isTreeMode ? .byTruncatingTail : .byTruncatingHead
+        pathLabel.textColor = PhasmColors.textPrimary
+        toolTip = entry.checkState == .mixed ? "\(entry.path) (partially staged)" : entry.path
+        checkbox.refreshTheme()
+    }
+
+    func refreshTheme() {
+        checkbox.refreshTheme()
+        pathLabel.textColor = PhasmColors.textPrimary
+    }
+
+    private func badge(for kind: GitFileChangeKind?) -> (String, NSColor) {
+        switch kind {
+        case .modified: return ("M", PhasmColors.gitModified)
+        case .added: return ("A", PhasmColors.gitAdded)
+        case .deleted: return ("D", PhasmColors.gitDeleted)
+        case .renamed: return ("R", PhasmColors.accentBlue)
+        case .copied: return ("C", PhasmColors.accentBlue)
+        case .typeChanged: return ("T", PhasmColors.gitModified)
+        case .unmerged: return ("U", PhasmColors.gitDeleted)
+        case .untracked: return ("?", PhasmColors.gitAdded)
+        case nil: return (" ", PhasmColors.textSecondary)
+        }
+    }
+}
+
+@MainActor
+private final class GitClassicEntryCellView: NSView, PhasmThemeRefreshable {
     private let statusLabel = NSTextField(labelWithString: "")
     private let pathLabel = NSTextField(labelWithString: "")
     private let actionButton = PhasmHoverButton(
@@ -3035,10 +4648,11 @@ private final class GitEntryCellView: NSView, PhasmThemeRefreshable {
         iconSize: 11,
         pointSize: 10.5,
         weight: .medium,
-        cornerRadius: PhasmRadius.xs
+        cornerRadius: PhasmRadius.xs,
+        toolTip: "Stage file"
     )
-    private var statusLeadingConstraint: NSLayoutConstraint?
-    private var onAction: (() -> Void)?
+    private var leadingConstraint: NSLayoutConstraint?
+    private var onToggleStage: (() -> Void)?
 
     init(identifier: NSUserInterfaceItemIdentifier) {
         super.init(frame: .zero)
@@ -3057,13 +4671,14 @@ private final class GitEntryCellView: NSView, PhasmThemeRefreshable {
         actionButton.target = self
         actionButton.action = #selector(actionTapped)
         actionButton.setContentHuggingPriority(.required, for: .horizontal)
+        actionButton.setContentCompressionResistancePriority(.required, for: .horizontal)
 
         addSubview(statusLabel)
         addSubview(pathLabel)
         addSubview(actionButton)
 
         let leading = statusLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 14)
-        statusLeadingConstraint = leading
+        leadingConstraint = leading
 
         NSLayoutConstraint.activate([
             leading,
@@ -3091,10 +4706,10 @@ private final class GitEntryCellView: NSView, PhasmThemeRefreshable {
         displayName: String,
         depth: Int,
         isTreeMode: Bool,
-        onAction: @escaping () -> Void
+        onToggleStage: @escaping () -> Void
     ) {
-        self.onAction = onAction
-        statusLeadingConstraint?.constant = 14 + CGFloat(depth) * 12
+        self.onToggleStage = onToggleStage
+        leadingConstraint?.constant = 14 + CGFloat(depth) * 12
         let kind = staged ? entry.stagedStatus : entry.unstagedStatus
         let (letter, color) = badge(for: kind)
         statusLabel.stringValue = letter
@@ -3103,15 +4718,26 @@ private final class GitEntryCellView: NSView, PhasmThemeRefreshable {
         pathLabel.lineBreakMode = isTreeMode ? .byTruncatingTail : .byTruncatingHead
         pathLabel.textColor = PhasmColors.textPrimary
         toolTip = entry.path
-        let iconName = staged ? "minus" : "plus"
-        actionButton.image = PhasmIcons.lucide(iconName, size: 11, fallbackSymbol: iconName)
-        actionButton.imageScaling = .scaleProportionallyDown
-        actionButton.setAccessibilityLabel(staged ? "Unstage" : "Stage")
-        actionButton.toolTip = staged ? "Unstage file" : "Stage file"
+
+        if staged {
+            actionButton.image = PhasmIcons.lucide("minus", size: 11, fallbackSymbol: "minus")
+            actionButton.toolTip = "Unstage file"
+            actionButton.setAccessibilityLabel("Unstage \(displayName)")
+        } else {
+            actionButton.image = PhasmIcons.lucide("plus", size: 11, fallbackSymbol: "plus")
+            actionButton.toolTip = "Stage file"
+            actionButton.setAccessibilityLabel("Stage \(displayName)")
+        }
+        actionButton.refreshTheme()
     }
 
     func refreshTheme() {
         pathLabel.textColor = PhasmColors.textPrimary
+        actionButton.refreshTheme()
+    }
+
+    @objc private func actionTapped() {
+        onToggleStage?()
     }
 
     private func badge(for kind: GitFileChangeKind?) -> (String, NSColor) {
@@ -3126,10 +4752,6 @@ private final class GitEntryCellView: NSView, PhasmThemeRefreshable {
         case .untracked: return ("?", PhasmColors.gitAdded)
         case nil: return (" ", PhasmColors.textSecondary)
         }
-    }
-
-    @objc private func actionTapped() {
-        onAction?()
     }
 }
 
@@ -3209,5 +4831,225 @@ private final class GitStashCellView: NSView, PhasmThemeRefreshable {
 
     @objc private func popTapped() {
         onPop?()
+    }
+}
+
+@MainActor
+private final class GitCommitCellView: NSView, PhasmThemeRefreshable {
+    private let chevronView = NSImageView()
+    private let subjectLabel = NSTextField(labelWithString: "")
+    private let refBadgeLabel = NSTextField(labelWithString: "")
+    private let shaLabel = NSTextField(labelWithString: "")
+    private let metaLabel = NSTextField(labelWithString: "")
+
+    init(identifier: NSUserInterfaceItemIdentifier) {
+        super.init(frame: .zero)
+        self.identifier = identifier
+
+        chevronView.imageScaling = .scaleProportionallyDown
+        chevronView.contentTintColor = PhasmColors.textTertiary
+        chevronView.translatesAutoresizingMaskIntoConstraints = false
+
+        subjectLabel.font = .systemFont(ofSize: 12, weight: .medium)
+        subjectLabel.textColor = PhasmColors.textPrimary
+        subjectLabel.lineBreakMode = .byTruncatingTail
+        subjectLabel.usesSingleLineMode = true
+        subjectLabel.translatesAutoresizingMaskIntoConstraints = false
+        subjectLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        refBadgeLabel.font = .systemFont(ofSize: 9.5, weight: .medium)
+        refBadgeLabel.textColor = PhasmColors.accentBlue
+        refBadgeLabel.wantsLayer = true
+        refBadgeLabel.layer?.cornerRadius = 3
+        refBadgeLabel.lineBreakMode = .byTruncatingTail
+        refBadgeLabel.usesSingleLineMode = true
+        refBadgeLabel.translatesAutoresizingMaskIntoConstraints = false
+        refBadgeLabel.setContentHuggingPriority(.required, for: .horizontal)
+        refBadgeLabel.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
+
+        shaLabel.font = .monospacedSystemFont(ofSize: 10.5, weight: .medium)
+        shaLabel.textColor = PhasmColors.accentBlue
+        shaLabel.translatesAutoresizingMaskIntoConstraints = false
+        shaLabel.setContentHuggingPriority(.required, for: .horizontal)
+        shaLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+
+        metaLabel.font = .systemFont(ofSize: 10.5, weight: .regular)
+        metaLabel.textColor = PhasmColors.textTertiary
+        metaLabel.lineBreakMode = .byTruncatingTail
+        metaLabel.usesSingleLineMode = true
+        metaLabel.translatesAutoresizingMaskIntoConstraints = false
+        metaLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        addSubview(chevronView)
+        addSubview(subjectLabel)
+        addSubview(refBadgeLabel)
+        addSubview(shaLabel)
+        addSubview(metaLabel)
+
+        NSLayoutConstraint.activate([
+            chevronView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
+            chevronView.topAnchor.constraint(equalTo: topAnchor, constant: 7),
+            chevronView.widthAnchor.constraint(equalToConstant: 11),
+            chevronView.heightAnchor.constraint(equalToConstant: 11),
+
+            subjectLabel.leadingAnchor.constraint(equalTo: chevronView.trailingAnchor, constant: 4),
+            subjectLabel.topAnchor.constraint(equalTo: topAnchor, constant: 5),
+            subjectLabel.trailingAnchor.constraint(lessThanOrEqualTo: refBadgeLabel.leadingAnchor, constant: -4),
+
+            refBadgeLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
+            refBadgeLabel.centerYAnchor.constraint(equalTo: subjectLabel.centerYAnchor),
+            refBadgeLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 96),
+
+            shaLabel.leadingAnchor.constraint(equalTo: subjectLabel.leadingAnchor),
+            shaLabel.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -5),
+
+            metaLabel.leadingAnchor.constraint(equalTo: shaLabel.trailingAnchor, constant: 5),
+            metaLabel.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -10),
+            metaLabel.centerYAnchor.constraint(equalTo: shaLabel.centerYAnchor),
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    func configure(commit: GitCommitSummary, isExpanded: Bool) {
+        let chevronName = isExpanded ? "chevron-down" : "chevron-right"
+        let fallbackSymbol = isExpanded ? "chevron.down" : "chevron.right"
+        chevronView.image = PhasmIcons.lucide(chevronName, size: 10, fallbackSymbol: fallbackSymbol)
+        chevronView.contentTintColor = PhasmColors.textTertiary
+
+        subjectLabel.stringValue = commit.subject.isEmpty ? "(no subject)" : commit.subject
+        subjectLabel.textColor = PhasmColors.textPrimary
+
+        if let firstRef = commit.refs.first {
+            let cleaned = firstRef.replacingOccurrences(of: "HEAD -> ", with: "")
+            refBadgeLabel.stringValue = " \(cleaned) "
+            refBadgeLabel.isHidden = false
+            refBadgeLabel.textColor = PhasmColors.accentBlue
+            refBadgeLabel.layer?.backgroundColor = PhasmColors.accentBlue.withAlphaComponent(0.14).cgColor
+        } else {
+            refBadgeLabel.stringValue = ""
+            refBadgeLabel.isHidden = true
+        }
+
+        shaLabel.stringValue = commit.shortHash
+        shaLabel.textColor = PhasmColors.accentBlue
+        metaLabel.stringValue = "· \(commit.authorName) · \(commit.relativeDate)"
+        metaLabel.textColor = PhasmColors.textTertiary
+
+        let refLine = commit.refs.isEmpty ? "" : "\nRefs: \(commit.refs.joined(separator: ", "))"
+        toolTip = "\(commit.shortHash) — \(commit.subject)\n\(commit.authorName) · \(commit.relativeDate)\(refLine)"
+    }
+
+    func refreshTheme() {
+        chevronView.contentTintColor = PhasmColors.textTertiary
+        subjectLabel.textColor = PhasmColors.textPrimary
+        shaLabel.textColor = PhasmColors.accentBlue
+        metaLabel.textColor = PhasmColors.textTertiary
+        refBadgeLabel.textColor = PhasmColors.accentBlue
+        refBadgeLabel.layer?.backgroundColor = PhasmColors.accentBlue.withAlphaComponent(0.14).cgColor
+    }
+}
+
+@MainActor
+private final class GitCommitFileCellView: NSView, PhasmThemeRefreshable {
+    private let statusLabel = NSTextField(labelWithString: "")
+    private let pathLabel = NSTextField(labelWithString: "")
+
+    init(identifier: NSUserInterfaceItemIdentifier) {
+        super.init(frame: .zero)
+        self.identifier = identifier
+
+        statusLabel.font = .monospacedSystemFont(ofSize: 10.5, weight: .bold)
+        statusLabel.translatesAutoresizingMaskIntoConstraints = false
+        statusLabel.setContentHuggingPriority(.required, for: .horizontal)
+        statusLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+
+        pathLabel.font = .systemFont(ofSize: 11.5)
+        pathLabel.textColor = PhasmColors.textSecondary
+        pathLabel.lineBreakMode = .byTruncatingHead
+        pathLabel.usesSingleLineMode = true
+        pathLabel.translatesAutoresizingMaskIntoConstraints = false
+        pathLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        addSubview(statusLabel)
+        addSubview(pathLabel)
+
+        NSLayoutConstraint.activate([
+            statusLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 26),
+            statusLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
+
+            pathLabel.leadingAnchor.constraint(equalTo: statusLabel.trailingAnchor, constant: 6),
+            pathLabel.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -10),
+            pathLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    func configure(file: GitCommitFileChange) {
+        let (letter, color): (String, NSColor) = switch file.status {
+        case .modified: ("M", PhasmColors.gitModified)
+        case .added: ("A", PhasmColors.gitAdded)
+        case .deleted: ("D", PhasmColors.gitDeleted)
+        case .renamed: ("R", PhasmColors.accentBlue)
+        case .copied: ("C", PhasmColors.accentBlue)
+        case .typeChanged: ("T", PhasmColors.gitModified)
+        case .unmerged: ("U", PhasmColors.gitDeleted)
+        case .untracked: ("?", PhasmColors.gitAdded)
+        }
+        statusLabel.stringValue = letter
+        statusLabel.textColor = color
+        pathLabel.stringValue = file.path
+        pathLabel.textColor = PhasmColors.textSecondary
+        if let prev = file.previousPath {
+            toolTip = "\(prev) → \(file.path)"
+        } else {
+            toolTip = file.path
+        }
+    }
+
+    func refreshTheme() {
+        pathLabel.textColor = PhasmColors.textSecondary
+    }
+}
+
+@MainActor
+private final class GitLoadMoreCellView: NSView, PhasmThemeRefreshable {
+    private let label = NSTextField(labelWithString: "")
+
+    init(identifier: NSUserInterfaceItemIdentifier) {
+        super.init(frame: .zero)
+        self.identifier = identifier
+
+        label.font = .systemFont(ofSize: 11, weight: .medium)
+        label.textColor = PhasmColors.accentBlue
+        label.alignment = .center
+        label.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(label)
+
+        NSLayoutConstraint.activate([
+            label.centerXAnchor.constraint(equalTo: centerXAnchor),
+            label.centerYAnchor.constraint(equalTo: centerYAnchor),
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    func configure(isLoading: Bool) {
+        label.stringValue = isLoading ? "Loading more commits..." : "Load more commits..."
+        label.textColor = isLoading ? PhasmColors.textTertiary : PhasmColors.accentBlue
+    }
+
+    func refreshTheme() {
+        label.textColor = PhasmColors.accentBlue
     }
 }

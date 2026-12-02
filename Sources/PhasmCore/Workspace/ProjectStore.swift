@@ -5,6 +5,7 @@ public struct PhasmProject: Codable, Identifiable, Equatable, Sendable {
         SidebarSection.workspaces.rawValue: 0.27,
         SidebarSection.terminals.rawValue: 0.27,
         SidebarSection.git.rawValue: 0.46,
+        SidebarSection.gitHistory.rawValue: 0.30,
     ]
 
     public let id: UUID
@@ -24,7 +25,7 @@ public struct PhasmProject: Codable, Identifiable, Equatable, Sendable {
         workspaces: [SavedWorkspaceSnapshot] = [],
         activeWorkspaceID: UUID? = nil,
         isSidebarVisible: Bool = true,
-        visibleSections: [SidebarSection] = SidebarSection.allCases,
+        visibleSections: [SidebarSection] = SidebarSection.allCases.filter { SidebarSection.defaultVisibleSections.contains($0) },
         sidebarWidth: Double = 260,
         sectionHeightRatios: [String: Double] = PhasmProject.defaultSectionHeightRatios
     ) {
@@ -396,6 +397,8 @@ public struct SavedTabItem: Codable, Identifiable, Equatable, Sendable {
                 rightPath: right.standardizedFileURL.path
             )
             self.isPinned = tab.isPinned
+        case .commitDiff:
+            return nil
         case .terminal(let session):
             self.id = tab.id
             self.title = tab.title

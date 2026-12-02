@@ -101,4 +101,20 @@ struct WorkspaceSyncTests {
         #expect(unknownResult == nil)
         #expect(appState.activeWorkspaceID == wsB.id)
     }
+
+    @Test("WorkspaceContext.openDiff reuses existing diff tab when switching between unstaged and staged")
+    func openDiffReusesTabAcrossStagedState() {
+        let root = URL(fileURLWithPath: "/tmp/phasm-diff-reuse")
+        let fileURL = root.appendingPathComponent("App.swift")
+        var context = WorkspaceContext(rootURL: root)
+
+        let unstaged = context.openDiff(fileURL, staged: false)
+        #expect(unstaged.kind == .diff(staged: false))
+        #expect(context.activeGroup?.tabs.count == 1)
+
+        let staged = context.openDiff(fileURL, staged: true)
+        #expect(staged.id == unstaged.id)
+        #expect(staged.kind == .diff(staged: true))
+        #expect(context.activeGroup?.tabs.count == 1)
+    }
 }

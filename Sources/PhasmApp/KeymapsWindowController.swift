@@ -83,6 +83,7 @@ final class KeymapsWindowController: NSWindowController, NSWindowDelegate, NSTex
             fallbackSymbol: "arrow.triangle.branch",
             items: [
                 ShortcutItem(action: "Commit", keys: ["⌘K"]),
+                ShortcutItem(action: "Git Blame Line", keys: ["⌥⌘B"], keywords: "blame commit author history"),
                 ShortcutItem(action: "Next Change", keys: ["F7"], keywords: "diff hunk"),
                 ShortcutItem(action: "Previous Change", keys: ["⇧F7"], keywords: "diff hunk"),
             ]

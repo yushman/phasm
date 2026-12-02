@@ -1189,7 +1189,7 @@ struct PhasmCoreTests {
         let repoB = URL(fileURLWithPath: "/tmp/repo-b")
         var state = AppWorkspaceState()
 
-        #expect(state.visibleSections == Set(SidebarSection.allCases))
+        #expect(state.visibleSections == SidebarSection.defaultVisibleSections)
         state.toggleSection(.terminals)
         #expect(state.isSidebarVisible)
         #expect(state.visibleSections == [.workspaces, .git])

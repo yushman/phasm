@@ -118,6 +118,22 @@ public struct FormatterPreset: Identifiable, Sendable, Equatable {
     }
 }
 
+public enum GitStagingMode: String, Sendable, Equatable, Codable, CaseIterable {
+    case multiFile = "multi"
+    case singleFile = "single"
+
+    public static func parse(_ raw: String) -> GitStagingMode? {
+        switch raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "multi", "multi_file", "multifile", "unified", "checkboxes":
+            return .multiFile
+        case "single", "single_file", "singlefile", "split", "classic":
+            return .singleFile
+        default:
+            return nil
+        }
+    }
+}
+
 public struct PhasmConfig: Sendable, Equatable {
     public static let defaultAgents: [AgentPreset] = [
         AgentPreset(id: "claude-code", name: "Claude Code", command: "claude"),
@@ -142,6 +158,7 @@ public struct PhasmConfig: Sendable, Equatable {
     public var formatOnSave: Bool
     public var restoreTerminals: Bool
     public var checkForUpdatesAutomatically: Bool
+    public var gitStagingMode: GitStagingMode
     public var formatters: [FormatterPreset]
     public var actions: [PluginAction]
     public var themes: [PhasmColorPalette]
@@ -164,6 +181,7 @@ public struct PhasmConfig: Sendable, Equatable {
         formatOnSave: Bool = true,
         restoreTerminals: Bool = false,
         checkForUpdatesAutomatically: Bool = true,
+        gitStagingMode: GitStagingMode = .multiFile,
         formatters: [FormatterPreset] = [],
         actions: [PluginAction] = [],
         themes: [PhasmColorPalette] = [],
@@ -185,6 +203,7 @@ public struct PhasmConfig: Sendable, Equatable {
         self.formatOnSave = formatOnSave
         self.restoreTerminals = restoreTerminals
         self.checkForUpdatesAutomatically = checkForUpdatesAutomatically
+        self.gitStagingMode = gitStagingMode
         self.formatters = formatters
         self.actions = actions
         self.themes = themes
@@ -762,6 +781,11 @@ public enum PhasmConfigLoader {
             if let flag = parseBool(rawValue) {
                 config.checkForUpdatesAutomatically = flag
             }
+        case "gitstagingmode":
+            if let str = parseString(rawValue),
+               let mode = GitStagingMode.parse(str) {
+                config.gitStagingMode = mode
+            }
         default:
             break
         }
@@ -798,6 +822,12 @@ public enum PhasmConfigLoader {
         if cleanSection == "features" || cleanSection == "experimental" {
             switch cleanKey {
             case "agentcontrol", "enableagentcontrol": return "enableagentcontrol"
+            default: return cleanKey
+            }
+        }
+        if cleanSection == "git" {
+            switch cleanKey {
+            case "stagingmode": return "gitstagingmode"
             default: return cleanKey
             }
         }

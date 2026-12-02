@@ -8,6 +8,7 @@ final class ToolRailView: NSView {
     var onWorkspaces: (() -> Void)?
     var onTerminals: (() -> Void)?
     var onGit: (() -> Void)?
+    var onGitHistory: (() -> Void)?
     var onSearch: (() -> Void)?
 
     var onNewTerminal: (() -> Void)?
@@ -59,7 +60,16 @@ final class ToolRailView: NSView {
         pointSize: 14,
         weight: .regular,
         cornerRadius: PhasmRadius.s,
-        toolTip: "Git (Cmd+9)"
+        toolTip: "Git Changes (Cmd+9)"
+    )
+    private let gitHistoryButton = PhasmHoverButton(
+        symbolName: "clock.arrow.circlepath",
+        lucideName: "git-commit-horizontal",
+        iconSize: 15,
+        pointSize: 14,
+        weight: .regular,
+        cornerRadius: PhasmRadius.s,
+        toolTip: "Git History"
     )
     private let sectionDivider = PhasmHairlineView(orientation: .horizontal)
     private let addButton = PhasmHoverButton(
@@ -113,6 +123,8 @@ final class ToolRailView: NSView {
         terminalsButton.action = #selector(terminalsTapped)
         gitButton.target = self
         gitButton.action = #selector(gitTapped)
+        gitHistoryButton.target = self
+        gitHistoryButton.action = #selector(gitHistoryTapped)
         addButton.target = self
         addButton.action = #selector(addButtonTapped)
         projectButton.target = self
@@ -120,10 +132,14 @@ final class ToolRailView: NSView {
         searchButton.target = self
         searchButton.action = #selector(searchTapped)
 
-        let sidebarButtons = [sidebarToggleButton, workspacesButton, terminalsButton, gitButton]
+        let sidebarButtons = [sidebarToggleButton, workspacesButton, terminalsButton, gitButton, gitHistoryButton]
         let toolButtons = [addButton, projectButton, searchButton]
 
         for button in sidebarButtons {
+            button.setContentHuggingPriority(.required, for: .horizontal)
+            button.setContentHuggingPriority(.required, for: .vertical)
+            button.setContentCompressionResistancePriority(.required, for: .horizontal)
+            button.setContentCompressionResistancePriority(.required, for: .vertical)
             stack.addArrangedSubview(button)
             NSLayoutConstraint.activate([
                 button.widthAnchor.constraint(equalToConstant: 30),
@@ -132,7 +148,7 @@ final class ToolRailView: NSView {
         }
 
         stack.addArrangedSubview(sectionDivider)
-        stack.setCustomSpacing(6, after: gitButton)
+        stack.setCustomSpacing(6, after: gitHistoryButton)
         stack.setCustomSpacing(6, after: sectionDivider)
 
         for button in toolButtons {
@@ -214,10 +230,12 @@ final class ToolRailView: NSView {
         workspacesButton.alphaValue = sectionAlpha
         terminalsButton.alphaValue = sectionAlpha
         gitButton.alphaValue = sectionAlpha
+        gitHistoryButton.alphaValue = sectionAlpha
 
         workspacesButton.isActiveState = isSidebarVisible && visibleSections.contains(.workspaces)
         terminalsButton.isActiveState = isSidebarVisible && visibleSections.contains(.terminals)
         gitButton.isActiveState = isSidebarVisible && visibleSections.contains(.git)
+        gitHistoryButton.isActiveState = isSidebarVisible && visibleSections.contains(.gitHistory)
 
         projectButton.isActiveState = isProjectTreeActive
         searchButton.isActiveState = false
@@ -309,6 +327,10 @@ final class ToolRailView: NSView {
         onGit?()
     }
 
+    @objc private func gitHistoryTapped() {
+        onGitHistory?()
+    }
+
     @objc private func searchTapped() {
         onSearch?()
     }
@@ -326,6 +348,7 @@ extension ToolRailView: PhasmThemeRefreshable {
             workspacesButton,
             terminalsButton,
             gitButton,
+            gitHistoryButton,
             addButton,
             projectButton,
             searchButton,

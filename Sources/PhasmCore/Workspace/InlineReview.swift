@@ -162,4 +162,45 @@ public enum InlineReviewFormatter {
 
         return "Please address the following review comments:\n\n" + blocks.joined(separator: "\n\n")
     }
+
+    public static func formatCommitReference(shortHash: String, subject: String) -> String {
+        let cleanHash = shortHash.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanSubject = sanitizeCommitSubject(subject)
+        if cleanSubject.isEmpty {
+            return "commit \(cleanHash) "
+        }
+        return "commit \(cleanHash) (\"\(cleanSubject)\") "
+    }
+
+    public static func formatCommitFileReference(
+        fileURL: URL,
+        workspaceRoot: URL?,
+        lineRange: ClosedRange<Int>? = nil,
+        shortHash: String,
+        subject: String
+    ) -> String {
+        let path = FileTreeOperations.formatCopyPath(fileURL, style: .relativePath, rootURL: workspaceRoot)
+        let cleanHash = shortHash.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanSubject = sanitizeCommitSubject(subject)
+        let location: String
+        if let lineRange {
+            let lower = max(1, lineRange.lowerBound)
+            let upper = max(lower, lineRange.upperBound)
+            location = lower == upper ? "@\(path):L\(lower)" : "@\(path):L\(lower)-L\(upper)"
+        } else {
+            location = "@\(path)"
+        }
+        if cleanSubject.isEmpty {
+            return "\(location) (commit \(cleanHash)) "
+        }
+        return "\(location) (commit \(cleanHash) \"\(cleanSubject)\") "
+    }
+
+    private static func sanitizeCommitSubject(_ subject: String) -> String {
+        subject
+            .components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+    }
 }

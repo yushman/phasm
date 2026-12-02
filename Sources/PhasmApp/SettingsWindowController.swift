@@ -91,6 +91,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     private let terminalFontComboBox = NSComboBox()
     private let terminalFontSizeField = NSTextField()
     private let terminalFontSizeStepper = NSStepper()
+    private let gitStagingModePopup = NSPopUpButton(frame: .zero, pullsDown: false)
 
     // Agents & Hooks controls
     private let agentsStack = NSStackView()
@@ -543,6 +544,31 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         generalStack.addArrangedSubview(terminalsCard)
         terminalsCard.widthAnchor.constraint(equalTo: generalStack.widthAnchor).isActive = true
 
+        // Git Section
+        let gitHeader = SettingsSectionHeader(title: "Git")
+        let gitCard = SettingsCardView()
+
+        gitStagingModePopup.removeAllItems()
+        gitStagingModePopup.addItems(withTitles: [
+            "Multi-file (Checkboxes)",
+            "Single-file (Staged & Changes)",
+        ])
+        gitStagingModePopup.target = self
+        gitStagingModePopup.action = #selector(gitStagingModeChanged)
+        gitStagingModePopup.translatesAutoresizingMaskIntoConstraints = false
+        gitStagingModePopup.widthAnchor.constraint(equalToConstant: 220).isActive = true
+
+        let gitStagingRow = makeSettingRow(
+            title: "Git Staging",
+            subtitle: "Choose checkbox staging or separate Staged & Changes lists",
+            control: gitStagingModePopup
+        )
+        gitCard.addRow(gitStagingRow)
+
+        generalStack.addArrangedSubview(gitHeader)
+        generalStack.addArrangedSubview(gitCard)
+        gitCard.widthAnchor.constraint(equalTo: generalStack.widthAnchor).isActive = true
+
         // Updates Section
         let updatesHeader = SettingsSectionHeader(title: "Updates")
         let updatesCard = SettingsCardView()
@@ -884,6 +910,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
 
             // Automatic updates
             checkForUpdatesCheckbox.state = settings.checkForUpdatesAutomatically ? .on : .off
+
+            // Git staging mode
+            gitStagingModePopup.selectItem(at: settings.gitStagingMode == .singleFile ? 1 : 0)
 
             // Terminal font combo box
             var terminalFontOptions = Self.commonMonospaceFonts
@@ -1316,6 +1345,14 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     @objc private func checkForUpdatesAutomaticallyToggled() {
         guard !isSyncingControls else { return }
         state.editableSettings.checkForUpdatesAutomatically = (checkForUpdatesCheckbox.state == .on)
+        emitSettingsUpdate()
+    }
+
+    @objc private func gitStagingModeChanged() {
+        guard !isSyncingControls else { return }
+        let selected: GitStagingMode = gitStagingModePopup.indexOfSelectedItem == 1 ? .singleFile : .multiFile
+        guard state.editableSettings.gitStagingMode != selected else { return }
+        state.editableSettings.gitStagingMode = selected
         emitSettingsUpdate()
     }
 

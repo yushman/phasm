@@ -118,6 +118,12 @@ public actor GitService {
         _ = try await runGit(["add", "--", path], in: repoURL, logOutput: true)
     }
 
+    public func stage(in repoURL: URL, paths: [String]) async throws {
+        let uniquePaths = Self.deduplicatedNonEmptyPaths(paths)
+        guard !uniquePaths.isEmpty else { return }
+        _ = try await runGit(["add", "--"] + uniquePaths, in: repoURL, logOutput: true)
+    }
+
     public func stageAll(in repoURL: URL) async throws {
         _ = try await runGit(["add", "-A"], in: repoURL, logOutput: true)
     }
@@ -129,6 +135,29 @@ public actor GitService {
         } else {
             _ = try await runGit(["rm", "--cached", "-q", "--", path], in: repoURL, logOutput: true)
         }
+    }
+
+    public func unstage(in repoURL: URL, paths: [String]) async throws {
+        let uniquePaths = Self.deduplicatedNonEmptyPaths(paths)
+        guard !uniquePaths.isEmpty else { return }
+        let headExists = (try? await runGit(["rev-parse", "--verify", "HEAD"], in: repoURL)) != nil
+        if headExists {
+            _ = try await runGit(["reset", "-q", "HEAD", "--"] + uniquePaths, in: repoURL, logOutput: true)
+        } else {
+            _ = try await runGit(["rm", "--cached", "-q", "--ignore-unmatch", "--"] + uniquePaths, in: repoURL, logOutput: true)
+        }
+    }
+
+    private static func deduplicatedNonEmptyPaths(_ paths: [String]) -> [String] {
+        var seen: Set<String> = []
+        var result: [String] = []
+        result.reserveCapacity(paths.count)
+        for path in paths where !path.isEmpty {
+            if seen.insert(path).inserted {
+                result.append(path)
+            }
+        }
+        return result
     }
 
     public func unstageAll(in repoURL: URL) async throws {
@@ -344,6 +373,92 @@ public actor GitService {
     public func stashDrop(in repoURL: URL, reference: String) async throws {
         let validated = try validateStashReference(reference)
         _ = try await runGit(["stash", "drop", validated], in: repoURL, logOutput: true)
+    }
+
+    public func commitLog(
+        in repoURL: URL,
+        limit: Int = 100,
+        skip: Int = 0,
+        path: String? = nil
+    ) async throws -> [GitCommitSummary] {
+        var args = [
+            "log",
+            "--format=\(GitHistoryParser.logFormat)",
+            "-n", "\(max(1, limit))",
+            "--skip", "\(max(0, skip))"
+        ]
+        if let path {
+            let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty {
+                args.append("--")
+                args.append(trimmed)
+            }
+        }
+        do {
+            let result = try await runGit(args, in: repoURL)
+            return GitHistoryParser.parseLog(result.stdout)
+        } catch let GitServiceError.commandFailed(_, exitCode, stderr, _)
+            where exitCode == 128 && stderr.localizedCaseInsensitiveContains("does not have any commits yet") {
+            return []
+        }
+    }
+
+    public func commitSummary(in repoURL: URL, hash: String) async throws -> GitCommitSummary? {
+        let validated = try validateCommitHash(hash)
+        let result = try await runGit(
+            ["log", "-n", "1", "--format=\(GitHistoryParser.logFormat)", validated],
+            in: repoURL
+        )
+        return GitHistoryParser.parseLog(result.stdout).first
+    }
+
+    public func commitFiles(in repoURL: URL, hash: String) async throws -> [GitCommitFileChange] {
+        let validated = try validateCommitHash(hash)
+        let result = try await runGit(
+            ["diff-tree", "--no-commit-id", "--name-status", "-r", "--root", "-m", "--first-parent", validated],
+            in: repoURL
+        )
+        return GitHistoryParser.parseCommitFiles(result.stdout)
+    }
+
+    public func commitFileDiff(in repoURL: URL, hash: String, path: String) async throws -> String {
+        let validated = try validateCommitHash(hash)
+        let result = try await runGit(
+            ["show", "--first-parent", "--no-color", "--format=", validated, "--", path],
+            in: repoURL
+        )
+        return result.stdout
+    }
+
+    public func blameLine(
+        in repoURL: URL,
+        path: String,
+        line: Int,
+        contents: String? = nil
+    ) async throws -> GitBlameLine? {
+        let clampedLine = max(1, line)
+        var args = ["blame", "--porcelain", "-L", "\(clampedLine),\(clampedLine)"]
+        let stdinData: Data?
+        if let contents {
+            args.append(contentsOf: ["--contents", "-"])
+            stdinData = Data(contents.utf8)
+        } else {
+            stdinData = nil
+        }
+        args.append(contentsOf: ["--", path])
+        let result = try await runGit(args, in: repoURL, stdinData: stdinData)
+        return GitHistoryParser.parseBlamePorcelain(result.stdout)
+    }
+
+    private func validateCommitHash(_ hash: String) throws -> String {
+        let trimmed = hash.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            throw GitServiceError.invalidOutput("Commit hash cannot be empty.")
+        }
+        guard !trimmed.hasPrefix("-") else {
+            throw GitServiceError.invalidOutput("Invalid commit hash: \(trimmed)")
+        }
+        return trimmed
     }
 
     private func validateBranchName(_ name: String) throws -> String {

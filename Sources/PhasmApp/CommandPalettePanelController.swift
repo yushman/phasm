@@ -8,11 +8,15 @@ final class CommandPalettePanelController: NSWindowController, NSWindowDelegate,
     var onOpenSettings: (() -> Void)?
     var onNewWindow: (() -> Void)?
     var onOpenGitConsole: (() -> Void)?
+    var onGitBlameLine: (() -> Void)?
+    var onGitHistoryForFile: (() -> Void)?
 
     private enum PaletteItem {
         case openSettings
         case newWindow
         case gitConsole
+        case gitBlameLine
+        case gitHistoryForFile
         case action(PluginAction)
         case theme(title: String, subtitle: String, theme: PhasmTheme, isActive: Bool)
 
@@ -21,6 +25,8 @@ final class CommandPalettePanelController: NSWindowController, NSWindowDelegate,
             case .openSettings: return "Open Settings"
             case .newWindow: return "New Window"
             case .gitConsole: return "Git Console"
+            case .gitBlameLine: return "Git Blame Line"
+            case .gitHistoryForFile: return "Git History for File"
             case .action(let action): return action.name
             case .theme(let title, _, _, _): return title
             }
@@ -34,6 +40,10 @@ final class CommandPalettePanelController: NSWindowController, NSWindowDelegate,
                 return "Open a new independent Phasm window"
             case .gitConsole:
                 return "Inspect recent Git command output and errors"
+            case .gitBlameLine:
+                return "Show commit blame for the current editor line"
+            case .gitHistoryForFile:
+                return "Show commit history for the active file"
             case .action(let action):
                 return ([action.command] + action.args).joined(separator: " ")
             case .theme(_, let subtitle, _, _):
@@ -48,6 +58,10 @@ final class CommandPalettePanelController: NSWindowController, NSWindowDelegate,
             case .newWindow:
                 return "⇧⌘N"
             case .gitConsole:
+                return nil
+            case .gitBlameLine:
+                return "⌥⌘B"
+            case .gitHistoryForFile:
                 return nil
             case .action(let action):
                 return action.inTerminal ? "Terminal" : nil
@@ -64,6 +78,10 @@ final class CommandPalettePanelController: NSWindowController, NSWindowDelegate,
                 return "new window open independent".contains(query)
             case .gitConsole:
                 return "git console log output errors diagnostics".contains(query)
+            case .gitBlameLine:
+                return "git blame line commit author history who wrote".contains(query)
+            case .gitHistoryForFile:
+                return "git history for file log commits".contains(query)
             case .action(let action):
                 return action.name.lowercased().contains(query)
                     || action.id.lowercased().contains(query)
@@ -119,9 +137,14 @@ final class CommandPalettePanelController: NSWindowController, NSWindowDelegate,
         relativeTo parentWindow: NSWindow?,
         actions: [PluginAction],
         themes: [PhasmColorPalette] = PhasmThemePresets.all,
-        activeTheme: PhasmTheme = .system
+        activeTheme: PhasmTheme = .system,
+        includeGitFileCommands: Bool = false
     ) {
         var items: [PaletteItem] = [.openSettings, .newWindow, .gitConsole]
+        if includeGitFileCommands {
+            items.append(.gitBlameLine)
+            items.append(.gitHistoryForFile)
+        }
         items.append(contentsOf: actions.map { .action($0) })
 
         let builtInModes: [(title: String, subtitle: String, theme: PhasmTheme)] = [
@@ -363,6 +386,10 @@ final class CommandPalettePanelController: NSWindowController, NSWindowDelegate,
             onNewWindow?()
         case .gitConsole:
             onOpenGitConsole?()
+        case .gitBlameLine:
+            onGitBlameLine?()
+        case .gitHistoryForFile:
+            onGitHistoryForFile?()
         case .action(let action):
             onSelectAction?(action)
         case .theme(_, _, let theme, _):

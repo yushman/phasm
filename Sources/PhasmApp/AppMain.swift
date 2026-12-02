@@ -314,6 +314,7 @@ final class PhasmAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidat
             .workspaces: 0.27,
             .terminals: 0.27,
             .git: 0.46,
+            .gitHistory: 0.30,
         ]
         let initialState: AppWorkspaceState
         let projectName: String
@@ -642,6 +643,7 @@ final class PhasmAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidat
         globalConfig.enableAgentControl = editable.enableAgentControl
         globalConfig.restoreTerminals = editable.restoreTerminals
         globalConfig.checkForUpdatesAutomatically = editable.checkForUpdatesAutomatically
+        globalConfig.gitStagingMode = editable.gitStagingMode
 
         for controller in windowControllers {
             controller.applyBroadcastSettingsUpdate(editable)
@@ -1173,7 +1175,7 @@ final class PhasmAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidat
     }
 
     @objc private func gitAmendLastCommit(_ sender: Any?) {
-        activeWindowController?.focusCommitInput(amend: true)
+        activeWindowController?.amendLastCommitFromMenu()
     }
 
     @objc private func gitFetch(_ sender: Any?) {
@@ -1210,6 +1212,22 @@ final class PhasmAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidat
 
     @objc private func gitNewBranch(_ sender: Any?) {
         activeWindowController?.promptNewBranch()
+    }
+
+    @objc private func gitBlameLine(_ sender: Any?) {
+        activeWindowController?.showGitBlameForActiveLine()
+    }
+
+    @objc private func gitHistoryForActiveFile(_ sender: Any?) {
+        activeWindowController?.showGitHistoryForActiveFile()
+    }
+
+    @objc private func gitHistoryForFileFromSender(_ sender: Any?) {
+        if let fileURL = sender as? URL {
+            activeWindowController?.showGitHistoryForFile(fileURL)
+        } else {
+            activeWindowController?.showGitHistoryForActiveFile()
+        }
     }
 
     @objc private func nextDiffChange(_ sender: Any?) {
@@ -1544,6 +1562,10 @@ final class PhasmAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidat
         activeWindowController?.toggleSidebar(section: .git)
     }
 
+    @objc private func toggleGitHistorySidebar(_ sender: Any?) {
+        activeWindowController?.toggleSidebar(section: .gitHistory)
+    }
+
     @objc private func splitMainPaneRight(_ sender: Any?) {
         activeWindowController?.splitActiveMainGroup(axis: .vertical)
     }
@@ -1703,7 +1725,8 @@ final class PhasmAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidat
         viewMenu.addItem(.separator())
         viewMenu.addItem(withTitle: "Project Files", action: #selector(openProjectTree(_:)), keyEquivalent: "1")
         viewMenu.addItem(withTitle: "Terminals", action: #selector(toggleTerminalsSidebar(_:)), keyEquivalent: "2")
-        viewMenu.addItem(withTitle: "Git", action: #selector(toggleGitSidebar(_:)), keyEquivalent: "9")
+        viewMenu.addItem(withTitle: "Git Changes", action: #selector(toggleGitSidebar(_:)), keyEquivalent: "9")
+        viewMenu.addItem(withTitle: "Git History", action: #selector(toggleGitHistorySidebar(_:)), keyEquivalent: "")
         viewMenu.addItem(.separator())
         viewMenu.addItem(withTitle: "Split Pane Right", action: #selector(splitMainPaneRight(_:)), keyEquivalent: "\\")
         let splitDownItem = viewMenu.addItem(withTitle: "Split Pane Down", action: #selector(splitMainPaneDown(_:)), keyEquivalent: "\\")
@@ -1728,6 +1751,18 @@ final class PhasmAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidat
         gitMenu.addItem(withTitle: "Pop Latest Stash", action: #selector(gitPopLatestStash(_:)), keyEquivalent: "")
         gitMenu.addItem(.separator())
         gitMenu.addItem(withTitle: "New Branch...", action: #selector(gitNewBranch(_:)), keyEquivalent: "")
+        gitMenu.addItem(.separator())
+        let blameLineItem = gitMenu.addItem(
+            withTitle: "Git Blame Line",
+            action: #selector(gitBlameLine(_:)),
+            keyEquivalent: "b"
+        )
+        blameLineItem.keyEquivalentModifierMask = [.command, .option]
+        gitMenu.addItem(
+            withTitle: "Git History for File",
+            action: #selector(gitHistoryForActiveFile(_:)),
+            keyEquivalent: ""
+        )
         gitMenu.addItem(.separator())
         let f7Key = String(UnicodeScalar(NSF7FunctionKey)!)
         let nextChangeItem = gitMenu.addItem(
@@ -1831,6 +1866,12 @@ final class PhasmAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidat
         if menuItem.action == #selector(gitNewBranch(_:))
             || menuItem.action == #selector(gitAmendLastCommit(_:)) {
             return activeWindowController?.hasActiveGitRepository ?? false
+        }
+        if menuItem.action == #selector(gitBlameLine(_:)) {
+            return activeWindowController?.canGitBlameLine ?? false
+        }
+        if menuItem.action == #selector(gitHistoryForActiveFile(_:)) {
+            return activeWindowController?.canShowGitHistoryForActiveFile ?? false
         }
         return true
     }
@@ -1996,6 +2037,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     private var gitStatuses: [UUID: GitRepositoryStatus] = [:]
     private var gitBranches: [UUID: [String]] = [:]
     private var gitStashes: [UUID: [GitStashEntry]] = [:]
+    private var gitHistoryStates: [UUID: GitHistoryViewState] = [:]
+    private var gitHistoryGenerations: [UUID: UInt64] = [:]
+    private var gitCommitFilesGenerations: [UUID: UInt64] = [:]
+    private var gitBlameGeneration: UInt64 = 0
+    private var activeBlamePopover: GitBlamePopoverController?
+    private let gitHistoryPageSize = 100
     private var busyGitRemoteWorkspaces: Set<UUID> = []
     private var gitRefreshGenerations: [UUID: UInt64] = [:]
     private var diffLoadGenerations: [UUID: UInt64] = [:]
@@ -2983,7 +3030,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             relativeTo: window,
             actions: matching,
             themes: availableThemePalettes,
-            activeTheme: currentTheme
+            activeTheme: currentTheme,
+            includeGitFileCommands: canShowGitHistoryForActiveFile
         )
     }
 
@@ -3114,7 +3162,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         leftController.submitCommitFromShortcut()
     }
 
-    func focusCommitInput(amend: Bool = false) {
+    func focusCommitInput() {
         guard appState.activeWorkspace != nil else { return }
         if !appState.isSidebarVisible || !appState.visibleSections.contains(.git) {
             appState.isSidebarVisible = true
@@ -3122,7 +3170,22 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             appState.focusedSection = .git
             syncUI()
         }
-        leftController.focusCommitInput(amend: amend)
+        leftController.focusCommitInput()
+    }
+
+    func amendLastCommitFromMenu() {
+        guard appState.activeWorkspace != nil else { return }
+        if !appState.isSidebarVisible || !appState.visibleSections.contains(.git) {
+            appState.isSidebarVisible = true
+            appState.visibleSections.insert(.git)
+            appState.focusedSection = .git
+            syncUI()
+        }
+        leftController.amendCommitFromMenu()
+    }
+
+    private var isGitHistoryVisible: Bool {
+        appState.isSidebarVisible && appState.visibleSections.contains(.gitHistory)
     }
 
     var canSendSelectionToAgent: Bool {
@@ -3143,6 +3206,132 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         guard let workspace = appState.activeWorkspace else { return false }
         return !mainAreaController.isTerminalFirstResponder
             && mainAreaController.canToggleMarkdownPreview(in: workspace)
+    }
+
+    var canGitBlameLine: Bool {
+        guard let workspace = appState.activeWorkspace,
+              gitStatuses[workspace.id] != nil,
+              !mainAreaController.isTerminalFirstResponder,
+              let tabID = mainAreaController.activeEditorTabID(in: workspace),
+              let editor = mainAreaController.editorController(for: tabID)
+        else {
+            return false
+        }
+        return editor.isEditableTextDocument
+    }
+
+    var canShowGitHistoryForActiveFile: Bool {
+        guard let workspace = appState.activeWorkspace,
+              gitStatuses[workspace.id] != nil,
+              !mainAreaController.isTerminalFirstResponder
+        else {
+            return false
+        }
+        if let tabID = mainAreaController.activeEditorTabID(in: workspace),
+           let tab = workspace.mainPaneRoot.tab(withID: tabID),
+           tab.fileURL != nil {
+            return true
+        }
+        if let activeTab = workspace.activeTab, activeTab.fileURL != nil {
+            switch activeTab.kind {
+            case .file, .diff, .commitDiff:
+                return true
+            case .compareFiles, .projectTree, .terminal:
+                return false
+            }
+        }
+        return false
+    }
+
+    func showGitBlameForActiveLine() {
+        guard let workspace = appState.activeWorkspace,
+              gitStatuses[workspace.id] != nil,
+              let tabID = mainAreaController.activeEditorTabID(in: workspace),
+              let editor = mainAreaController.editorController(for: tabID),
+              let ctx = editor.currentBlameContext(),
+              let relPath = relativePath(for: ctx.fileURL, rootURL: workspace.rootURL),
+              !relPath.isEmpty
+        else {
+            return
+        }
+
+        let rootURL = workspace.rootURL
+        let service = gitService
+        let line = ctx.line
+        let content = ctx.content
+        let fileURL = ctx.fileURL
+        let anchorView = ctx.anchorView
+        let anchorRect = ctx.anchorRect
+
+        gitBlameGeneration &+= 1
+        let generation = gitBlameGeneration
+
+        Task { [weak self] in
+            let result: Result<GitBlameLine?, Error> = await Task.detached(priority: .userInitiated) {
+                do {
+                    let blame = try await service.blameLine(
+                        in: rootURL,
+                        path: relPath,
+                        line: line,
+                        contents: content
+                    )
+                    return .success(blame)
+                } catch {
+                    return .failure(error)
+                }
+            }.value
+
+            guard let self, self.gitBlameGeneration == generation else { return }
+
+            switch result {
+            case .success(let blame?):
+                self.activeBlamePopover?.close()
+                let popover = GitBlamePopoverController(blame: blame)
+                popover.onShowCommit = { [weak self] in
+                    self?.showCommitFromBlame(
+                        commitHash: blame.hash,
+                        shortHash: blame.shortHash,
+                        subject: blame.summary,
+                        fileURL: fileURL
+                    )
+                }
+                popover.onSendToAgent = { [weak self] in
+                    self?.sendCommitToAgent(
+                        shortHash: blame.shortHash,
+                        subject: blame.summary,
+                        fileURL: fileURL,
+                        line: blame.lineNumber
+                    )
+                }
+                self.activeBlamePopover = popover
+                if anchorView.window != nil {
+                    popover.show(relativeTo: anchorRect, of: anchorView, preferredEdge: .maxY)
+                }
+            case .success(nil):
+                self.showAlert(
+                    title: "Git Blame Unavailable",
+                    message: "No blame information was found for line \(line)."
+                )
+            case .failure(let error):
+                self.showAlert(
+                    title: "Git Blame Unavailable",
+                    message: error.localizedDescription
+                )
+            }
+        }
+    }
+
+    func showGitHistoryForActiveFile() {
+        guard let workspace = appState.activeWorkspace else { return }
+        if let tabID = mainAreaController.activeEditorTabID(in: workspace),
+           let tab = workspace.mainPaneRoot.tab(withID: tabID),
+           let fileURL = tab.fileURL {
+            showGitHistoryForFile(fileURL)
+            return
+        }
+        if let activeTab = workspace.activeTab, let fileURL = activeTab.fileURL {
+            showGitHistoryForFile(fileURL)
+        }
     }
 
     var isMarkdownPreviewActive: Bool {
@@ -3246,6 +3435,296 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             return
         }
         _ = pasteTextToTerminal(reference, tabID: targetTabID, in: workspace.id)
+    }
+
+    func sendCommitToAgent(
+        shortHash: String,
+        subject: String,
+        fileURL: URL? = nil,
+        line: Int? = nil
+    ) {
+        guard let workspace = appState.activeWorkspace else { return }
+        let reference: String
+        if let fileURL {
+            reference = InlineReviewFormatter.formatCommitFileReference(
+                fileURL: fileURL,
+                workspaceRoot: workspace.rootURL,
+                lineRange: line.map { $0...$0 },
+                shortHash: shortHash,
+                subject: subject
+            )
+        } else {
+            reference = InlineReviewFormatter.formatCommitReference(
+                shortHash: shortHash,
+                subject: subject
+            )
+        }
+        guard let targetTabID = workspace.preferredTerminalTabID() else {
+            showAlert(
+                title: "No Open Terminal",
+                message: "Open a terminal in this workspace before sending commit context to an agent."
+            )
+            return
+        }
+        _ = pasteTextToTerminal(reference, tabID: targetTabID, in: workspace.id)
+    }
+
+    func loadGitHistory(for workspaceID: UUID, append: Bool) {
+        guard let workspace = appState.workspaces.first(where: { $0.id == workspaceID }),
+              gitStatuses[workspaceID] != nil
+        else {
+            return
+        }
+
+        var state = gitHistoryStates[workspaceID] ?? GitHistoryViewState()
+        let skip = append ? state.commits.count : 0
+        let fileFilterPath = state.fileFilterPath
+        let pageSize = gitHistoryPageSize
+        let rootURL = workspace.rootURL
+        let service = gitService
+
+        state.isLoading = true
+        state.errorMessage = nil
+        if !append {
+            state.commits = []
+            state.hasMore = false
+        }
+        gitHistoryStates[workspaceID] = state
+        syncUI()
+
+        let generation = (gitHistoryGenerations[workspaceID] ?? 0) &+ 1
+        gitHistoryGenerations[workspaceID] = generation
+
+        Task { [weak self] in
+            let result: Result<[GitCommitSummary], Error> = await Task.detached(priority: .userInitiated) {
+                do {
+                    let commits = try await service.commitLog(
+                        in: rootURL,
+                        limit: pageSize,
+                        skip: skip,
+                        path: fileFilterPath
+                    )
+                    return .success(commits)
+                } catch {
+                    return .failure(error)
+                }
+            }.value
+
+            guard let self,
+                  self.gitHistoryGenerations[workspaceID] == generation,
+                  self.appState.workspaces.contains(where: { $0.id == workspaceID })
+            else {
+                return
+            }
+
+            var updated = self.gitHistoryStates[workspaceID] ?? GitHistoryViewState()
+            updated.isLoading = false
+            switch result {
+            case .success(let fetched):
+                if append {
+                    let existingHashes = Set(updated.commits.map(\.hash))
+                    let unique = fetched.filter { !existingHashes.contains($0.hash) }
+                    updated.commits.append(contentsOf: unique)
+                } else {
+                    updated.commits = fetched
+                }
+                updated.hasMore = fetched.count >= pageSize
+                updated.errorMessage = nil
+            case .failure(let error):
+                updated.hasMore = false
+                updated.errorMessage = "Unable to load history: \(error.localizedDescription)"
+            }
+            self.gitHistoryStates[workspaceID] = updated
+            self.syncUI()
+        }
+    }
+
+    private func toggleExpandHistoryCommit(_ commit: GitCommitSummary) {
+        guard let workspace = appState.activeWorkspace else { return }
+        let wsID = workspace.id
+        var state = gitHistoryStates[wsID] ?? GitHistoryViewState()
+
+        if state.expandedCommitHash == commit.hash {
+            state.expandedCommitHash = nil
+            gitHistoryStates[wsID] = state
+            syncUI()
+            return
+        }
+
+        state.expandedCommitHash = commit.hash
+        if state.commitFilesByHash[commit.hash] != nil {
+            gitHistoryStates[wsID] = state
+            syncUI()
+            return
+        }
+
+        state.loadingCommitFilesHash = commit.hash
+        gitHistoryStates[wsID] = state
+        syncUI()
+        loadCommitFiles(for: commit.hash, in: wsID, rootURL: workspace.rootURL)
+    }
+
+    private func loadCommitFiles(for commitHash: String, in workspaceID: UUID, rootURL: URL) {
+        let service = gitService
+        let generation = (gitCommitFilesGenerations[workspaceID] ?? 0) &+ 1
+        gitCommitFilesGenerations[workspaceID] = generation
+
+        Task { [weak self] in
+            let files: [GitCommitFileChange] = await Task.detached(priority: .userInitiated) {
+                (try? await service.commitFiles(in: rootURL, hash: commitHash)) ?? []
+            }.value
+
+            guard let self,
+                  self.gitCommitFilesGenerations[workspaceID] == generation,
+                  self.appState.workspaces.contains(where: { $0.id == workspaceID })
+            else {
+                return
+            }
+
+            var updated = self.gitHistoryStates[workspaceID] ?? GitHistoryViewState()
+            updated.commitFilesByHash[commitHash] = files
+            if updated.loadingCommitFilesHash == commitHash {
+                updated.loadingCommitFilesHash = nil
+            }
+            self.gitHistoryStates[workspaceID] = updated
+            self.syncUI()
+        }
+    }
+
+    private func openCommitFileDiff(commit: GitCommitSummary, file: GitCommitFileChange) {
+        guard let wsID = appState.activeWorkspaceID else { return }
+        var openedTab: MainTabItem?
+        appState.updateWorkspace(id: wsID) { context in
+            openedTab = context.openCommitDiff(
+                commitHash: commit.hash,
+                shortHash: commit.shortHash,
+                subject: commit.subject,
+                path: file.path
+            )
+        }
+        syncUI()
+        if let openedTab {
+            loadDiff(for: openedTab, in: wsID)
+        }
+    }
+
+    func showGitHistoryForFile(_ fileURL: URL) {
+        guard let workspace = appState.activeWorkspace else { return }
+        guard gitStatuses[workspace.id] != nil else {
+            showAlert(title: "Not a Git Repository", message: "The active workspace is not a Git repository.")
+            return
+        }
+        guard let relPath = relativePath(for: fileURL, rootURL: workspace.rootURL), !relPath.isEmpty else {
+            return
+        }
+
+        appState.isSidebarVisible = true
+        appState.visibleSections.insert(.gitHistory)
+        appState.focusedSection = .gitHistory
+
+        var state = gitHistoryStates[workspace.id] ?? GitHistoryViewState()
+        state.fileFilterPath = relPath
+        state.expandedCommitHash = nil
+        gitHistoryStates[workspace.id] = state
+        syncUI()
+        loadGitHistory(for: workspace.id, append: false)
+    }
+
+    private func clearGitHistoryFileFilter() {
+        guard let wsID = appState.activeWorkspaceID else { return }
+        var state = gitHistoryStates[wsID] ?? GitHistoryViewState()
+        guard state.fileFilterPath != nil else { return }
+        state.fileFilterPath = nil
+        state.expandedCommitHash = nil
+        gitHistoryStates[wsID] = state
+        loadGitHistory(for: wsID, append: false)
+    }
+
+    func showCommitFromBlame(commitHash: String, shortHash: String, subject: String, fileURL: URL) {
+        guard let workspace = appState.activeWorkspace else { return }
+        let wsID = workspace.id
+        let rootURL = workspace.rootURL
+        guard let relPath = relativePath(for: fileURL, rootURL: rootURL), !relPath.isEmpty else {
+            return
+        }
+
+        var openedTab: MainTabItem?
+        appState.updateWorkspace(id: wsID) { context in
+            openedTab = context.openCommitDiff(
+                commitHash: commitHash,
+                shortHash: shortHash,
+                subject: subject,
+                path: relPath
+            )
+        }
+
+        appState.isSidebarVisible = true
+        appState.visibleSections.insert(.gitHistory)
+        appState.focusedSection = .gitHistory
+
+        var state = gitHistoryStates[wsID] ?? GitHistoryViewState()
+        let wasFileFiltered = state.fileFilterPath != nil
+        state.fileFilterPath = nil
+        if wasFileFiltered {
+            state.commits = []
+            state.hasMore = false
+            state.isLoading = true
+        }
+        state.expandedCommitHash = commitHash
+        let needsFiles = state.commitFilesByHash[commitHash] == nil
+        if needsFiles {
+            state.loadingCommitFilesHash = commitHash
+        }
+        let alreadyInCommits = state.commits.contains(where: { $0.hash == commitHash })
+        gitHistoryStates[wsID] = state
+        syncUI()
+
+        if let openedTab {
+            loadDiff(for: openedTab, in: wsID)
+        }
+        if needsFiles {
+            loadCommitFiles(for: commitHash, in: wsID, rootURL: rootURL)
+        }
+
+        if alreadyInCommits && !wasFileFiltered {
+            leftController.revealCommitInHistory(hash: commitHash)
+            return
+        }
+
+        let service = gitService
+        let pageSize = gitHistoryPageSize
+        let generation = (gitHistoryGenerations[wsID] ?? 0) &+ 1
+        gitHistoryGenerations[wsID] = generation
+
+        Task { [weak self] in
+            let fetched: (commits: [GitCommitSummary], target: GitCommitSummary?) = await Task.detached(priority: .userInitiated) {
+                let log = (try? await service.commitLog(in: rootURL, limit: pageSize, skip: 0)) ?? []
+                let target = log.contains(where: { $0.hash == commitHash })
+                    ? nil
+                    : (try? await service.commitSummary(in: rootURL, hash: commitHash))
+                return (log, target)
+            }.value
+
+            guard let self,
+                  self.gitHistoryGenerations[wsID] == generation,
+                  self.appState.workspaces.contains(where: { $0.id == wsID })
+            else {
+                return
+            }
+
+            var updated = self.gitHistoryStates[wsID] ?? GitHistoryViewState()
+            var commits = fetched.commits
+            if let target = fetched.target, !commits.contains(where: { $0.hash == target.hash }) {
+                commits.insert(target, at: 0)
+            }
+            updated.commits = commits
+            updated.hasMore = fetched.commits.count >= pageSize
+            updated.isLoading = false
+            updated.expandedCommitHash = commitHash
+            self.gitHistoryStates[wsID] = updated
+            self.syncUI()
+            self.leftController.revealCommitInHistory(hash: commitHash)
+        }
     }
 
     private func sendEditorSelectionToTerminal(editorTabID: UUID, targetTerminalTabID: UUID) {
@@ -3357,6 +3836,13 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         if appState.isSidebarVisible && appState.visibleSections.contains(.git) && (section == .git || section == nil) {
             refreshActiveGitState()
         }
+        if isGitHistoryVisible && (section == .gitHistory || section == nil),
+           let wsID = appState.activeWorkspaceID {
+            let state = gitHistoryStates[wsID] ?? GitHistoryViewState()
+            if state.commits.isEmpty && !state.isLoading {
+                loadGitHistory(for: wsID, append: false)
+            }
+        }
     }
 
     func splitActiveMainGroup(axis: TerminalSplitAxis) {
@@ -3416,6 +3902,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         gitStatuses.removeValue(forKey: workspaceID)
         gitBranches.removeValue(forKey: workspaceID)
         gitStashes.removeValue(forKey: workspaceID)
+        gitHistoryStates.removeValue(forKey: workspaceID)
+        gitHistoryGenerations.removeValue(forKey: workspaceID)
+        gitCommitFilesGenerations.removeValue(forKey: workspaceID)
         busyGitRemoteWorkspaces.remove(workspaceID)
         gitRefreshGenerations.removeValue(forKey: workspaceID)
         configLoadGenerations.removeValue(forKey: workspaceID)
@@ -3430,6 +3919,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         appState.selectWorkspace(id: workspaceID)
         applyTheme(activeConfig.theme)
         syncUI()
+        if isGitHistoryVisible {
+            let state = gitHistoryStates[workspaceID] ?? GitHistoryViewState()
+            if state.commits.isEmpty && !state.isLoading {
+                loadGitHistory(for: workspaceID, append: false)
+            }
+        }
         refreshGitState(for: workspaceID)
     }
 
@@ -3468,6 +3963,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         globalConfig.enableAgentControl = editable.enableAgentControl
         globalConfig.restoreTerminals = editable.restoreTerminals
         globalConfig.checkForUpdatesAutomatically = editable.checkForUpdatesAutomatically
+        globalConfig.gitStagingMode = editable.gitStagingMode
 
         for index in appState.workspaces.indices {
             let wsID = appState.workspaces[index].id
@@ -3482,6 +3978,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             wsConfig.formatOnSave = editable.formatOnSave
             wsConfig.enableAgentControl = editable.enableAgentControl
             wsConfig.restoreTerminals = editable.restoreTerminals
+            wsConfig.gitStagingMode = editable.gitStagingMode
             configs[wsID] = wsConfig
             appState.workspaces[index].tabLimit = clampedTabLimit
             mainAreaController.applyConfig(wsConfig, to: appState.workspaces[index])
@@ -3669,7 +4166,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         switch sourceTab.kind {
         case .file, .diff:
             break
-        case .compareFiles, .projectTree, .terminal:
+        case .compareFiles, .commitDiff, .projectTree, .terminal:
             return
         }
 
@@ -3809,6 +4306,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         gitStatuses.removeAll()
         gitBranches.removeAll()
         gitStashes.removeAll()
+        gitHistoryStates.removeAll()
+        gitHistoryGenerations.removeAll()
+        gitCommitFilesGenerations.removeAll()
         busyGitRemoteWorkspaces.removeAll()
         gitRefreshGenerations.removeAll()
         diffLoadGenerations.removeAll()
@@ -3840,6 +4340,13 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         onAgentControlConfigChanged?()
         onProjectIdentityChanged?()
         syncUI()
+        if isGitHistoryVisible,
+           let wsID = appState.activeWorkspaceID {
+            let state = gitHistoryStates[wsID] ?? GitHistoryViewState()
+            if state.commits.isEmpty && !state.isLoading {
+                loadGitHistory(for: wsID, append: false)
+            }
+        }
     }
 
     private func newProjectPrompt() {
@@ -3866,7 +4373,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             workspaces: [],
             activeWorkspaceID: nil,
             isSidebarVisible: true,
-            visibleSections: Set(SidebarSection.allCases),
+            visibleSections: SidebarSection.defaultVisibleSections,
             focusedSection: .workspaces,
             sidebarWidth: appState.sidebarWidth
         )
@@ -4079,6 +4586,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         toolRail.onGit = { [weak self] in
             self?.toggleSidebar(section: .git)
         }
+        toolRail.onGitHistory = { [weak self] in
+            self?.toggleSidebar(section: .gitHistory)
+        }
         toolRail.onSearch = { [weak self] in
             self?.showFindInFiles()
         }
@@ -4148,23 +4658,28 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         leftController.onSendFileToTerminal = { [weak self] fileURL, targetTerminalTabID in
             self?.sendFileURLsToTerminal([fileURL], targetTerminalTabID: targetTerminalTabID)
         }
-        leftController.onStagePath = { [weak self] path in
+        leftController.onStagePaths = { [weak self] paths in
             self?.runGitMutation(failureTitle: "Stage Failed") { repoURL, service in
-                try await service.stage(in: repoURL, path: path)
+                try await service.stage(in: repoURL, paths: paths)
             }
         }
-        leftController.onUnstagePath = { [weak self] path in
+        leftController.onUnstagePaths = { [weak self] paths in
             self?.runGitMutation(failureTitle: "Unstage Failed") { repoURL, service in
-                try await service.unstage(in: repoURL, path: path)
+                try await service.unstage(in: repoURL, paths: paths)
             }
         }
-        leftController.onDiscardPath = { [weak self] path, isUntracked in
+        leftController.onDiscardEntries = { [weak self] entries in
             self?.runGitMutation(failureTitle: "Discard Failed") { repoURL, service in
-                try await service.discard(in: repoURL, path: path, isUntracked: isUntracked)
+                for entry in entries {
+                    try await service.discard(in: repoURL, path: entry.path, isUntracked: entry.isUntracked)
+                }
             }
         }
         leftController.onCommit = { [weak self] message, amend in
             self?.performCommit(message: message, amend: amend)
+        }
+        leftController.onCommitAndPush = { [weak self] message in
+            self?.performCommitAndPush(message: message)
         }
         leftController.onSwitchBranch = { [weak self] branch in
             self?.runGitMutation(failureTitle: "Switch Branch Failed") { repoURL, service in
@@ -4223,6 +4738,25 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         leftController.onOpenGitConsole = { [weak self] in
             self?.onOpenGitConsole?()
         }
+        leftController.onLoadMoreHistory = { [weak self] in
+            guard let self, let wsID = self.appState.activeWorkspaceID else { return }
+            self.loadGitHistory(for: wsID, append: true)
+        }
+        leftController.onToggleExpandCommit = { [weak self] commit in
+            self?.toggleExpandHistoryCommit(commit)
+        }
+        leftController.onOpenCommitFileDiff = { [weak self] commit, file in
+            self?.openCommitFileDiff(commit: commit, file: file)
+        }
+        leftController.onSendCommitToAgent = { [weak self] commit in
+            self?.sendCommitToAgent(shortHash: commit.shortHash, subject: commit.subject)
+        }
+        leftController.onClearHistoryFileFilter = { [weak self] in
+            self?.clearGitHistoryFileFilter()
+        }
+        leftController.onShowFileHistory = { [weak self] fileURL in
+            self?.showGitHistoryForFile(fileURL)
+        }
 
         mainAreaController.onActivateGroup = { [weak self] groupID in
             guard let self else { return }
@@ -4240,7 +4774,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             self.syncUI()
             if let tab = self.appState.activeWorkspace?.mainPaneRoot.tab(withID: tabID) {
                 switch tab.kind {
-                case .diff, .compareFiles:
+                case .diff, .compareFiles, .commitDiff:
                     self.loadDiff(for: tab, in: wsID)
                 case .terminal:
                     self.mainAreaController.focusActiveTerminal(in: self.appState.activeWorkspace!)
@@ -4432,6 +4966,17 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         mainAreaController.onSendReferenceToTerminal = { [weak self] reference, targetTabID in
             self?.sendReferenceToTerminal(reference, targetTabID: targetTabID)
         }
+        mainAreaController.onSendCommitToAgent = { [weak self] commitContext, fileURL, line in
+            self?.sendCommitToAgent(
+                shortHash: commitContext.shortHash,
+                subject: commitContext.subject,
+                fileURL: fileURL,
+                line: line
+            )
+        }
+        mainAreaController.onShowFileHistory = { [weak self] fileURL in
+            self?.showGitHistoryForFile(fileURL)
+        }
 
         mainAreaController.onTerminalTitleChanged = { [weak self] tabID, title in
             self?.updateTerminalTitle(tabID: tabID, title: title)
@@ -4519,6 +5064,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         commandPaletteController.onOpenGitConsole = { [weak self] in
             self?.onOpenGitConsole?()
         }
+        commandPaletteController.onGitBlameLine = { [weak self] in
+            self?.showGitBlameForActiveLine()
+        }
+        commandPaletteController.onGitHistoryForFile = { [weak self] in
+            self?.showGitHistoryForActiveFile()
+        }
     }
 
     private func openHTMLFileInBrowser(tabID: UUID, fileURL: URL) {
@@ -4594,7 +5145,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                         return
                     }
                 }
-            case .diff, .compareFiles, .projectTree:
+            case .diff, .compareFiles, .commitDiff, .projectTree:
                 break
             }
         }
@@ -4649,7 +5200,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 if let fileURL = tab.fileURL, !ScratchFileStore.isScratchFile(fileURL), tab.isDirty {
                     dirtyNonScratchTabs.append((workspace.id, tab.id, fileURL, tab.title))
                 }
-            case .diff, .compareFiles, .projectTree:
+            case .diff, .compareFiles, .commitDiff, .projectTree:
                 break
             }
         }
@@ -5089,6 +5640,66 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         }
     }
 
+    private func performCommitAndPush(message: String) {
+        guard let workspace = appState.activeWorkspace else { return }
+        let wsID = workspace.id
+        guard !busyGitRemoteWorkspaces.contains(wsID) else { return }
+        busyGitRemoteWorkspaces.insert(wsID)
+        syncUI()
+
+        let rootURL = workspace.rootURL
+        let service = gitService
+        Task { [weak self] in
+            do {
+                try await service.commit(in: rootURL, message: message, amend: false)
+            } catch {
+                await MainActor.run {
+                    guard let self else { return }
+                    self.busyGitRemoteWorkspaces.remove(wsID)
+                    self.syncUI()
+                    self.showGitErrorAlert(
+                        title: "Commit Failed",
+                        message: error.localizedDescription
+                    )
+                }
+                return
+            }
+
+            await MainActor.run {
+                self?.leftController.clearCommitMessage()
+            }
+
+            do {
+                try await service.push(in: rootURL)
+                await MainActor.run {
+                    guard let self else { return }
+                    self.busyGitRemoteWorkspaces.remove(wsID)
+                    if let ws = self.appState.workspaces.first(where: { $0.id == wsID }) {
+                        self.mainAreaController.refreshProjectTrees(in: ws)
+                        self.refreshOpenDiffTabs(in: ws)
+                        self.reloadCleanOpenFiles(in: ws)
+                    }
+                    self.refreshGitState(for: wsID)
+                    self.syncUI()
+                }
+            } catch {
+                await MainActor.run {
+                    guard let self else { return }
+                    self.busyGitRemoteWorkspaces.remove(wsID)
+                    if let ws = self.appState.workspaces.first(where: { $0.id == wsID }) {
+                        self.refreshOpenDiffTabs(in: ws)
+                    }
+                    self.refreshGitState(for: wsID)
+                    self.syncUI()
+                    self.showGitErrorAlert(
+                        title: "Push Failed",
+                        message: error.localizedDescription
+                    )
+                }
+            }
+        }
+    }
+
     private func runGitMutation(
         failureTitle: String = "Git Operation Failed",
         isRemote: Bool = false,
@@ -5153,6 +5764,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             gitStatuses.removeValue(forKey: workspaceID)
             gitBranches.removeValue(forKey: workspaceID)
             gitStashes.removeValue(forKey: workspaceID)
+            gitHistoryStates.removeValue(forKey: workspaceID)
+            gitHistoryGenerations.removeValue(forKey: workspaceID)
+            gitCommitFilesGenerations.removeValue(forKey: workspaceID)
             return
         }
         let service = gitService
@@ -5170,7 +5784,29 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                     self.gitStatuses[workspaceID] = status
                     self.gitBranches[workspaceID] = branches
                     self.gitStashes[workspaceID] = stashes
-                    self.syncUI()
+                    if self.appState.activeWorkspaceID == workspaceID && self.isGitHistoryVisible {
+                        if var historyState = self.gitHistoryStates[workspaceID] {
+                            historyState.commitFilesByHash.removeAll()
+                            historyState.expandedCommitHash = nil
+                            historyState.loadingCommitFilesHash = nil
+                            self.gitHistoryStates[workspaceID] = historyState
+                        }
+                        self.loadGitHistory(for: workspaceID, append: false)
+                    } else if var historyState = self.gitHistoryStates[workspaceID] {
+                        historyState.commits = []
+                        historyState.hasMore = false
+                        historyState.isLoading = false
+                        historyState.expandedCommitHash = nil
+                        historyState.commitFilesByHash.removeAll()
+                        historyState.loadingCommitFilesHash = nil
+                        historyState.errorMessage = nil
+                        self.gitHistoryStates[workspaceID] = historyState
+                        self.gitHistoryGenerations[workspaceID] = (self.gitHistoryGenerations[workspaceID] ?? 0) &+ 1
+                        self.gitCommitFilesGenerations[workspaceID] = (self.gitCommitFilesGenerations[workspaceID] ?? 0) &+ 1
+                        self.syncUI()
+                    } else {
+                        self.syncUI()
+                    }
                     if let ws = self.appState.workspaces.first(where: { $0.id == workspaceID }) {
                         self.refreshOpenEditorGutters(in: ws)
                     }
@@ -5183,6 +5819,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                     self.gitStatuses.removeValue(forKey: workspaceID)
                     self.gitBranches.removeValue(forKey: workspaceID)
                     self.gitStashes.removeValue(forKey: workspaceID)
+                    self.gitHistoryStates.removeValue(forKey: workspaceID)
+                    self.gitHistoryGenerations.removeValue(forKey: workspaceID)
+                    self.gitCommitFilesGenerations.removeValue(forKey: workspaceID)
                     self.syncUI()
                     if let ws = self.appState.workspaces.first(where: { $0.id == workspaceID }) {
                         self.clearOpenEditorGutters(in: ws)
@@ -5263,7 +5902,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 switch tab.kind {
                 case .diff, .compareFiles:
                     loadDiff(for: tab, in: workspace.id)
-                case .file, .projectTree, .terminal:
+                case .commitDiff, .file, .projectTree, .terminal:
                     break
                 }
             }
@@ -5396,29 +6035,47 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                   let relPath = relativePath(for: fileURL, rootURL: rootURL)
             else { return }
 
-            let isUntracked = !staged && (gitStatuses[workspaceID]?.entries.first { $0.path == relPath }?.isUntracked ?? false)
             let generation = (diffLoadGenerations[tabID] ?? 0) &+ 1
             diffLoadGenerations[tabID] = generation
 
             Task { [weak self] in
-                let parsed: GitFileDiff? = await Task.detached(priority: .userInitiated) {
+                let result: (diff: GitFileDiff?, resolvedStaged: Bool, isUntracked: Bool) = await Task.detached(priority: .userInitiated) {
                     do {
-                        let rawDiff: String
-                        if isUntracked {
-                            rawDiff = try await service.untrackedDiff(in: rootURL, path: relPath)
-                        } else {
-                            rawDiff = try await service.diff(in: rootURL, path: relPath, staged: staged)
+                        let primaryRaw = try await service.diff(in: rootURL, path: relPath, staged: staged)
+                        if let parsed = GitDiffParser.parseSingle(primaryRaw) {
+                            return (parsed, staged, false)
                         }
-                        return GitDiffParser.parseSingle(rawDiff)
+
+                        let oppositeStaged = !staged
+                        let oppositeRaw = try await service.diff(in: rootURL, path: relPath, staged: oppositeStaged)
+                        if let parsed = GitDiffParser.parseSingle(oppositeRaw) {
+                            return (parsed, oppositeStaged, false)
+                        }
+
+                        if let status = try? await service.status(in: rootURL),
+                           status.entries.contains(where: { $0.path == relPath && $0.isUntracked }) {
+                            let untrackedRaw = try await service.untrackedDiff(in: rootURL, path: relPath)
+                            if let parsed = GitDiffParser.parseSingle(untrackedRaw) {
+                                return (parsed, false, true)
+                            }
+                        }
+
+                        return (nil, staged, false)
                     } catch {
-                        return nil
+                        return (nil, staged, false)
                     }
                 }.value
                 guard let self,
                       self.diffLoadGenerations[tabID] == generation,
-                      self.appState.workspaces.first(where: { $0.id == workspaceID })?.mainPaneRoot.tab(withID: tabID) != nil
+                      let wsIndex = self.appState.workspaces.firstIndex(where: { $0.id == workspaceID }),
+                      self.appState.workspaces[wsIndex].mainPaneRoot.tab(withID: tabID) != nil
                 else { return }
-                self.diffCache[tabID] = CachedDiffEntry(diff: parsed, isUntracked: isUntracked)
+                if result.resolvedStaged != staged {
+                    self.appState.workspaces[wsIndex].mainPaneRoot.updateTab(id: tabID) { item in
+                        item.kind = .diff(staged: result.resolvedStaged)
+                    }
+                }
+                self.diffCache[tabID] = CachedDiffEntry(diff: result.diff, isUntracked: result.isUntracked)
                 self.syncUI()
             }
 
@@ -5440,6 +6097,35 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                         return CachedDiffEntry(
                             diff: nil,
                             errorMessage: "Unable to compare files: \(error.localizedDescription)"
+                        )
+                    }
+                }.value
+                guard let self,
+                      self.diffLoadGenerations[tabID] == generation,
+                      self.appState.workspaces.first(where: { $0.id == workspaceID })?.mainPaneRoot.tab(withID: tabID) != nil
+                else { return }
+                self.diffCache[tabID] = entry
+                self.syncUI()
+            }
+
+        case .commitDiff(let commitHash, _, _, let path):
+            let generation = (diffLoadGenerations[tabID] ?? 0) &+ 1
+            diffLoadGenerations[tabID] = generation
+
+            Task { [weak self] in
+                let entry: CachedDiffEntry = await Task.detached(priority: .userInitiated) {
+                    do {
+                        let rawDiff = try await service.commitFileDiff(
+                            in: rootURL,
+                            hash: commitHash,
+                            path: path
+                        )
+                        let parsed = GitDiffParser.parseSingle(rawDiff)
+                        return CachedDiffEntry(diff: parsed)
+                    } catch {
+                        return CachedDiffEntry(
+                            diff: nil,
+                            errorMessage: "Unable to load commit diff: \(error.localizedDescription)"
                         )
                     }
                 }.value
@@ -5801,6 +6487,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         let activeGitStatus = activeWorkspace.flatMap { gitStatuses[$0.id] }
         let activeBranches = activeWorkspace.flatMap { gitBranches[$0.id] } ?? []
         let activeStashes = activeWorkspace.flatMap { gitStashes[$0.id] } ?? []
+        let activeHistory = activeWorkspace.flatMap { gitHistoryStates[$0.id] } ?? GitHistoryViewState()
         let isGitRemoteBusy = activeWorkspace.map { busyGitRemoteWorkspaces.contains($0.id) } ?? false
         let agentControlEnabled = isAgentControlEnabled
         leftController.update(
@@ -5811,8 +6498,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             gitStatus: activeGitStatus,
             branches: activeBranches,
             stashes: activeStashes,
+            gitHistory: activeHistory,
             isGitRemoteBusy: isGitRemoteBusy,
-            showAgentStatus: agentControlEnabled
+            showAgentStatus: agentControlEnabled,
+            gitStagingMode: activeConfig.gitStagingMode
         )
 
         mainAreaController.update(

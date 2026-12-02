@@ -14,6 +14,7 @@ final class MainAreaViewController: NSViewController {
     var onSplitGroup: ((UUID, TerminalSplitAxis) -> Void)?
     var onSplitAndMoveTab: ((UUID, UUID, TerminalSplitAxis) -> Void)?
     var onOpenTabInWorkspace: ((UUID, UUID) -> Void)?
+    var onShowFileHistory: ((URL) -> Void)?
     var onNewFile: (() -> Void)?
     var onNewScratchFile: (() -> Void)?
     var onNewTerminal: (() -> Void)?
@@ -54,6 +55,7 @@ final class MainAreaViewController: NSViewController {
     var onClearReviewComments: (() -> Void)?
     var onSendReviewToTerminal: ((UUID?) -> Void)?
     var onSendReferenceToTerminal: ((String, UUID) -> Void)?
+    var onSendCommitToAgent: ((DiffCommitContext, URL, Int?) -> Void)?
 
     var onTerminalTitleChanged: ((UUID, String) -> Void)?
     var onTerminalDirectoryChanged: ((UUID, URL) -> Void)?
@@ -347,6 +349,37 @@ final class MainAreaViewController: NSViewController {
                     )
                     contentViewsByTabID[tab.id] = diffView
 
+                case .commitDiff(let commitHash, let shortHash, let subject, let path):
+                    let diffView = ensureDiffView(for: tab.id)
+                    let cached = diffCache[tab.id]
+                    let fileURL = tab.fileURL ?? workspace.rootURL.appendingPathComponent(path).standardizedFileURL
+                    let terminalTargets = workspace.terminalTabs().map {
+                        DiffTerminalTarget(tabID: $0.id, title: $0.title)
+                    }
+                    diffView.update(
+                        tabID: tab.id,
+                        workspaceRootURL: workspace.rootURL,
+                        fileURL: fileURL,
+                        fileName: fileURL.lastPathComponent,
+                        diff: cached?.diff,
+                        staged: false,
+                        isUntracked: false,
+                        commitContext: DiffCommitContext(
+                            commitHash: commitHash,
+                            shortHash: shortHash,
+                            subject: subject
+                        ),
+                        isLoaded: cached != nil,
+                        errorMessage: cached?.errorMessage,
+                        canSelectPreviousFile: false,
+                        canSelectNextFile: false,
+                        fileReviewComments: [],
+                        totalWorkspaceReviewCommentCount: 0,
+                        availableTerminals: terminalTargets,
+                        preferredTerminalTabID: workspace.preferredTerminalTabID()
+                    )
+                    contentViewsByTabID[tab.id] = diffView
+
                 case .terminal(let session):
                     let terminalView = ensureTerminalView(for: tab.id)
                     let envVars = terminalEnvProvider?(workspace, session) ?? [:]
@@ -445,6 +478,10 @@ final class MainAreaViewController: NSViewController {
         return activeTab.id
     }
 
+    func editorController(for tabID: UUID) -> EditorDocumentViewController? {
+        editorControllers[tabID]
+    }
+
     func canFormatActiveDocument(in workspace: WorkspaceContext) -> Bool {
         guard let tabID = activeEditorTabID(in: workspace) else { return false }
         return editorControllers[tabID]?.isEditableTextDocument == true
@@ -534,7 +571,7 @@ final class MainAreaViewController: NSViewController {
 
     private static func isDiffKind(_ kind: MainTabKind) -> Bool {
         switch kind {
-        case .diff, .compareFiles:
+        case .diff, .compareFiles, .commitDiff:
             return true
         case .file, .projectTree, .terminal:
             return false
@@ -678,6 +715,9 @@ final class MainAreaViewController: NSViewController {
         controller.onQuickOpen = { [weak self] in
             self?.onQuickOpen?()
         }
+        controller.onShowFileHistory = { [weak self] url in
+            self?.onShowFileHistory?(url)
+        }
         addChild(controller)
         groupControllers[groupID] = controller
         return controller
@@ -809,6 +849,9 @@ final class MainAreaViewController: NSViewController {
         diffView.onSendReferenceToTerminal = { [weak self] reference, targetTabID in
             self?.onSendReferenceToTerminal?(reference, targetTabID)
         }
+        diffView.onSendCommitToAgent = { [weak self] commitContext, fileURL, line in
+            self?.onSendCommitToAgent?(commitContext, fileURL, line)
+        }
         diffViews[tabID] = diffView
         return diffView
     }
@@ -868,6 +911,7 @@ final class MainTabGroupViewController: NSViewController {
     var onSplitGroup: ((UUID, TerminalSplitAxis) -> Void)?
     var onSplitAndMoveTab: ((UUID, UUID, TerminalSplitAxis) -> Void)?
     var onOpenTabInWorkspace: ((UUID, UUID) -> Void)?
+    var onShowFileHistory: ((URL) -> Void)?
     var onNewFile: (() -> Void)?
     var onNewScratchFile: (() -> Void)?
     var onNewTerminal: (() -> Void)?
@@ -940,6 +984,7 @@ final class MainTabGroupViewController: NSViewController {
             case file(URL?)
             case diff(staged: Bool)
             case compareFiles
+            case commitDiff
             case terminal(activity: TerminalActivityState)
         }
 
@@ -1220,6 +1265,9 @@ final class MainTabGroupViewController: NSViewController {
             case .compareFiles:
                 isAgentBadge = false
                 kindTag = .compareFiles
+            case .commitDiff:
+                isAgentBadge = false
+                kindTag = .commitDiff
             case .projectTree:
                 isAgentBadge = false
                 kindTag = .projectTree
@@ -1501,7 +1549,7 @@ final class MainTabGroupViewController: NSViewController {
         switch tab.kind {
         case .file, .diff:
             return tab.fileURL
-        case .compareFiles, .projectTree, .terminal:
+        case .compareFiles, .commitDiff, .projectTree, .terminal:
             return nil
         }
     }
@@ -1575,6 +1623,15 @@ final class MainTabGroupViewController: NSViewController {
             revealItem.target = self
             revealItem.representedObject = fileURL
             menu.addItem(revealItem)
+
+            let gitHistoryItem = NSMenuItem(
+                title: "Git History for File",
+                action: #selector(contextGitHistoryForFileTapped(_:)),
+                keyEquivalent: ""
+            )
+            gitHistoryItem.target = self
+            gitHistoryItem.representedObject = fileURL
+            menu.addItem(gitHistoryItem)
 
             if !otherWorkspaces.isEmpty {
                 let openInWorkspaceItem = NSMenuItem(
@@ -1666,6 +1723,11 @@ final class MainTabGroupViewController: NSViewController {
     @objc private func contextRevealInFinderTapped(_ sender: NSMenuItem) {
         guard let fileURL = sender.representedObject as? URL else { return }
         NSWorkspace.shared.activateFileViewerSelecting([fileURL.standardizedFileURL])
+    }
+
+    @objc private func contextGitHistoryForFileTapped(_ sender: NSMenuItem) {
+        guard let fileURL = sender.representedObject as? URL else { return }
+        onShowFileHistory?(fileURL)
     }
 
     @objc private func contextOpenTabInWorkspaceTapped(_ sender: NSMenuItem) {
@@ -2063,6 +2125,9 @@ private final class MainTabPillView: NSControl, NSDraggingSource, PhasmThemeRefr
             kindIcon.contentTintColor = PhasmColors.gitModified
         case .compareFiles:
             kindIcon.image = PhasmIcons.lucide("arrow-left-right", size: 13, fallbackSymbol: "arrow.left.arrow.right")
+            kindIcon.contentTintColor = PhasmColors.accentBlue
+        case .commitDiff:
+            kindIcon.image = PhasmIcons.lucide("git-commit-horizontal", size: 13, fallbackSymbol: "point.topleft.down.curvedto.point.bottomright.up")
             kindIcon.contentTintColor = PhasmColors.accentBlue
         case .terminal(let session):
             kindIcon.image = PhasmIcons.lucide("terminal", size: 13, fallbackSymbol: "terminal")
