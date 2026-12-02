@@ -147,6 +147,62 @@ struct AgentControlTests {
         #expect(doneAfterFocus?.session.agentState.status == .idle)
     }
 
+    @Test("Focusing or clearing a needsInput terminal resets status to idle while working and error stay unchanged")
+    func focusAndClearNeedsInputStatus() {
+        let root = URL(fileURLWithPath: "/tmp/ws")
+        var ws = WorkspaceContext(rootURL: root)
+
+        let sessionNeedsInput = TerminalSession(title: "NeedsInput", workingDirectory: root)
+        let sessionNeedsInputByFocus = TerminalSession(title: "NeedsInputFocus", workingDirectory: root)
+        let sessionWorking = TerminalSession(title: "Working", workingDirectory: root)
+        let sessionError = TerminalSession(title: "Error", workingDirectory: root)
+
+        let tabNeedsInput = ws.openTerminal(sessionNeedsInput)
+        let tabNeedsInputByFocus = ws.openTerminal(sessionNeedsInputByFocus)
+        let tabWorking = ws.openTerminal(sessionWorking)
+        let tabError = ws.openTerminal(sessionError)
+
+        var appState = AppWorkspaceState(workspaces: [ws], activeWorkspaceID: ws.id)
+
+        _ = appState.applyAgentEvent(
+            ControlAgentEvent(event: .needsInput, reason: "Approve bash"),
+            matchingSessionID: sessionNeedsInput.id
+        )
+        _ = appState.applyAgentEvent(
+            ControlAgentEvent(event: .needsInput, reason: "Confirm prompt"),
+            matchingSessionID: sessionNeedsInputByFocus.id
+        )
+        _ = appState.applyAgentEvent(
+            ControlAgentEvent(event: .taskStart, title: "Running"),
+            matchingSessionID: sessionWorking.id
+        )
+        _ = appState.applyAgentEvent(
+            ControlAgentEvent(event: .error, reason: "Crash"),
+            matchingSessionID: sessionError.id
+        )
+
+        #expect(appState.clearDoneAgentStatus(tabID: tabNeedsInput.id) == true)
+        let cleared = appState.allTerminalWorks().first { $0.tabID == tabNeedsInput.id }
+        #expect(cleared?.session.agentState.status == .idle)
+        #expect(cleared?.session.agentState.attentionReason == nil)
+
+        appState.focusTerminal(tabID: tabNeedsInputByFocus.id, in: ws.id)
+        let focused = appState.allTerminalWorks().first { $0.tabID == tabNeedsInputByFocus.id }
+        #expect(focused?.session.agentState.status == .idle)
+        #expect(focused?.session.agentState.attentionReason == nil)
+
+        #expect(appState.clearDoneAgentStatus(tabID: tabWorking.id) == false)
+        appState.focusTerminal(tabID: tabWorking.id, in: ws.id)
+        let working = appState.allTerminalWorks().first { $0.tabID == tabWorking.id }
+        #expect(working?.session.agentState.status == .working)
+
+        #expect(appState.clearDoneAgentStatus(tabID: tabError.id) == false)
+        appState.focusTerminal(tabID: tabError.id, in: ws.id)
+        let error = appState.allTerminalWorks().first { $0.tabID == tabError.id }
+        #expect(error?.session.agentState.status == .error)
+        #expect(error?.session.agentState.attentionReason == "Crash")
+    }
+
     @Test("ControlRequest round-trips all NDJSON commands")
     func controlProtocolCodable() throws {
         let sessionID = UUID()

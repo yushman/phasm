@@ -13,6 +13,7 @@ final class MainAreaViewController: NSViewController {
     var onMoveTab: ((UUID, UUID, UUID, Int?) -> Void)?
     var onSplitGroup: ((UUID, TerminalSplitAxis) -> Void)?
     var onSplitAndMoveTab: ((UUID, UUID, TerminalSplitAxis) -> Void)?
+    var onOpenTabInWorkspace: ((UUID, UUID) -> Void)?
     var onNewFile: (() -> Void)?
     var onNewScratchFile: (() -> Void)?
     var onNewTerminal: (() -> Void)?
@@ -250,6 +251,9 @@ final class MainAreaViewController: NSViewController {
         let totalGroups = groups.count
         let topLeftGroupID = groups.first?.id
         let touchedSet = workspace.agentTracker.agentTouchedPaths
+        let otherWorkspaces = appState.workspaces
+            .filter { $0.id != workspace.id }
+            .map { (id: $0.id, name: $0.name) }
 
         for group in groups {
             let groupController = ensureGroupController(for: group.id)
@@ -334,6 +338,7 @@ final class MainAreaViewController: NSViewController {
                 needsTrafficLightsClearance: !appState.isSidebarVisible && group.id == topLeftGroupID,
                 agentTouchedPaths: touchedSet,
                 agents: agents,
+                otherWorkspaces: otherWorkspaces,
                 contentViewsByTabID: contentViewsByTabID
             )
         }
@@ -613,6 +618,9 @@ final class MainAreaViewController: NSViewController {
         controller.onSplitAndMoveTab = { [weak self] gID, tID, axis in
             self?.onSplitAndMoveTab?(gID, tID, axis)
         }
+        controller.onOpenTabInWorkspace = { [weak self] tabID, targetWorkspaceID in
+            self?.onOpenTabInWorkspace?(tabID, targetWorkspaceID)
+        }
         controller.onNewFile = { [weak self] in
             self?.onNewFile?()
         }
@@ -814,6 +822,7 @@ final class MainTabGroupViewController: NSViewController {
     var onMoveTab: ((UUID, UUID, UUID, Int?) -> Void)?
     var onSplitGroup: ((UUID, TerminalSplitAxis) -> Void)?
     var onSplitAndMoveTab: ((UUID, UUID, TerminalSplitAxis) -> Void)?
+    var onOpenTabInWorkspace: ((UUID, UUID) -> Void)?
     var onNewFile: (() -> Void)?
     var onNewScratchFile: (() -> Void)?
     var onNewTerminal: (() -> Void)?
@@ -870,9 +879,15 @@ final class MainTabGroupViewController: NSViewController {
     private var workspaceRootURL: URL?
     private var resolvedFilePathCache: [URL: String] = [:]
     private var agents: [AgentPreset] = PhasmConfig.defaultAgents
+    private var otherWorkspaces: [(id: UUID, name: String)] = []
     private var isActiveGroupState = false
     private var showActiveGroupBorderState = false
     private var lastActiveTabID: UUID?
+
+    private struct OpenTabInWorkspacePayload {
+        let tabID: UUID
+        let targetWorkspaceID: UUID
+    }
 
     private struct TabPillState: Equatable {
         enum KindTag: Equatable {
@@ -955,6 +970,7 @@ final class MainTabGroupViewController: NSViewController {
         needsTrafficLightsClearance: Bool,
         agentTouchedPaths: Set<String>,
         agents: [AgentPreset],
+        otherWorkspaces: [(id: UUID, name: String)],
         contentViewsByTabID: [UUID: NSView]
     ) {
         loadViewIfNeeded()
@@ -962,6 +978,7 @@ final class MainTabGroupViewController: NSViewController {
         self.currentTabs = group.tabs
         self.workspaceRootURL = workspaceRootURL
         self.agents = agents.isEmpty ? PhasmConfig.defaultAgents : agents
+        self.otherWorkspaces = otherWorkspaces
         isActiveGroupState = isActiveGroup
         showActiveGroupBorderState = showActiveGroupBorder
         applyGroupAppearance()
@@ -1509,6 +1526,31 @@ final class MainTabGroupViewController: NSViewController {
             revealItem.target = self
             revealItem.representedObject = fileURL
             menu.addItem(revealItem)
+
+            if !otherWorkspaces.isEmpty {
+                let openInWorkspaceItem = NSMenuItem(
+                    title: "Open in Workspace",
+                    action: nil,
+                    keyEquivalent: ""
+                )
+                let workspaceSubmenu = NSMenu(title: "Open in Workspace")
+                workspaceSubmenu.autoenablesItems = false
+                for target in otherWorkspaces {
+                    let targetItem = NSMenuItem(
+                        title: target.name,
+                        action: #selector(contextOpenTabInWorkspaceTapped(_:)),
+                        keyEquivalent: ""
+                    )
+                    targetItem.target = self
+                    targetItem.representedObject = OpenTabInWorkspacePayload(
+                        tabID: tab.id,
+                        targetWorkspaceID: target.id
+                    )
+                    workspaceSubmenu.addItem(targetItem)
+                }
+                openInWorkspaceItem.submenu = workspaceSubmenu
+                menu.addItem(openInWorkspaceItem)
+            }
         }
 
         menu.addItem(.separator())
@@ -1575,6 +1617,11 @@ final class MainTabGroupViewController: NSViewController {
     @objc private func contextRevealInFinderTapped(_ sender: NSMenuItem) {
         guard let fileURL = sender.representedObject as? URL else { return }
         NSWorkspace.shared.activateFileViewerSelecting([fileURL.standardizedFileURL])
+    }
+
+    @objc private func contextOpenTabInWorkspaceTapped(_ sender: NSMenuItem) {
+        guard let payload = sender.representedObject as? OpenTabInWorkspacePayload else { return }
+        onOpenTabInWorkspace?(payload.tabID, payload.targetWorkspaceID)
     }
 
     @objc private func contextSplitRightAndMoveTapped(_ sender: NSMenuItem) {

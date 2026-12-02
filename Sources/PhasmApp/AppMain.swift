@@ -3659,6 +3659,41 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         }
     }
 
+    private func openTabInWorkspace(tabID: UUID, targetWorkspaceID: UUID) {
+        guard let sourceWSIndex = appState.workspaces.firstIndex(where: { $0.mainPaneRoot.tab(withID: tabID) != nil }),
+              let sourceTab = appState.workspaces[sourceWSIndex].mainPaneRoot.tab(withID: tabID),
+              let fileURL = sourceTab.fileURL else {
+            return
+        }
+
+        switch sourceTab.kind {
+        case .file, .diff:
+            break
+        case .projectTree, .terminal:
+            return
+        }
+
+        var flushedScratchText: String?
+        if case .file = sourceTab.kind,
+           sourceTab.isDirty,
+           ScratchFileStore.isScratchFile(fileURL),
+           let liveText = mainAreaController.currentText(for: sourceTab.id) {
+            try? writeTabContent(liveText, to: fileURL, tabID: sourceTab.id, workspaceIndex: sourceWSIndex)
+            flushedScratchText = liveText
+        }
+
+        guard let openedTab = appState.openFile(fileURL, inWorkspace: targetWorkspaceID, selectWorkspace: true) else {
+            return
+        }
+        applyTheme(activeConfig.theme)
+        syncUI()
+        if let flushedScratchText, !openedTab.isDirty, openedTab.id != sourceTab.id {
+            mainAreaController.reloadBuffer(for: openedTab.id, content: flushedScratchText)
+        }
+        refreshGitState(for: targetWorkspaceID)
+        mainAreaController.focusEditor(for: openedTab.id)
+    }
+
     private func applyTheme(_ theme: PhasmTheme) {
         if let onRequestApplyTheme {
             onRequestApplyTheme(theme)
@@ -4245,6 +4280,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 _ = context.splitAndMoveTab(id: tabID, fromGroup: groupID, axis: axis)
             }
             self.syncUI()
+        }
+        mainAreaController.onOpenTabInWorkspace = { [weak self] tabID, targetWorkspaceID in
+            self?.openTabInWorkspace(tabID: tabID, targetWorkspaceID: targetWorkspaceID)
         }
         mainAreaController.onNewFile = { [weak self] in
             self?.promptNewFile()

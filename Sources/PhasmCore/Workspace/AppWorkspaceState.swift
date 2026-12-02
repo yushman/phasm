@@ -1288,6 +1288,22 @@ public struct AppWorkspaceState: Sendable {
         transform(&workspaces[index])
     }
 
+    @discardableResult
+    public mutating func openFile(
+        _ url: URL,
+        inWorkspace workspaceID: UUID,
+        selectWorkspace: Bool = true
+    ) -> MainTabItem? {
+        guard let index = workspaces.firstIndex(where: { $0.id == workspaceID }) else {
+            return nil
+        }
+        let tab = workspaces[index].openFile(url)
+        if selectWorkspace {
+            activeWorkspaceID = workspaceID
+        }
+        return tab
+    }
+
     public func allTerminalWorks() -> [TerminalWorkItem] {
         var items: [TerminalWorkItem] = []
         for workspace in workspaces {
@@ -1351,8 +1367,9 @@ public struct AppWorkspaceState: Sendable {
         for wsIndex in workspaces.indices {
             if workspaces[wsIndex].mainPaneRoot.tab(withID: tabID) != nil {
                 _ = workspaces[wsIndex].updateTerminalSession(tabID: tabID) { session in
-                    if session.agentState.status == .done {
+                    if session.agentState.status == .done || session.agentState.status == .needsInput {
                         session.agentState.status = .idle
+                        session.agentState.attentionReason = nil
                         didChange = true
                     }
                 }
