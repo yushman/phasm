@@ -1,9 +1,12 @@
 import AppKit
+import os
 import PhasmCore
 
 @main
 @MainActor
 final class PhasmAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSMenuDelegate {
+    private static let updaterLogger = Logger(subsystem: "dev.phasm.app", category: "Updater")
+
     static let isDevMode: Bool = {
         if CommandLine.arguments.contains("--dev") {
             return true
@@ -46,6 +49,10 @@ final class PhasmAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidat
     private var customThemeController: CustomThemeWindowController?
     private var gitConsoleEntries: [GitCommandLogEntry] = []
     private var gitConsoleController: GitConsoleWindowController?
+    private let updateStateStore = AppUpdateStateStore()
+    private var updateWindowController: UpdateWindowController?
+    private var updateCheckTask: Task<Void, Never>?
+    private var isRelaunchingForUpdate = false
 
     private var activeWindowController: MainWindowController? {
         if let key = NSApp.keyWindow?.windowController as? MainWindowController,
@@ -129,6 +136,8 @@ final class PhasmAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidat
                 self?.showOnboarding(nil)
             }
         }
+
+        scheduleAutomaticUpdateCheckIfNeeded()
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {
@@ -194,13 +203,21 @@ final class PhasmAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidat
         }
 
         func cancelTermination() -> NSApplication.TerminateReply {
+            isRelaunchingForUpdate = false
             for controller in windowControllers {
                 controller.hasConfirmedTermination = false
             }
             return .terminateCancel
         }
 
-        if windowControllers.count == 1 {
+        if isRelaunchingForUpdate {
+            for controller in windowControllers where controller.hasDirtyFiles {
+                controller.window?.makeKeyAndOrderFront(nil)
+                guard controller.confirmTermination(promptIfClean: false) else {
+                    return cancelTermination()
+                }
+            }
+        } else if windowControllers.count == 1 {
             guard windowControllers[0].confirmTermination(promptIfClean: true) else {
                 return cancelTermination()
             }
@@ -617,11 +634,14 @@ final class PhasmAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidat
         globalConfig.theme = editable.theme
         globalConfig.editorFontName = editable.editorFontName
         globalConfig.editorFontSize = editable.editorFontSize
+        globalConfig.terminalFontName = editable.terminalFontName
+        globalConfig.terminalFontSize = editable.terminalFontSize
         globalConfig.tabWidth = editable.tabWidth
         globalConfig.tabLimit = clampedTabLimit
         globalConfig.formatOnSave = editable.formatOnSave
         globalConfig.enableAgentControl = editable.enableAgentControl
         globalConfig.restoreTerminals = editable.restoreTerminals
+        globalConfig.checkForUpdatesAutomatically = editable.checkForUpdatesAutomatically
 
         for controller in windowControllers {
             controller.applyBroadcastSettingsUpdate(editable)
@@ -712,7 +732,12 @@ final class PhasmAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidat
         return true
     }
 
-    static func applyGlobalAppearance(theme: PhasmTheme, palette: PhasmColorPalette?) {
+    static func applyGlobalAppearance(
+        theme: PhasmTheme,
+        palette: PhasmColorPalette?,
+        terminalFontName: String? = nil,
+        terminalFontSize: Double? = nil
+    ) {
         PhasmColors.activePalette = palette
 
         switch theme {
@@ -730,12 +755,23 @@ final class PhasmAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidat
             }
         }
 
-        TerminalControllerPool.shared.applyTheme(theme, palette: palette)
+        TerminalControllerPool.shared.applyAppearance(
+            theme: theme,
+            palette: palette,
+            terminalFontName: terminalFontName,
+            terminalFontSize: terminalFontSize
+        )
     }
 
     private func applyAppTheme(_ theme: PhasmTheme) {
+        let config = activeWindowController?.currentConfig ?? globalConfig
         let palette = (activeWindowController?.resolvePalette(for: theme)) ?? globalConfig.resolvePalette(for: theme)
-        Self.applyGlobalAppearance(theme: theme, palette: palette)
+        Self.applyGlobalAppearance(
+            theme: theme,
+            palette: palette,
+            terminalFontName: config.terminalFontName,
+            terminalFontSize: config.terminalFontSize
+        )
         for controller in windowControllers {
             controller.refreshWindowTheme(theme: theme, palette: palette)
         }
@@ -744,6 +780,7 @@ final class PhasmAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidat
         settingsController?.refreshTheme()
         customThemeController?.refreshTheme()
         gitConsoleController?.refreshTheme()
+        updateWindowController?.refreshTheme()
     }
 
     private func openGlobalConfigFile() {
@@ -1234,6 +1271,9 @@ final class PhasmAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidat
         controller.onRequestCustomizeTheme = { [weak self] in
             self?.showCustomThemeDialog(nil)
         }
+        controller.onCheckForUpdates = { [weak self] in
+            self?.checkForUpdates(nil)
+        }
         controller.onDismiss = { [weak self] in
             self?.settingsController = nil
         }
@@ -1318,6 +1358,91 @@ final class PhasmAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidat
     private func clearGitCommandLog() {
         gitConsoleEntries.removeAll()
         gitConsoleController?.update(entries: gitConsoleEntries)
+    }
+
+    @objc private func checkForUpdates(_ sender: Any?) {
+        updateCheckTask?.cancel()
+        presentUpdateWindow(mode: .checking)
+
+        updateCheckTask = Task { [weak self] in
+            do {
+                let result = try await AppUpdateService.checkForUpdates()
+                guard let self, !Task.isCancelled else { return }
+                self.updateStateStore.recordCheck()
+                switch result {
+                case .upToDate(let current, let latest):
+                    self.presentUpdateWindow(mode: .upToDate(current: current, latest: latest))
+                case .updateAvailable(let current, let release):
+                    let installability = AppUpdateService.evaluateInstallability()
+                    self.presentUpdateWindow(
+                        mode: .available(current: current, release: release, installability: installability)
+                    )
+                }
+            } catch is CancellationError {
+                return
+            } catch {
+                Self.updaterLogger.error("Manual update check failed: \(error.localizedDescription, privacy: .public)")
+                guard let self, !Task.isCancelled else { return }
+                self.presentUpdateWindow(mode: .error(message: error.localizedDescription, release: nil))
+            }
+        }
+    }
+
+    private func scheduleAutomaticUpdateCheckIfNeeded() {
+        guard globalConfig.checkForUpdatesAutomatically else { return }
+        guard !Self.isDevMode else { return }
+        guard AppUpdateService.currentAppVersion() != "0.0.0" else { return }
+        guard updateStateStore.shouldPerformAutomaticCheck() else { return }
+
+        updateCheckTask?.cancel()
+        updateCheckTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(3))
+            guard let self, !Task.isCancelled else { return }
+            guard self.globalConfig.checkForUpdatesAutomatically else { return }
+            do {
+                let result = try await AppUpdateService.checkForUpdates()
+                guard !Task.isCancelled else { return }
+                self.updateStateStore.recordCheck()
+                if case .updateAvailable(let current, let release) = result,
+                   !self.updateStateStore.isVersionSkipped(release.version) {
+                    let installability = AppUpdateService.evaluateInstallability()
+                    self.presentUpdateWindow(
+                        mode: .available(current: current, release: release, installability: installability)
+                    )
+                }
+            } catch is CancellationError {
+                return
+            } catch {
+                Self.updaterLogger.error("Automatic update check failed: \(error.localizedDescription, privacy: .public)")
+            }
+        }
+    }
+
+    private func presentUpdateWindow(mode: UpdateWindowController.Mode) {
+        if let existing = updateWindowController {
+            existing.update(mode: mode)
+            existing.present(relativeTo: activeWindowController?.window)
+            return
+        }
+
+        let controller = UpdateWindowController(mode: mode)
+        controller.onSkipVersion = { [weak self] version in
+            self?.updateStateStore.skipVersion(version)
+        }
+        controller.onRetryCheck = { [weak self] in
+            self?.checkForUpdates(nil)
+        }
+        controller.onRequestRelaunch = { [weak self] in
+            self?.isRelaunchingForUpdate = true
+            NSApp.terminate(nil)
+        }
+        controller.onDismiss = { [weak self] in
+            self?.updateCheckTask?.cancel()
+            self?.updateCheckTask = nil
+            self?.updateWindowController = nil
+        }
+        updateWindowController = controller
+        controller.present(relativeTo: activeWindowController?.window)
     }
 
     @objc private func showAbout(_ sender: Any?) {
@@ -1433,6 +1558,7 @@ final class PhasmAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidat
         let appMenuItem = NSMenuItem()
         let appMenu = NSMenu()
         appMenu.addItem(withTitle: "About Phasm", action: #selector(showAbout(_:)), keyEquivalent: "")
+        appMenu.addItem(withTitle: "Check for Updates…", action: #selector(checkForUpdates(_:)), keyEquivalent: "")
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "Settings…", action: #selector(showSettings(_:)), keyEquivalent: ",")
         appMenu.addItem(.separator())
@@ -3311,6 +3437,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         activeConfig.theme
     }
 
+    var currentConfig: PhasmConfig {
+        activeConfig
+    }
+
     var availableThemePalettes: [PhasmColorPalette] {
         activeConfig.availableThemes()
     }
@@ -3330,11 +3460,14 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         globalConfig.theme = editable.theme
         globalConfig.editorFontName = editable.editorFontName
         globalConfig.editorFontSize = editable.editorFontSize
+        globalConfig.terminalFontName = editable.terminalFontName
+        globalConfig.terminalFontSize = editable.terminalFontSize
         globalConfig.tabWidth = editable.tabWidth
         globalConfig.tabLimit = clampedTabLimit
         globalConfig.formatOnSave = editable.formatOnSave
         globalConfig.enableAgentControl = editable.enableAgentControl
         globalConfig.restoreTerminals = editable.restoreTerminals
+        globalConfig.checkForUpdatesAutomatically = editable.checkForUpdatesAutomatically
 
         for index in appState.workspaces.indices {
             let wsID = appState.workspaces[index].id
@@ -3342,6 +3475,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             wsConfig.theme = editable.theme
             wsConfig.editorFontName = editable.editorFontName
             wsConfig.editorFontSize = editable.editorFontSize
+            wsConfig.terminalFontName = editable.terminalFontName
+            wsConfig.terminalFontSize = editable.terminalFontSize
             wsConfig.tabWidth = editable.tabWidth
             wsConfig.tabLimit = clampedTabLimit
             wsConfig.formatOnSave = editable.formatOnSave
@@ -3530,7 +3665,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             return
         }
         let palette = activeConfig.resolvePalette(for: theme)
-        PhasmAppDelegate.applyGlobalAppearance(theme: theme, palette: palette)
+        PhasmAppDelegate.applyGlobalAppearance(
+            theme: theme,
+            palette: palette,
+            terminalFontName: activeConfig.terminalFontName,
+            terminalFontSize: activeConfig.terminalFontSize
+        )
         refreshWindowTheme(theme: theme, palette: palette)
     }
 
@@ -4077,6 +4217,15 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         mainAreaController.onCloseTab = { [weak self] groupID, tabID in
             self?.closeTab(groupID: groupID, tabID: tabID)
         }
+        mainAreaController.onCloseOtherTabs = { [weak self] groupID, tabID in
+            self?.closeOtherTabs(groupID: groupID, keepingTabID: tabID)
+        }
+        mainAreaController.onCloseAllTabs = { [weak self] groupID in
+            self?.closeAllTabs(groupID: groupID)
+        }
+        mainAreaController.onCloseUnmodifiedTabs = { [weak self] groupID in
+            self?.closeUnmodifiedTabs(groupID: groupID)
+        }
         mainAreaController.onMoveTab = { [weak self] tabID, sourceGroupID, targetGroupID, targetIndex in
             guard let self else { return }
             self.appState.updateActiveWorkspace { context in
@@ -4089,6 +4238,13 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 _ = context.splitGroup(id: groupID, axis: axis)
             }
             self?.syncUI()
+        }
+        mainAreaController.onSplitAndMoveTab = { [weak self] groupID, tabID, axis in
+            guard let self else { return }
+            self.appState.updateActiveWorkspace { context in
+                _ = context.splitAndMoveTab(id: tabID, fromGroup: groupID, axis: axis)
+            }
+            self.syncUI()
         }
         mainAreaController.onNewFile = { [weak self] in
             self?.promptNewFile()
@@ -4404,6 +4560,124 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         pendingSaveTabIDs.remove(tabID)
         appState.updateActiveWorkspace { context in
             _ = context.closeTab(id: tabID, inGroup: groupID)
+        }
+        syncUI()
+    }
+
+    private func closeOtherTabs(groupID: UUID, keepingTabID: UUID) {
+        guard let workspace = appState.activeWorkspace,
+              let group = workspace.mainPaneRoot.group(for: groupID),
+              group.tabs.contains(where: { $0.id == keepingTabID }) else {
+            return
+        }
+        let targets = group.tabs.filter { $0.id != keepingTabID }
+        closeTabs(inGroup: groupID, tabs: targets)
+    }
+
+    private func closeAllTabs(groupID: UUID) {
+        guard let workspace = appState.activeWorkspace,
+              let group = workspace.mainPaneRoot.group(for: groupID) else {
+            return
+        }
+        closeTabs(inGroup: groupID, tabs: group.tabs)
+    }
+
+    private func closeUnmodifiedTabs(groupID: UUID) {
+        guard let workspace = appState.activeWorkspace,
+              let group = workspace.mainPaneRoot.group(for: groupID) else {
+            return
+        }
+        let targets = group.tabs.filter(\.isUnmodifiedClosable)
+        closeTabs(inGroup: groupID, tabs: targets)
+    }
+
+    private func closeTabs(inGroup groupID: UUID, tabs: [MainTabItem]) {
+        guard !tabs.isEmpty, let workspace = appState.activeWorkspace else { return }
+
+        var dirtyNonScratchTabs: [(workspaceID: UUID, tabID: UUID, fileURL: URL, title: String)] = []
+        var terminalSessions: [TerminalSession] = []
+
+        for tab in tabs {
+            switch tab.kind {
+            case .terminal(let session):
+                terminalSessions.append(session)
+            case .file:
+                if let fileURL = tab.fileURL, !ScratchFileStore.isScratchFile(fileURL), tab.isDirty {
+                    dirtyNonScratchTabs.append((workspace.id, tab.id, fileURL, tab.title))
+                }
+            case .diff, .projectTree:
+                break
+            }
+        }
+
+        if dirtyNonScratchTabs.count == 1, let single = dirtyNonScratchTabs.first {
+            guard confirmCloseDirtyFileTab(
+                workspaceID: single.workspaceID,
+                tabID: single.tabID,
+                fileURL: single.fileURL,
+                title: single.title
+            ) else {
+                return
+            }
+        } else if dirtyNonScratchTabs.count > 1 {
+            let alert = NSAlert()
+            alert.alertStyle = .warning
+            alert.messageText = "You have \(dirtyNonScratchTabs.count) unsaved files."
+            alert.informativeText = "Do you want to save your changes before closing these tabs?"
+            alert.addButton(withTitle: "Save All")
+            alert.addButton(withTitle: "Don't Save")
+            alert.addButton(withTitle: "Cancel").keyEquivalent = "\u{1b}"
+            alert.hideAppIcon()
+
+            switch alert.runModal() {
+            case .alertFirstButtonReturn:
+                let batch = dirtyNonScratchTabs.map { ($0.workspaceID, $0.tabID, $0.fileURL) }
+                guard saveDirtyTabs(batch) else { return }
+            case .alertSecondButtonReturn:
+                break
+            default:
+                return
+            }
+        }
+
+        if terminalSessions.count == 1, let single = terminalSessions.first {
+            guard confirmCloseTerminal(session: single, closingPaneOnly: false) else {
+                return
+            }
+        } else if terminalSessions.count > 1 {
+            let alert = NSAlert()
+            alert.alertStyle = .warning
+            alert.messageText = "Close \(terminalSessions.count) terminal tabs?"
+            alert.informativeText = "Running processes in these terminals will be terminated."
+            alert.addButton(withTitle: "Close")
+            alert.addButton(withTitle: "Cancel").keyEquivalent = "\u{1b}"
+            alert.hideAppIcon()
+            guard alert.runModal() == .alertFirstButtonReturn else {
+                return
+            }
+        }
+
+        let wsIndex = appState.workspaces.firstIndex(where: { $0.id == workspace.id })
+        for tab in tabs {
+            if case .file = tab.kind, let fileURL = tab.fileURL, ScratchFileStore.isScratchFile(fileURL) {
+                let liveText = mainAreaController.currentText(for: tab.id)
+                if let liveText, !liveText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    if tab.isDirty, let wsIndex {
+                        writeTabContentAsync(liveText, to: fileURL, tabID: tab.id, workspaceIndex: wsIndex)
+                    }
+                } else {
+                    ScratchFileStore.deleteIfEmptyAsync(at: fileURL, content: liveText)
+                }
+            }
+            diffCache.removeValue(forKey: tab.id)
+            diffLoadGenerations.removeValue(forKey: tab.id)
+            gitGutterGenerations.removeValue(forKey: tab.id)
+            pendingSaveTabIDs.remove(tab.id)
+        }
+
+        let tabIDs = tabs.map(\.id)
+        appState.updateActiveWorkspace { context in
+            _ = context.closeTabs(ids: tabIDs, inGroup: groupID)
         }
         syncUI()
     }

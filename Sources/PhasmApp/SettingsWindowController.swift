@@ -36,6 +36,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     var onOpenGlobalConfig: (() -> Void)?
     var onOpenProjectConfig: (() -> Void)?
     var onRequestCustomizeTheme: (() -> Void)?
+    var onCheckForUpdates: (() -> Void)?
     var onDismiss: (() -> Void)?
 
     private var state: State
@@ -82,6 +83,14 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         target: nil,
         action: nil
     )
+    private let checkForUpdatesCheckbox = NSButton(
+        checkboxWithTitle: "Check for updates automatically",
+        target: nil,
+        action: nil
+    )
+    private let terminalFontComboBox = NSComboBox()
+    private let terminalFontSizeField = NSTextField()
+    private let terminalFontSizeStepper = NSStepper()
 
     // Agents & Hooks controls
     private let agentsStack = NSStackView()
@@ -211,8 +220,12 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         guard !isSyncingControls else { return }
         if let field = obj.object as? NSComboBox, field === fontComboBox {
             commitFontNameChange()
+        } else if let field = obj.object as? NSComboBox, field === terminalFontComboBox {
+            commitTerminalFontNameChange()
         } else if let field = obj.object as? NSTextField, field === fontSizeField {
             commitFontSizeText()
+        } else if let field = obj.object as? NSTextField, field === terminalFontSizeField {
+            commitTerminalFontSizeText()
         } else if let field = obj.object as? NSTextField, field === tabLimitField {
             commitTabLimitText()
         }
@@ -220,6 +233,13 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
 
     func comboBoxSelectionDidChange(_ notification: Notification) {
         guard !isSyncingControls else { return }
+        if let box = notification.object as? NSComboBox, box === terminalFontComboBox {
+            let idx = terminalFontComboBox.indexOfSelectedItem
+            guard idx >= 0, let selected = terminalFontComboBox.itemObjectValue(at: idx) as? String else { return }
+            terminalFontComboBox.stringValue = selected
+            commitTerminalFontNameChange()
+            return
+        }
         let idx = fontComboBox.indexOfSelectedItem
         guard idx >= 0, let selected = fontComboBox.itemObjectValue(at: idx) as? String else { return }
         fontComboBox.stringValue = selected
@@ -448,6 +468,58 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         let terminalsHeader = SettingsSectionHeader(title: "Terminals")
         let terminalsCard = SettingsCardView()
 
+        terminalFontComboBox.isEditable = true
+        terminalFontComboBox.completes = true
+        terminalFontComboBox.usesDataSource = false
+        terminalFontComboBox.numberOfVisibleItems = 8
+        terminalFontComboBox.font = .systemFont(ofSize: 12.5)
+        terminalFontComboBox.placeholderString = "Default (Ghostty)"
+        terminalFontComboBox.delegate = self
+        terminalFontComboBox.target = self
+        terminalFontComboBox.action = #selector(terminalFontComboBoxSubmitted)
+        terminalFontComboBox.translatesAutoresizingMaskIntoConstraints = false
+        terminalFontComboBox.widthAnchor.constraint(equalToConstant: 220).isActive = true
+
+        let terminalFontRow = makeSettingRow(
+            title: "Terminal Font",
+            subtitle: "Leave blank to inherit Ghostty default",
+            control: terminalFontComboBox
+        )
+        terminalsCard.addRow(terminalFontRow)
+        terminalsCard.addDivider()
+
+        terminalFontSizeField.alignment = .right
+        terminalFontSizeField.font = .monospacedDigitSystemFont(ofSize: 12.5, weight: .regular)
+        terminalFontSizeField.placeholderString = "Auto"
+        terminalFontSizeField.delegate = self
+        terminalFontSizeField.target = self
+        terminalFontSizeField.action = #selector(terminalFontSizeFieldSubmitted)
+        terminalFontSizeField.translatesAutoresizingMaskIntoConstraints = false
+        terminalFontSizeField.widthAnchor.constraint(equalToConstant: 54).isActive = true
+
+        terminalFontSizeStepper.minValue = 9
+        terminalFontSizeStepper.maxValue = 32
+        terminalFontSizeStepper.increment = 1
+        terminalFontSizeStepper.valueWraps = false
+        terminalFontSizeStepper.target = self
+        terminalFontSizeStepper.action = #selector(terminalFontSizeStepperChanged)
+        terminalFontSizeStepper.translatesAutoresizingMaskIntoConstraints = false
+
+        let terminalPtLabel = SettingsLabel(text: "pt", size: 11.5, weight: .regular, role: .secondary, wraps: false)
+        let terminalFontSizeControl = NSStackView(views: [terminalFontSizeField, terminalFontSizeStepper, terminalPtLabel])
+        terminalFontSizeControl.orientation = .horizontal
+        terminalFontSizeControl.alignment = .centerY
+        terminalFontSizeControl.spacing = 6
+        terminalFontSizeControl.translatesAutoresizingMaskIntoConstraints = false
+
+        let terminalFontSizeRow = makeSettingRow(
+            title: "Terminal Font Size",
+            subtitle: "Between 9 and 32 pt, or blank for Auto",
+            control: terminalFontSizeControl
+        )
+        terminalsCard.addRow(terminalFontSizeRow)
+        terminalsCard.addDivider()
+
         restoreTerminalsCheckbox.font = .systemFont(ofSize: 12.5, weight: .medium)
         restoreTerminalsCheckbox.target = self
         restoreTerminalsCheckbox.action = #selector(restoreTerminalsToggled)
@@ -470,6 +542,53 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         generalStack.addArrangedSubview(terminalsHeader)
         generalStack.addArrangedSubview(terminalsCard)
         terminalsCard.widthAnchor.constraint(equalTo: generalStack.widthAnchor).isActive = true
+
+        // Updates Section
+        let updatesHeader = SettingsSectionHeader(title: "Updates")
+        let updatesCard = SettingsCardView()
+
+        checkForUpdatesCheckbox.font = .systemFont(ofSize: 12.5, weight: .medium)
+        checkForUpdatesCheckbox.target = self
+        checkForUpdatesCheckbox.action = #selector(checkForUpdatesAutomaticallyToggled)
+        checkForUpdatesCheckbox.translatesAutoresizingMaskIntoConstraints = false
+
+        let updatesHint = SettingsLabel(
+            text: "Silently checks GitHub Releases on launch (at most once every 24 hours).",
+            size: 11.5,
+            weight: .regular,
+            role: .secondary
+        )
+
+        let updatesTextStack = NSStackView(views: [checkForUpdatesCheckbox, updatesHint])
+        updatesTextStack.orientation = .vertical
+        updatesTextStack.alignment = .leading
+        updatesTextStack.spacing = 4
+        updatesTextStack.translatesAutoresizingMaskIntoConstraints = false
+
+        let checkNowButton = PhasmPillButton(
+            title: "Check Now",
+            fontSize: 11.5,
+            weight: .medium,
+            horizontalPadding: 10,
+            verticalPadding: 4
+        )
+        checkNowButton.target = self
+        checkNowButton.action = #selector(checkNowTapped)
+
+        let updatesSpacer = NSView()
+        updatesSpacer.translatesAutoresizingMaskIntoConstraints = false
+        updatesSpacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
+
+        let updatesRow = NSStackView(views: [updatesTextStack, updatesSpacer, checkNowButton])
+        updatesRow.orientation = .horizontal
+        updatesRow.alignment = .centerY
+        updatesRow.spacing = 12
+        updatesRow.translatesAutoresizingMaskIntoConstraints = false
+        updatesCard.addRow(updatesRow)
+
+        generalStack.addArrangedSubview(updatesHeader)
+        generalStack.addArrangedSubview(updatesCard)
+        updatesCard.widthAnchor.constraint(equalTo: generalStack.widthAnchor).isActive = true
     }
 
     private func setupAgentsTab() {
@@ -762,6 +881,29 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
 
             // Restore terminals
             restoreTerminalsCheckbox.state = settings.restoreTerminals ? .on : .off
+
+            // Automatic updates
+            checkForUpdatesCheckbox.state = settings.checkForUpdatesAutomatically ? .on : .off
+
+            // Terminal font combo box
+            var terminalFontOptions = Self.commonMonospaceFonts
+            let currentTerminalFont = settings.terminalFontName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if !currentTerminalFont.isEmpty && !terminalFontOptions.contains(currentTerminalFont) {
+                terminalFontOptions.insert(currentTerminalFont, at: 0)
+            }
+            terminalFontComboBox.removeAllItems()
+            terminalFontComboBox.addItems(withObjectValues: terminalFontOptions)
+            terminalFontComboBox.stringValue = currentTerminalFont
+
+            // Terminal font size
+            if let terminalSize = settings.terminalFontSize, terminalSize > 0 {
+                let clampedTerminalSize = max(9, min(32, Int(terminalSize.rounded())))
+                terminalFontSizeField.stringValue = String(clampedTerminalSize)
+                terminalFontSizeStepper.integerValue = clampedTerminalSize
+            } else {
+                terminalFontSizeField.stringValue = ""
+                terminalFontSizeStepper.integerValue = 13
+            }
 
         case .agentsAndHooks:
             // Agent control
@@ -1169,6 +1311,85 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         guard !isSyncingControls else { return }
         state.editableSettings.restoreTerminals = (restoreTerminalsCheckbox.state == .on)
         emitSettingsUpdate()
+    }
+
+    @objc private func checkForUpdatesAutomaticallyToggled() {
+        guard !isSyncingControls else { return }
+        state.editableSettings.checkForUpdatesAutomatically = (checkForUpdatesCheckbox.state == .on)
+        emitSettingsUpdate()
+    }
+
+    @objc private func checkNowTapped() {
+        onCheckForUpdates?()
+    }
+
+    @objc private func terminalFontComboBoxSubmitted() {
+        guard !isSyncingControls else { return }
+        commitTerminalFontNameChange()
+    }
+
+    private func commitTerminalFontNameChange() {
+        let trimmed = terminalFontComboBox.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        let nextValue: String? = trimmed.isEmpty ? nil : trimmed
+        terminalFontComboBox.stringValue = nextValue ?? ""
+        guard state.editableSettings.terminalFontName != nextValue else { return }
+        state.editableSettings.terminalFontName = nextValue
+        emitSettingsUpdate()
+    }
+
+    @objc private func terminalFontSizeStepperChanged() {
+        guard !isSyncingControls else { return }
+        let value = max(9, min(32, terminalFontSizeStepper.integerValue))
+        terminalFontSizeField.stringValue = String(value)
+        if state.editableSettings.terminalFontSize != Double(value) {
+            state.editableSettings.terminalFontSize = Double(value)
+            emitSettingsUpdate()
+        }
+    }
+
+    @objc private func terminalFontSizeFieldSubmitted() {
+        guard !isSyncingControls else { return }
+        commitTerminalFontSizeText()
+    }
+
+    private func commitTerminalFontSizeText() {
+        let trimmed = terminalFontSizeField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            terminalFontSizeField.stringValue = ""
+            terminalFontSizeStepper.integerValue = 13
+            if state.editableSettings.terminalFontSize != nil {
+                state.editableSettings.terminalFontSize = nil
+                emitSettingsUpdate()
+            }
+            return
+        }
+        guard let parsed = Double(trimmed), parsed.isFinite else {
+            if let current = state.editableSettings.terminalFontSize, current > 0 {
+                let clamped = max(9, min(32, Int(current.rounded())))
+                terminalFontSizeField.stringValue = String(clamped)
+                terminalFontSizeStepper.integerValue = clamped
+            } else {
+                terminalFontSizeField.stringValue = ""
+                terminalFontSizeStepper.integerValue = 13
+            }
+            return
+        }
+        if parsed <= 0 {
+            terminalFontSizeField.stringValue = ""
+            terminalFontSizeStepper.integerValue = 13
+            if state.editableSettings.terminalFontSize != nil {
+                state.editableSettings.terminalFontSize = nil
+                emitSettingsUpdate()
+            }
+            return
+        }
+        let clamped = max(9, min(32, Int(parsed.rounded())))
+        terminalFontSizeField.stringValue = String(clamped)
+        terminalFontSizeStepper.integerValue = clamped
+        if state.editableSettings.terminalFontSize != Double(clamped) {
+            state.editableSettings.terminalFontSize = Double(clamped)
+            emitSettingsUpdate()
+        }
     }
 
     @objc private func agentControlToggled() {

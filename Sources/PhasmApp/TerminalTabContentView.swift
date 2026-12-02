@@ -8,6 +8,10 @@ final class TerminalControllerPool {
 
     let controller: TerminalController
     private let hasGhosttyConfigFile: Bool
+    private var currentTheme: PhasmTheme = .system
+    private var currentPalette: PhasmColorPalette?
+    private var currentTerminalFontName: String?
+    private var currentTerminalFontSize: Double?
 
     private init() {
         let configURL = GhosttyThemeParser.defaultConfigURL
@@ -18,38 +22,127 @@ final class TerminalControllerPool {
         } else {
             let ayuDarkConfig = Self.makeTerminalConfiguration(
                 from: PhasmThemePresets.ayuDark,
-                startingFrom: .default
+                startingFrom: .default,
+                fontName: nil,
+                fontSize: nil
             )
             self.controller = TerminalController(configuration: ayuDarkConfig, theme: TerminalTheme())
         }
     }
 
     func applyTheme(_ theme: PhasmTheme, palette: PhasmColorPalette?) {
+        currentTheme = theme
+        currentPalette = palette
+        reapplyConfiguration()
+    }
+
+    func applyTerminalFont(name: String?, size: Double?) {
+        currentTerminalFontName = Self.normalizedFontName(name)
+        currentTerminalFontSize = Self.normalizedFontSize(size)
+        reapplyConfiguration()
+    }
+
+    func applyAppearance(
+        theme: PhasmTheme,
+        palette: PhasmColorPalette?,
+        terminalFontName: String?,
+        terminalFontSize: Double?
+    ) {
+        currentTheme = theme
+        currentPalette = palette
+        currentTerminalFontName = Self.normalizedFontName(terminalFontName)
+        currentTerminalFontSize = Self.normalizedFontSize(terminalFontSize)
+        reapplyConfiguration()
+    }
+
+    private func reapplyConfiguration() {
         let ghosttyExists = FileManager.default.fileExists(atPath: GhosttyThemeParser.defaultConfigURL.path)
-        if theme == .ghostty && ghosttyExists {
-            _ = controller.setTerminalConfiguration(TerminalConfiguration())
+        let fontName = currentTerminalFontName
+        let fontSize = currentTerminalFontSize
+        let hasFontOverrides = fontName != nil || fontSize != nil
+
+        if currentTheme == .ghostty && ghosttyExists {
+            let config = hasFontOverrides
+                ? Self.applyingFontOverrides(fontName: fontName, fontSize: fontSize, to: TerminalConfiguration())
+                : TerminalConfiguration()
+            _ = controller.setTerminalConfiguration(config)
             return
         }
 
-        if let palette {
+        if let palette = currentPalette {
             let base: TerminalConfiguration = hasGhosttyConfigFile ? TerminalConfiguration() : .default
-            let config = Self.makeTerminalConfiguration(from: palette, startingFrom: base)
+            let config = Self.makeTerminalConfiguration(
+                from: palette,
+                startingFrom: base,
+                fontName: fontName,
+                fontSize: fontSize
+            )
             _ = controller.setTerminalConfiguration(config)
             return
         }
 
         if hasGhosttyConfigFile {
-            _ = controller.setTerminalConfiguration(TerminalConfiguration())
-        } else {
-            let fallbackPalette = (theme == .light) ? PhasmThemePresets.catppuccinLatte : PhasmThemePresets.ayuDark
-            let config = Self.makeTerminalConfiguration(from: fallbackPalette, startingFrom: .default)
+            let config = hasFontOverrides
+                ? Self.applyingFontOverrides(fontName: fontName, fontSize: fontSize, to: TerminalConfiguration())
+                : TerminalConfiguration()
             _ = controller.setTerminalConfiguration(config)
+        } else {
+            let fallbackPalette = (currentTheme == .light) ? PhasmThemePresets.catppuccinLatte : PhasmThemePresets.ayuDark
+            let config = Self.makeTerminalConfiguration(
+                from: fallbackPalette,
+                startingFrom: .default,
+                fontName: fontName,
+                fontSize: fontSize
+            )
+            _ = controller.setTerminalConfiguration(config)
+        }
+    }
+
+    private static func normalizedFontName(_ raw: String?) -> String? {
+        guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !trimmed.isEmpty else {
+            return nil
+        }
+        return trimmed
+    }
+
+    private static func normalizedFontSize(_ raw: Double?) -> Double? {
+        guard let raw, raw.isFinite, raw > 0 else { return nil }
+        return min(32, max(9, raw))
+    }
+
+    private static func resolveGhosttyFontFamily(_ fontName: String) -> String {
+        NSFont(name: fontName, size: 13)?.familyName ?? fontName
+    }
+
+    private static func applyFontOverrides(
+        fontName: String?,
+        fontSize: Double?,
+        to builder: inout TerminalConfiguration.Builder
+    ) {
+        if let fontName {
+            builder.withFontFamily(resolveGhosttyFontFamily(fontName))
+        }
+        if let fontSize {
+            builder.withFontSize(Float(fontSize))
+        }
+    }
+
+    private static func applyingFontOverrides(
+        fontName: String?,
+        fontSize: Double?,
+        to base: TerminalConfiguration
+    ) -> TerminalConfiguration {
+        TerminalConfiguration(startingFrom: base) { builder in
+            applyFontOverrides(fontName: fontName, fontSize: fontSize, to: &builder)
         }
     }
 
     private static func makeTerminalConfiguration(
         from palette: PhasmColorPalette,
-        startingFrom base: TerminalConfiguration
+        startingFrom base: TerminalConfiguration,
+        fontName: String?,
+        fontSize: Double?
     ) -> TerminalConfiguration {
         TerminalConfiguration(startingFrom: base) { builder in
             builder.withBackground(palette.background)
@@ -61,6 +154,7 @@ final class TerminalControllerPool {
             for (index, color) in palette.ansiPalette.prefix(16).enumerated() {
                 builder.withPalette(index, color: color)
             }
+            applyFontOverrides(fontName: fontName, fontSize: fontSize, to: &builder)
         }
     }
 }

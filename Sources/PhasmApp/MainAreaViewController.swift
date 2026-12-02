@@ -7,8 +7,12 @@ final class MainAreaViewController: NSViewController {
     var onActivateGroup: ((UUID) -> Void)?
     var onSelectTab: ((UUID, UUID) -> Void)?
     var onCloseTab: ((UUID, UUID) -> Void)?
+    var onCloseOtherTabs: ((UUID, UUID) -> Void)?
+    var onCloseAllTabs: ((UUID) -> Void)?
+    var onCloseUnmodifiedTabs: ((UUID) -> Void)?
     var onMoveTab: ((UUID, UUID, UUID, Int?) -> Void)?
     var onSplitGroup: ((UUID, TerminalSplitAxis) -> Void)?
+    var onSplitAndMoveTab: ((UUID, UUID, TerminalSplitAxis) -> Void)?
     var onNewFile: (() -> Void)?
     var onNewScratchFile: (() -> Void)?
     var onNewTerminal: (() -> Void)?
@@ -324,6 +328,7 @@ final class MainAreaViewController: NSViewController {
 
             groupController.update(
                 group: group,
+                workspaceRootURL: workspace.rootURL,
                 isActiveGroup: group.id == workspace.activeGroupID,
                 showActiveGroupBorder: totalGroups > 1,
                 needsTrafficLightsClearance: !appState.isSidebarVisible && group.id == topLeftGroupID,
@@ -590,11 +595,23 @@ final class MainAreaViewController: NSViewController {
         controller.onCloseTab = { [weak self] gID, tID in
             self?.onCloseTab?(gID, tID)
         }
+        controller.onCloseOtherTabs = { [weak self] gID, tID in
+            self?.onCloseOtherTabs?(gID, tID)
+        }
+        controller.onCloseAllTabs = { [weak self] gID in
+            self?.onCloseAllTabs?(gID)
+        }
+        controller.onCloseUnmodifiedTabs = { [weak self] gID in
+            self?.onCloseUnmodifiedTabs?(gID)
+        }
         controller.onMoveTab = { [weak self] tabID, sourceGroupID, targetGroupID, targetIndex in
             self?.onMoveTab?(tabID, sourceGroupID, targetGroupID, targetIndex)
         }
         controller.onSplitGroup = { [weak self] gID, axis in
             self?.onSplitGroup?(gID, axis)
+        }
+        controller.onSplitAndMoveTab = { [weak self] gID, tID, axis in
+            self?.onSplitAndMoveTab?(gID, tID, axis)
         }
         controller.onNewFile = { [weak self] in
             self?.onNewFile?()
@@ -791,8 +808,12 @@ final class MainTabGroupViewController: NSViewController {
     var onActivateGroup: ((UUID) -> Void)?
     var onSelectTab: ((UUID, UUID) -> Void)?
     var onCloseTab: ((UUID, UUID) -> Void)?
+    var onCloseOtherTabs: ((UUID, UUID) -> Void)?
+    var onCloseAllTabs: ((UUID) -> Void)?
+    var onCloseUnmodifiedTabs: ((UUID) -> Void)?
     var onMoveTab: ((UUID, UUID, UUID, Int?) -> Void)?
     var onSplitGroup: ((UUID, TerminalSplitAxis) -> Void)?
+    var onSplitAndMoveTab: ((UUID, UUID, TerminalSplitAxis) -> Void)?
     var onNewFile: (() -> Void)?
     var onNewScratchFile: (() -> Void)?
     var onNewTerminal: (() -> Void)?
@@ -845,6 +866,8 @@ final class MainTabGroupViewController: NSViewController {
     private var hostedTabViews: [UUID: NSView] = [:]
     private var pillViewsByTabID: [UUID: MainTabPillView] = [:]
     private var renderedPillStates: [TabPillState] = []
+    private var currentTabs: [MainTabItem] = []
+    private var workspaceRootURL: URL?
     private var resolvedFilePathCache: [URL: String] = [:]
     private var agents: [AgentPreset] = PhasmConfig.defaultAgents
     private var isActiveGroupState = false
@@ -926,6 +949,7 @@ final class MainTabGroupViewController: NSViewController {
 
     func update(
         group: MainTabGroup,
+        workspaceRootURL: URL?,
         isActiveGroup: Bool,
         showActiveGroupBorder: Bool,
         needsTrafficLightsClearance: Bool,
@@ -935,6 +959,8 @@ final class MainTabGroupViewController: NSViewController {
     ) {
         loadViewIfNeeded()
 
+        self.currentTabs = group.tabs
+        self.workspaceRootURL = workspaceRootURL
         self.agents = agents.isEmpty ? PhasmConfig.defaultAgents : agents
         isActiveGroupState = isActiveGroup
         showActiveGroupBorderState = showActiveGroupBorder
@@ -1185,6 +1211,9 @@ final class MainTabGroupViewController: NSViewController {
                     onClose: { [weak self] in
                         guard let self else { return }
                         self.onCloseTab?(self.groupID, tab.id)
+                    },
+                    contextMenuProvider: { [weak self] in
+                        self?.makeTabContextMenu(for: tab.id)
                     }
                 )
                 pillViewsByTabID[tab.id] = created
@@ -1401,6 +1430,162 @@ final class MainTabGroupViewController: NSViewController {
         onActivateGroup?(groupID)
         onSplitGroup?(groupID, .horizontal)
     }
+
+    private func associatedFileURL(for tab: MainTabItem) -> URL? {
+        switch tab.kind {
+        case .file, .diff:
+            return tab.fileURL
+        case .projectTree, .terminal:
+            return nil
+        }
+    }
+
+    private func makeTabContextMenu(for tabID: UUID) -> NSMenu? {
+        guard let tab = currentTabs.first(where: { $0.id == tabID }) else {
+            return nil
+        }
+
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+
+        let closeItem = NSMenuItem(title: "Close", action: #selector(contextCloseTabTapped(_:)), keyEquivalent: "")
+        closeItem.target = self
+        closeItem.representedObject = tab.id
+        menu.addItem(closeItem)
+
+        let closeOthersItem = NSMenuItem(
+            title: "Close Other Tabs",
+            action: #selector(contextCloseOtherTabsTapped(_:)),
+            keyEquivalent: ""
+        )
+        closeOthersItem.target = self
+        closeOthersItem.representedObject = tab.id
+        closeOthersItem.isEnabled = currentTabs.count > 1
+        menu.addItem(closeOthersItem)
+
+        let closeAllItem = NSMenuItem(
+            title: "Close All Tabs",
+            action: #selector(contextCloseAllTabsTapped(_:)),
+            keyEquivalent: ""
+        )
+        closeAllItem.target = self
+        menu.addItem(closeAllItem)
+
+        let closeUnmodifiedItem = NSMenuItem(
+            title: "Close Unmodified Tabs",
+            action: #selector(contextCloseUnmodifiedTabsTapped(_:)),
+            keyEquivalent: ""
+        )
+        closeUnmodifiedItem.target = self
+        closeUnmodifiedItem.isEnabled = currentTabs.contains(where: \.isUnmodifiedClosable)
+        menu.addItem(closeUnmodifiedItem)
+
+        if let fileURL = associatedFileURL(for: tab) {
+            menu.addItem(.separator())
+
+            let copyPathItem = NSMenuItem(
+                title: "Copy Path",
+                action: #selector(contextCopyPathTapped(_:)),
+                keyEquivalent: ""
+            )
+            copyPathItem.target = self
+            copyPathItem.representedObject = fileURL
+            menu.addItem(copyPathItem)
+
+            let copyRelativePathItem = NSMenuItem(
+                title: "Copy Relative Path",
+                action: #selector(contextCopyRelativePathTapped(_:)),
+                keyEquivalent: ""
+            )
+            copyRelativePathItem.target = self
+            copyRelativePathItem.representedObject = fileURL
+            menu.addItem(copyRelativePathItem)
+
+            let revealItem = NSMenuItem(
+                title: "Reveal in Finder",
+                action: #selector(contextRevealInFinderTapped(_:)),
+                keyEquivalent: ""
+            )
+            revealItem.target = self
+            revealItem.representedObject = fileURL
+            menu.addItem(revealItem)
+        }
+
+        menu.addItem(.separator())
+
+        let canSplitAndMove = currentTabs.count > 1
+
+        let splitRightItem = NSMenuItem(
+            title: "Split Right",
+            action: #selector(contextSplitRightAndMoveTapped(_:)),
+            keyEquivalent: ""
+        )
+        splitRightItem.target = self
+        splitRightItem.representedObject = tab.id
+        splitRightItem.image = NSImage(systemSymbolName: "rectangle.split.2x1", accessibilityDescription: nil)
+        splitRightItem.isEnabled = canSplitAndMove
+        menu.addItem(splitRightItem)
+
+        let splitDownItem = NSMenuItem(
+            title: "Split Down",
+            action: #selector(contextSplitDownAndMoveTapped(_:)),
+            keyEquivalent: ""
+        )
+        splitDownItem.target = self
+        splitDownItem.representedObject = tab.id
+        splitDownItem.image = NSImage(systemSymbolName: "rectangle.split.1x2", accessibilityDescription: nil)
+        splitDownItem.isEnabled = canSplitAndMove
+        menu.addItem(splitDownItem)
+
+        return menu
+    }
+
+    @objc private func contextCloseTabTapped(_ sender: NSMenuItem) {
+        guard let tabID = sender.representedObject as? UUID else { return }
+        onCloseTab?(groupID, tabID)
+    }
+
+    @objc private func contextCloseOtherTabsTapped(_ sender: NSMenuItem) {
+        guard let tabID = sender.representedObject as? UUID else { return }
+        onCloseOtherTabs?(groupID, tabID)
+    }
+
+    @objc private func contextCloseAllTabsTapped(_ sender: NSMenuItem) {
+        onCloseAllTabs?(groupID)
+    }
+
+    @objc private func contextCloseUnmodifiedTabsTapped(_ sender: NSMenuItem) {
+        onCloseUnmodifiedTabs?(groupID)
+    }
+
+    @objc private func contextCopyPathTapped(_ sender: NSMenuItem) {
+        guard let fileURL = sender.representedObject as? URL else { return }
+        let formatted = FileTreeOperations.formatCopyPath(fileURL, style: .absolutePath, rootURL: workspaceRootURL)
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(formatted, forType: .string)
+    }
+
+    @objc private func contextCopyRelativePathTapped(_ sender: NSMenuItem) {
+        guard let fileURL = sender.representedObject as? URL else { return }
+        let formatted = FileTreeOperations.formatCopyPath(fileURL, style: .relativePath, rootURL: workspaceRootURL)
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(formatted, forType: .string)
+    }
+
+    @objc private func contextRevealInFinderTapped(_ sender: NSMenuItem) {
+        guard let fileURL = sender.representedObject as? URL else { return }
+        NSWorkspace.shared.activateFileViewerSelecting([fileURL.standardizedFileURL])
+    }
+
+    @objc private func contextSplitRightAndMoveTapped(_ sender: NSMenuItem) {
+        guard let tabID = sender.representedObject as? UUID else { return }
+        onSplitAndMoveTab?(groupID, tabID, .vertical)
+    }
+
+    @objc private func contextSplitDownAndMoveTapped(_ sender: NSMenuItem) {
+        guard let tabID = sender.representedObject as? UUID else { return }
+        onSplitAndMoveTab?(groupID, tabID, .horizontal)
+    }
 }
 
 @MainActor
@@ -1539,6 +1724,7 @@ private final class MainTabPillView: NSControl, NSDraggingSource, PhasmThemeRefr
     private var agentCenterYConstraint: NSLayoutConstraint?
     private let onSelect: () -> Void
     private let onClose: () -> Void
+    private let contextMenuProvider: () -> NSMenu?
 
     override var mouseDownCanMoveWindow: Bool { false }
 
@@ -1550,7 +1736,8 @@ private final class MainTabPillView: NSControl, NSDraggingSource, PhasmThemeRefr
         isActive: Bool,
         isAgent: Bool,
         onSelect: @escaping () -> Void,
-        onClose: @escaping () -> Void
+        onClose: @escaping () -> Void,
+        contextMenuProvider: @escaping () -> NSMenu?
     ) {
         self.tabID = tab.id
         self.groupID = groupID
@@ -1559,6 +1746,7 @@ private final class MainTabPillView: NSControl, NSDraggingSource, PhasmThemeRefr
         self.isAgent = isAgent
         self.onSelect = onSelect
         self.onClose = onClose
+        self.contextMenuProvider = contextMenuProvider
         super.init(frame: .zero)
 
         wantsLayer = true
@@ -1686,6 +1874,10 @@ private final class MainTabPillView: NSControl, NSDraggingSource, PhasmThemeRefr
     override func mouseExited(with event: NSEvent) {
         isHovered = false
         applyBackground()
+    }
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        contextMenuProvider()
     }
 
     override func mouseDown(with event: NSEvent) {

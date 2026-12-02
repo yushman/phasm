@@ -619,4 +619,150 @@ struct PhasmConfigWriterTests {
         #expect(secondLoaded.theme == .preset("crlf-theme"))
         #expect(secondLoaded.themes == [updated])
     }
+
+    @Test("terminal_font_name and terminal_font_size parse aliases, clamp range, and treat empty or non-positive as nil")
+    func parsesTerminalFontSettings() {
+        let snake = PhasmConfigLoader.parse("""
+        terminal_font_name = "JetBrainsMono-Regular"
+        terminal_font_size = 15
+        """)
+        #expect(snake.terminalFontName == "JetBrainsMono-Regular")
+        #expect(snake.terminalFontSize == 15)
+
+        let compact = PhasmConfigLoader.parse("""
+        terminalfontname = "Menlo"
+        terminalfontsize = 13.5
+        """)
+        #expect(compact.terminalFontName == "Menlo")
+        #expect(compact.terminalFontSize == 13.5)
+
+        let clampedLow = PhasmConfigLoader.parse("terminal_font_size = 4")
+        #expect(clampedLow.terminalFontSize == 9)
+
+        let clampedHigh = PhasmConfigLoader.parse("terminal_font_size = 64")
+        #expect(clampedHigh.terminalFontSize == 32)
+
+        let cleared = PhasmConfigLoader.parse("""
+        terminal_font_name = "   "
+        terminal_font_size = 0
+        """)
+        #expect(cleared.terminalFontName == nil)
+        #expect(cleared.terminalFontSize == nil)
+
+        let negativeAndEmpty = PhasmConfigLoader.parse("""
+        terminal_font_name = ""
+        terminal_font_size = -5
+        """)
+        #expect(negativeAndEmpty.terminalFontName == nil)
+        #expect(negativeAndEmpty.terminalFontSize == nil)
+
+        let emptySizeString = PhasmConfigLoader.parse("""
+        terminal_font_size = ""
+        """)
+        #expect(emptySizeString.terminalFontSize == nil)
+    }
+
+    @Test("updateGlobalSettings writes, updates, and clears terminal font settings cleanly")
+    func writesUpdatesAndClearsTerminalFontSettings() throws {
+        let dir = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let configURL = dir.appendingPathComponent("config.toml")
+
+        // Default nil values should not pollute config file
+        let defaults = PhasmConfigWriter.EditableSettings()
+        try PhasmConfigWriter.updateGlobalSettings(defaults, at: configURL)
+        let rawDefaults = try String(contentsOf: configURL, encoding: .utf8)
+        #expect(!rawDefaults.contains("terminal_font_name"))
+        #expect(!rawDefaults.contains("terminal_font_size"))
+
+        let loadedDefaults = PhasmConfigLoader.load(
+            globalURL: configURL,
+            globalPluginsDirectory: nil,
+            projectRoot: nil
+        )
+        #expect(loadedDefaults.terminalFontName == nil)
+        #expect(loadedDefaults.terminalFontSize == nil)
+
+        // Set terminal font name and size
+        var withFonts = defaults
+        withFonts.terminalFontName = "FiraCode-Regular"
+        withFonts.terminalFontSize = 14
+        try PhasmConfigWriter.updateGlobalSettings(withFonts, at: configURL)
+
+        let rawWithFonts = try String(contentsOf: configURL, encoding: .utf8)
+        #expect(rawWithFonts.contains("terminal_font_name = \"FiraCode-Regular\""))
+        #expect(rawWithFonts.contains("terminal_font_size = 14\n"))
+
+        let loadedWithFonts = PhasmConfigLoader.load(
+            globalURL: configURL,
+            globalPluginsDirectory: nil,
+            projectRoot: nil
+        )
+        #expect(loadedWithFonts.terminalFontName == "FiraCode-Regular")
+        #expect(loadedWithFonts.terminalFontSize == 14)
+
+        // Clear terminal font name and size
+        var cleared = withFonts
+        cleared.terminalFontName = nil
+        cleared.terminalFontSize = nil
+        try PhasmConfigWriter.updateGlobalSettings(cleared, at: configURL)
+
+        let rawCleared = try String(contentsOf: configURL, encoding: .utf8)
+        #expect(!rawCleared.contains("terminal_font_name"))
+        #expect(!rawCleared.contains("terminal_font_size"))
+        #expect(rawCleared.contains("editor_font_name = \"SFMono-Regular\""))
+
+        let loadedCleared = PhasmConfigLoader.load(
+            globalURL: configURL,
+            globalPluginsDirectory: nil,
+            projectRoot: nil
+        )
+        #expect(loadedCleared.terminalFontName == nil)
+        #expect(loadedCleared.terminalFontSize == nil)
+    }
+
+    @Test("parses and writes check_for_updates_automatically with default true")
+    func parsesAndWritesCheckForUpdatesAutomatically() throws {
+        let defaultConfig = PhasmConfig()
+        #expect(defaultConfig.checkForUpdatesAutomatically == true)
+        #expect(PhasmConfigWriter.EditableSettings().checkForUpdatesAutomatically == true)
+
+        let parsedFalse = PhasmConfigLoader.parse("check_for_updates_automatically = false")
+        #expect(parsedFalse.checkForUpdatesAutomatically == false)
+
+        let parsedTrue = PhasmConfigLoader.parse("check_for_updates_automatically = true")
+        #expect(parsedTrue.checkForUpdatesAutomatically == true)
+
+        let dir = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let configURL = dir.appendingPathComponent("config.toml")
+        var settings = PhasmConfigWriter.EditableSettings()
+        settings.checkForUpdatesAutomatically = false
+        try PhasmConfigWriter.updateGlobalSettings(settings, at: configURL)
+
+        let rawFalse = try String(contentsOf: configURL, encoding: .utf8)
+        #expect(rawFalse.contains("check_for_updates_automatically = false"))
+
+        let loadedFalse = PhasmConfigLoader.load(
+            globalURL: configURL,
+            globalPluginsDirectory: nil,
+            projectRoot: nil
+        )
+        #expect(loadedFalse.checkForUpdatesAutomatically == false)
+
+        settings.checkForUpdatesAutomatically = true
+        try PhasmConfigWriter.updateGlobalSettings(settings, at: configURL)
+
+        let rawTrue = try String(contentsOf: configURL, encoding: .utf8)
+        #expect(rawTrue.contains("check_for_updates_automatically = true"))
+
+        let loadedTrue = PhasmConfigLoader.load(
+            globalURL: configURL,
+            globalPluginsDirectory: nil,
+            projectRoot: nil
+        )
+        #expect(loadedTrue.checkForUpdatesAutomatically == true)
+    }
 }

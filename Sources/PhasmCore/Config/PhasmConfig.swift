@@ -129,6 +129,8 @@ public struct PhasmConfig: Sendable, Equatable {
     public var theme: PhasmTheme
     public var editorFontName: String
     public var editorFontSize: Double
+    public var terminalFontName: String?
+    public var terminalFontSize: Double?
     public var tabWidth: Int
     public var tabLimit: Int
     public var leftSidebarWidth: Double
@@ -139,6 +141,7 @@ public struct PhasmConfig: Sendable, Equatable {
     public var enableAgentControl: Bool
     public var formatOnSave: Bool
     public var restoreTerminals: Bool
+    public var checkForUpdatesAutomatically: Bool
     public var formatters: [FormatterPreset]
     public var actions: [PluginAction]
     public var themes: [PhasmColorPalette]
@@ -148,6 +151,8 @@ public struct PhasmConfig: Sendable, Equatable {
         theme: PhasmTheme = .system,
         editorFontName: String = "SFMono-Regular",
         editorFontSize: Double = 13,
+        terminalFontName: String? = nil,
+        terminalFontSize: Double? = nil,
         tabWidth: Int = 4,
         tabLimit: Int = 10,
         leftSidebarWidth: Double = 250,
@@ -158,6 +163,7 @@ public struct PhasmConfig: Sendable, Equatable {
         enableAgentControl: Bool = false,
         formatOnSave: Bool = true,
         restoreTerminals: Bool = false,
+        checkForUpdatesAutomatically: Bool = true,
         formatters: [FormatterPreset] = [],
         actions: [PluginAction] = [],
         themes: [PhasmColorPalette] = [],
@@ -166,6 +172,8 @@ public struct PhasmConfig: Sendable, Equatable {
         self.theme = theme
         self.editorFontName = editorFontName
         self.editorFontSize = editorFontSize
+        self.terminalFontName = terminalFontName
+        self.terminalFontSize = terminalFontSize
         self.tabWidth = tabWidth
         self.tabLimit = max(0, min(tabLimit, 100))
         self.leftSidebarWidth = leftSidebarWidth
@@ -176,6 +184,7 @@ public struct PhasmConfig: Sendable, Equatable {
         self.enableAgentControl = enableAgentControl
         self.formatOnSave = formatOnSave
         self.restoreTerminals = restoreTerminals
+        self.checkForUpdatesAutomatically = checkForUpdatesAutomatically
         self.formatters = formatters
         self.actions = actions
         self.themes = themes
@@ -697,6 +706,22 @@ public enum PhasmConfigLoader {
             if let num = parseDouble(rawValue), num >= 6, num <= 72 {
                 config.editorFontSize = num
             }
+        case "terminalfontname":
+            if let str = parseString(rawValue) {
+                let trimmed = str.trimmingCharacters(in: .whitespacesAndNewlines)
+                config.terminalFontName = trimmed.isEmpty ? nil : trimmed
+            }
+        case "terminalfontsize":
+            if let num = parseDouble(rawValue) {
+                if num <= 0 {
+                    config.terminalFontSize = nil
+                } else {
+                    config.terminalFontSize = min(32, max(9, num))
+                }
+            } else if let str = parseString(rawValue),
+                      str.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                config.terminalFontSize = nil
+            }
         case "tabwidth":
             if let num = parseInt(rawValue), num >= 1, num <= 16 {
                 config.tabWidth = num
@@ -733,6 +758,10 @@ public enum PhasmConfigLoader {
             if let flag = parseBool(rawValue) {
                 config.restoreTerminals = flag
             }
+        case "checkforupdatesautomatically":
+            if let flag = parseBool(rawValue) {
+                config.checkForUpdatesAutomatically = flag
+            }
         default:
             break
         }
@@ -749,6 +778,13 @@ public enum PhasmConfigLoader {
             switch cleanKey {
             case "fontname": return "editorfontname"
             case "fontsize": return "editorfontsize"
+            default: return cleanKey
+            }
+        }
+        if cleanSection == "terminal" {
+            switch cleanKey {
+            case "fontname": return "terminalfontname"
+            case "fontsize": return "terminalfontsize"
             default: return cleanKey
             }
         }

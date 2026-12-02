@@ -21,13 +21,121 @@ public struct ProjectFileEntry: Sendable, Equatable {
 }
 
 public enum ProjectFileIndex {
+    private static let gitExecutablePath = "/usr/bin/git"
+
     public static func collectFiles(
         in rootURL: URL,
         ignoredNames: Set<String> = FileTreeScanner.defaultIgnoredNames,
-        limit: Int = 10_000
+        limit: Int = 10_000,
+        excludeBinaries: Bool = true,
+        respectGitIgnore: Bool = true
     ) -> [ProjectFileEntry] {
         guard limit > 0 else { return [] }
         let standardizedRoot = rootURL.standardizedFileURL
+
+        if respectGitIgnore,
+           let gitEntries = collectFilesWithGit(
+               in: standardizedRoot,
+               ignoredNames: ignoredNames,
+               limit: limit,
+               excludeBinaries: excludeBinaries
+           )
+        {
+            return sortEntries(gitEntries)
+        }
+
+        let entries = collectFilesWithEnumerator(
+            in: standardizedRoot,
+            ignoredNames: ignoredNames,
+            limit: limit,
+            excludeBinaries: excludeBinaries
+        )
+        return sortEntries(entries)
+    }
+
+    private static func collectFilesWithGit(
+        in standardizedRoot: URL,
+        ignoredNames: Set<String>,
+        limit: Int,
+        excludeBinaries: Bool
+    ) -> [ProjectFileEntry]? {
+        let fm = FileManager.default
+        guard fm.isExecutableFile(atPath: gitExecutablePath) else {
+            return nil
+        }
+
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: gitExecutablePath)
+        process.arguments = ["ls-files", "--cached", "--others", "--exclude-standard", "-z"]
+        process.currentDirectoryURL = standardizedRoot
+        let stdoutPipe = Pipe()
+        process.standardOutput = stdoutPipe
+        process.standardError = FileHandle.nullDevice
+        process.standardInput = FileHandle.nullDevice
+
+        do {
+            try process.run()
+        } catch {
+            return nil
+        }
+
+        let data = stdoutPipe.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+
+        guard process.terminationStatus == 0 else {
+            return nil
+        }
+
+        var entries: [ProjectFileEntry] = []
+        var seen = Set<String>()
+        for chunk in data.split(separator: 0, omittingEmptySubsequences: true) {
+            guard let relativePath = String(data: Data(chunk), encoding: .utf8),
+                  !relativePath.isEmpty,
+                  seen.insert(relativePath).inserted
+            else {
+                continue
+            }
+
+            if !ignoredNames.isEmpty,
+               relativePath.split(separator: "/").contains(where: { ignoredNames.contains(String($0)) })
+            {
+                continue
+            }
+
+            if excludeBinaries && BinaryFileExtensions.isBinaryExtension(forPath: relativePath) {
+                continue
+            }
+
+            let itemURL = standardizedRoot.appendingPathComponent(relativePath).standardizedFileURL
+            var isDirectory: ObjCBool = false
+            let exists = fm.fileExists(atPath: itemURL.path, isDirectory: &isDirectory)
+            if !exists || isDirectory.boolValue {
+                continue
+            }
+
+            let name = itemURL.lastPathComponent
+            let resolvedPath = itemURL.resolvingSymlinksInPath().path
+            entries.append(
+                ProjectFileEntry(
+                    url: itemURL,
+                    relativePath: relativePath,
+                    fileName: name,
+                    resolvedPath: resolvedPath
+                )
+            )
+            if entries.count >= limit {
+                break
+            }
+        }
+        return entries
+    }
+
+    private static func collectFilesWithEnumerator(
+        in standardizedRoot: URL,
+        ignoredNames: Set<String>,
+        limit: Int,
+        excludeBinaries: Bool
+    ) -> [ProjectFileEntry] {
         let standardizedPath = standardizedRoot.path
         let standardizedPrefix = standardizedPath.hasSuffix("/") ? standardizedPath : standardizedPath + "/"
         let resolvedRootPath = standardizedRoot.resolvingSymlinksInPath().path
@@ -71,6 +179,10 @@ public enum ProjectFileIndex {
                 }
             }
 
+            if excludeBinaries && BinaryFileExtensions.isBinaryExtension(for: itemURL) {
+                continue
+            }
+
             let standardizedItem = itemURL.standardizedFileURL
             let itemPath = standardizedItem.path
             let relativePath: String
@@ -95,8 +207,11 @@ public enum ProjectFileIndex {
                 break
             }
         }
+        return entries
+    }
 
-        return entries.sorted { lhs, rhs in
+    private static func sortEntries(_ entries: [ProjectFileEntry]) -> [ProjectFileEntry] {
+        entries.sorted { lhs, rhs in
             let cmp = lhs.relativePath.localizedCaseInsensitiveCompare(rhs.relativePath)
             if cmp != .orderedSame {
                 return cmp == .orderedAscending

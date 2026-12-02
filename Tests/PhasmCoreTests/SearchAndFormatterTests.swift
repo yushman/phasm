@@ -379,4 +379,127 @@ struct SearchAndFormatterTests {
             try await verify(service: rgService)
         }
     }
+
+    @Test("BinaryFileExtensions identifies binary extensions case-insensitively and ignores source files")
+    func binaryFileExtensionsMatching() {
+        #expect(BinaryFileExtensions.isBinaryExtension(forPath: "build/App.class"))
+        #expect(BinaryFileExtensions.isBinaryExtension(forPath: "libs/guava.JAR"))
+        #expect(BinaryFileExtensions.isBinaryExtension(forPath: "assets/logo.Png"))
+        #expect(BinaryFileExtensions.isBinaryExtension(for: URL(fileURLWithPath: "/tmp/out/Main.CLASS")))
+        #expect(BinaryFileExtensions.isBinaryExtension(for: URL(fileURLWithPath: "/tmp/archive.tar.gz")))
+        #expect(BinaryFileExtensions.sortedExcluded == BinaryFileExtensions.defaultExcluded.sorted())
+
+        #expect(!BinaryFileExtensions.isBinaryExtension(forPath: "src/Main.java"))
+        #expect(!BinaryFileExtensions.isBinaryExtension(forPath: "Sources/App.swift"))
+        #expect(!BinaryFileExtensions.isBinaryExtension(for: URL(fileURLWithPath: "/tmp/Makefile")))
+        #expect(!BinaryFileExtensions.isBinaryExtension(forPath: "README"))
+    }
+
+    @Test("RipgrepSearchService excludes binary extensions by default and honors excludeBinaries toggle across backends")
+    func binaryExclusionAcrossBackends() async throws {
+        let root = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let srcDir = root.appendingPathComponent("src", isDirectory: true)
+        try FileManager.default.createDirectory(at: srcDir, withIntermediateDirectories: true)
+        try "class NeedleTarget {}\n".write(
+            to: srcDir.appendingPathComponent("Main.java"),
+            atomically: true,
+            encoding: .utf8
+        )
+        // Plain UTF-8 text in a .class file to isolate extension-based exclusion from NUL-byte detection.
+        try "NeedleTarget compiled artifact\n".write(
+            to: srcDir.appendingPathComponent("Main.class"),
+            atomically: true,
+            encoding: .utf8
+        )
+
+        func verify(service: RipgrepSearchService) async throws {
+            let excluded = try await service.search(query: "NeedleTarget", in: root)
+            #expect(excluded.count == 1)
+            #expect(excluded[0].relativePath == "src/Main.java")
+
+            let included = try await service.search(
+                query: "NeedleTarget",
+                in: root,
+                excludeBinaries: false
+            )
+            #expect(Set(included.map(\.relativePath)) == Set(["src/Main.java", "src/Main.class"]))
+        }
+
+        // 1. Native Swift fallback
+        let nativeService = RipgrepSearchService(ripgrepExecutableProvider: { nil }, gitExecutableURL: nil)
+        try await verify(service: nativeService)
+
+        // 2. git grep fallback
+        try runGit(["init"], in: root)
+        try runGit(["config", "user.name", "Test User"], in: root)
+        try runGit(["config", "user.email", "test@example.com"], in: root)
+        try runGit(["add", "src/Main.java", "src/Main.class"], in: root)
+        try runGit(["commit", "-m", "initial"], in: root)
+
+        let gitService = RipgrepSearchService(ripgrepExecutableProvider: { nil })
+        try await verify(service: gitService)
+
+        // 3. ripgrep backend (when rg is installed)
+        if let rgURL = RipgrepSearchService.findRipgrepExecutable() {
+            let rgService = RipgrepSearchService(executableURL: rgURL)
+            try await verify(service: rgService)
+        }
+    }
+
+    @Test("ProjectFileIndex excludes binary files by default and respects .gitignore in git repos")
+    func projectFileIndexGitIgnoreAndBinaryExclusion() throws {
+        let root = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let srcDir = root.appendingPathComponent("src", isDirectory: true)
+        let outDir = root.appendingPathComponent("out", isDirectory: true)
+        try FileManager.default.createDirectory(at: srcDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
+
+        try "out/\n*.log\n".write(to: root.appendingPathComponent(".gitignore"), atomically: true, encoding: .utf8)
+        try "class App {}\n".write(to: srcDir.appendingPathComponent("App.java"), atomically: true, encoding: .utf8)
+        try "compiled".write(to: srcDir.appendingPathComponent("App.class"), atomically: true, encoding: .utf8)
+        try "png".write(to: srcDir.appendingPathComponent("icon.png"), atomically: true, encoding: .utf8)
+        try "generated".write(to: outDir.appendingPathComponent("Generated.java"), atomically: true, encoding: .utf8)
+        try "log".write(to: root.appendingPathComponent("debug.log"), atomically: true, encoding: .utf8)
+
+        // Non-git fallback: still excludes binaries by default, includes .gitignore-listed files since not a git repo
+        let nonGitDefault = ProjectFileIndex.collectFiles(in: root).map(\.relativePath)
+        #expect(nonGitDefault.contains("src/App.java"))
+        #expect(nonGitDefault.contains("out/Generated.java"))
+        #expect(!nonGitDefault.contains("src/App.class"))
+        #expect(!nonGitDefault.contains("src/icon.png"))
+
+        let nonGitWithBinaries = ProjectFileIndex.collectFiles(in: root, excludeBinaries: false).map(\.relativePath)
+        #expect(nonGitWithBinaries.contains("src/App.class"))
+        #expect(nonGitWithBinaries.contains("src/icon.png"))
+
+        // Git repository: respects .gitignore and excludes binaries by default
+        try runGit(["init"], in: root)
+        try runGit(["config", "user.name", "Test User"], in: root)
+        try runGit(["config", "user.email", "test@example.com"], in: root)
+        try runGit(["add", ".gitignore", "src/App.java"], in: root)
+        try runGit(["commit", "-m", "initial"], in: root)
+
+        let gitDefault = ProjectFileIndex.collectFiles(in: root).map(\.relativePath)
+        #expect(gitDefault.contains("src/App.java"))
+        #expect(gitDefault.contains(".gitignore"))
+        #expect(!gitDefault.contains("src/App.class"))
+        #expect(!gitDefault.contains("src/icon.png"))
+        #expect(!gitDefault.contains("out/Generated.java"))
+        #expect(!gitDefault.contains("debug.log"))
+
+        let gitWithBinaries = ProjectFileIndex.collectFiles(in: root, excludeBinaries: false).map(\.relativePath)
+        #expect(gitWithBinaries.contains("src/App.class"))
+        #expect(gitWithBinaries.contains("src/icon.png"))
+        #expect(!gitWithBinaries.contains("out/Generated.java"))
+        #expect(!gitWithBinaries.contains("debug.log"))
+
+        let gitIgnoringGitIgnore = ProjectFileIndex.collectFiles(in: root, respectGitIgnore: false).map(\.relativePath)
+        #expect(gitIgnoringGitIgnore.contains("out/Generated.java"))
+        #expect(gitIgnoringGitIgnore.contains("debug.log"))
+        #expect(!gitIgnoringGitIgnore.contains("src/App.class"))
+    }
 }

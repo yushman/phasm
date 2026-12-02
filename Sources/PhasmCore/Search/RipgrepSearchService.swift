@@ -314,7 +314,8 @@ public actor RipgrepSearchService {
         ignoredDirectories: [String] = [".DS_Store", ".build", ".git", ".swiftpm", "node_modules"],
         caseSensitivity: SearchCaseSensitivity = .smart,
         fileMask: String = "",
-        maxResults: Int = 500
+        maxResults: Int = 500,
+        excludeBinaries: Bool = true
     ) async throws -> [ProjectSearchMatch] {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, maxResults > 0 else {
@@ -337,6 +338,7 @@ public actor RipgrepSearchService {
                 caseSensitivity: caseSensitivity,
                 fileGlobs: fileGlobs,
                 maxResults: maxResults,
+                excludeBinaries: excludeBinaries,
                 searchID: searchID
             )
         }
@@ -348,6 +350,7 @@ public actor RipgrepSearchService {
             caseSensitivity: caseSensitivity,
             fileGlobs: fileGlobs,
             maxResults: maxResults,
+            excludeBinaries: excludeBinaries,
             searchID: searchID
         ) {
             return gitMatches
@@ -360,6 +363,7 @@ public actor RipgrepSearchService {
             caseSensitivity: caseSensitivity,
             fileGlobs: fileGlobs,
             maxResults: maxResults,
+            excludeBinaries: excludeBinaries,
             searchID: searchID
         )
     }
@@ -382,6 +386,7 @@ public actor RipgrepSearchService {
         caseSensitivity: SearchCaseSensitivity,
         fileGlobs: [String],
         maxResults: Int,
+        excludeBinaries: Bool,
         searchID: UUID
     ) async throws -> [ProjectSearchMatch] {
         let caseFlag: String
@@ -402,6 +407,12 @@ public actor RipgrepSearchService {
             "--max-count", "\(Self.maxMatchesPerFile)",
             "--max-filesize", "1M",
         ]
+        if excludeBinaries {
+            for ext in BinaryFileExtensions.sortedExcluded {
+                arguments.append("--glob")
+                arguments.append("!*.\(ext)")
+            }
+        }
         for glob in fileGlobs where !glob.isEmpty {
             arguments.append("--glob")
             arguments.append(glob)
@@ -467,6 +478,7 @@ public actor RipgrepSearchService {
         caseSensitivity: SearchCaseSensitivity,
         fileGlobs: [String],
         maxResults: Int,
+        excludeBinaries: Bool,
         searchID: UUID
     ) async throws -> [ProjectSearchMatch]? {
         guard let gitURL = gitExecutableURL,
@@ -484,6 +496,7 @@ public actor RipgrepSearchService {
             caseSensitivity: caseSensitivity,
             fileGlobs: fileGlobs,
             maxResults: maxResults,
+            excludeBinaries: excludeBinaries,
             searchID: searchID
         )
 
@@ -502,6 +515,7 @@ public actor RipgrepSearchService {
                 caseSensitivity: caseSensitivity,
                 fileGlobs: fileGlobs,
                 maxResults: maxResults,
+                excludeBinaries: excludeBinaries,
                 searchID: searchID
             )
             if case .matches(let matches) = fixedOutcome {
@@ -520,6 +534,7 @@ public actor RipgrepSearchService {
         caseSensitivity: SearchCaseSensitivity,
         fileGlobs: [String],
         maxResults: Int,
+        excludeBinaries: Bool,
         searchID: UUID
     ) async throws -> GitGrepOutcome {
         var arguments = [
@@ -558,6 +573,11 @@ public actor RipgrepSearchService {
             arguments.append(contentsOf: includePathspecs)
         }
         arguments.append(contentsOf: excludePathspecs)
+        if excludeBinaries {
+            for ext in BinaryFileExtensions.sortedExcluded {
+                arguments.append(":(exclude,glob)**/*.\(ext)")
+            }
+        }
         for dir in ignoredDirectories where !dir.isEmpty {
             arguments.append(":(exclude)\(dir)")
         }
@@ -669,6 +689,7 @@ public actor RipgrepSearchService {
         caseSensitivity: SearchCaseSensitivity,
         fileGlobs: [String],
         maxResults: Int,
+        excludeBinaries: Bool,
         searchID: UUID
     ) async throws -> [ProjectSearchMatch] {
         let task = Task.detached(priority: .userInitiated) {
@@ -678,7 +699,8 @@ public actor RipgrepSearchService {
                 ignoredDirectories: ignoredDirectories,
                 caseSensitivity: caseSensitivity,
                 fileGlobs: fileGlobs,
-                maxResults: maxResults
+                maxResults: maxResults,
+                excludeBinaries: excludeBinaries
             )
         }
         activeTask = task
@@ -790,7 +812,8 @@ public actor RipgrepSearchService {
         ignoredDirectories: [String],
         caseSensitivity: SearchCaseSensitivity,
         fileGlobs: [String],
-        maxResults: Int
+        maxResults: Int,
+        excludeBinaries: Bool
     ) throws -> [ProjectSearchMatch] {
         let standardizedRoot = rootURL.standardizedFileURL
         let resolvedRootPath = standardizedRoot.resolvingSymlinksInPath().path
@@ -841,6 +864,10 @@ public actor RipgrepSearchService {
             }
 
             guard values.isRegularFile == true else {
+                continue
+            }
+
+            if excludeBinaries && BinaryFileExtensions.isBinaryExtension(for: item) {
                 continue
             }
 

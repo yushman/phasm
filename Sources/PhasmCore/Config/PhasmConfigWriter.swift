@@ -5,41 +5,53 @@ public enum PhasmConfigWriter: Sendable {
         public var theme: PhasmTheme
         public var editorFontName: String
         public var editorFontSize: Double
+        public var terminalFontName: String?
+        public var terminalFontSize: Double?
         public var tabWidth: Int
         public var tabLimit: Int
         public var formatOnSave: Bool
         public var enableAgentControl: Bool
         public var restoreTerminals: Bool
+        public var checkForUpdatesAutomatically: Bool
 
         public init(
             theme: PhasmTheme = .system,
             editorFontName: String = "SFMono-Regular",
             editorFontSize: Double = 13,
+            terminalFontName: String? = nil,
+            terminalFontSize: Double? = nil,
             tabWidth: Int = 4,
             tabLimit: Int = 10,
             formatOnSave: Bool = true,
             enableAgentControl: Bool = false,
-            restoreTerminals: Bool = false
+            restoreTerminals: Bool = false,
+            checkForUpdatesAutomatically: Bool = true
         ) {
             self.theme = theme
             self.editorFontName = editorFontName
             self.editorFontSize = editorFontSize
+            self.terminalFontName = terminalFontName
+            self.terminalFontSize = terminalFontSize
             self.tabWidth = tabWidth
             self.tabLimit = tabLimit
             self.formatOnSave = formatOnSave
             self.enableAgentControl = enableAgentControl
             self.restoreTerminals = restoreTerminals
+            self.checkForUpdatesAutomatically = checkForUpdatesAutomatically
         }
 
         public init(config: PhasmConfig) {
             self.theme = config.theme
             self.editorFontName = config.editorFontName
             self.editorFontSize = config.editorFontSize
+            self.terminalFontName = config.terminalFontName
+            self.terminalFontSize = config.terminalFontSize
             self.tabWidth = config.tabWidth
             self.tabLimit = config.tabLimit
             self.formatOnSave = config.formatOnSave
             self.enableAgentControl = config.enableAgentControl
             self.restoreTerminals = config.restoreTerminals
+            self.checkForUpdatesAutomatically = config.checkForUpdatesAutomatically
         }
     }
 
@@ -99,6 +111,7 @@ public enum PhasmConfigWriter: Sendable {
     private static func renderStarterConfig(_ settings: EditableSettings) -> String {
         var lines = ["# Phasm global configuration"]
         for (_, canonicalKey, formattedValue) in orderedEntries(for: settings) {
+            guard let formattedValue else { continue }
             lines.append("\(canonicalKey) = \(formattedValue)")
         }
         return lines.joined(separator: "\n") + "\n"
@@ -106,16 +119,25 @@ public enum PhasmConfigWriter: Sendable {
 
     private static func orderedEntries(
         for settings: EditableSettings
-    ) -> [(normalizedKey: String, canonicalKey: String, value: String)] {
-        [
+    ) -> [(normalizedKey: String, canonicalKey: String, value: String?)] {
+        let terminalFontValue: String? = settings.terminalFontName
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .flatMap { $0.isEmpty ? nil : quoteTOMLString($0) }
+        let terminalFontSizeValue: String? = settings.terminalFontSize
+            .flatMap { ($0.isFinite && $0 > 0) ? formatNumber(min(32, max(9, $0))) : nil }
+
+        return [
             ("theme", "theme", quoteTOMLString(settings.theme.rawValue)),
             ("editorfontname", "editor_font_name", quoteTOMLString(settings.editorFontName)),
             ("editorfontsize", "editor_font_size", formatNumber(settings.editorFontSize)),
+            ("terminalfontname", "terminal_font_name", terminalFontValue),
+            ("terminalfontsize", "terminal_font_size", terminalFontSizeValue),
             ("tabwidth", "tab_width", String(settings.tabWidth)),
             ("tablimit", "tab_limit", String(settings.tabLimit)),
             ("formatonsave", "format_on_save", settings.formatOnSave ? "true" : "false"),
             ("enableagentcontrol", "enable_agent_control", settings.enableAgentControl ? "true" : "false"),
             ("restoreterminals", "restore_terminals", settings.restoreTerminals ? "true" : "false"),
+            ("checkforupdatesautomatically", "check_for_updates_automatically", settings.checkForUpdatesAutomatically ? "true" : "false"),
         ]
     }
 
@@ -403,7 +425,7 @@ public enum PhasmConfigWriter: Sendable {
     }
 
     private static func updatingTopLevelEntries(
-        _ entries: [(normalizedKey: String, canonicalKey: String, value: String)],
+        _ entries: [(normalizedKey: String, canonicalKey: String, value: String?)],
         in source: String
     ) -> String {
         let valuesByNormalizedKey = Dictionary(
@@ -421,6 +443,7 @@ public enum PhasmConfigWriter: Sendable {
         var lastTopLevelAssignmentEndIndex: Int?
         var inTopLevelMultilineAssignment = false
         var updatedKeys = Set<String>()
+        var indicesToRemove = Set<Int>()
 
         for index in lines.indices {
             let line = lines[index]
@@ -461,33 +484,54 @@ public enum PhasmConfigWriter: Sendable {
 
                 updateDelimiterDepth(valuePart, bracketDepth: &bracketDepth, braceDepth: &braceDepth)
 
+                var removedThisLine = false
+                if currentArrayTable == nil && !inAgentEnvSubtable && !unquotedKey.isEmpty {
+                    let normalized = normalizeKey(section: currentSection, key: unquotedKey)
+                    if let entryValue = valuesByNormalizedKey[normalized], bracketDepth == 0, braceDepth == 0 {
+                        if let newValue = entryValue {
+                            lines[index] = rebuildAssignmentLine(
+                                originalLine: line,
+                                rawKeyTrimmed: rawKeyTrimmed,
+                                newValue: newValue,
+                                comment: comment
+                            )
+                        } else {
+                            indicesToRemove.insert(index)
+                            removedThisLine = true
+                        }
+                        updatedKeys.insert(normalized)
+                    }
+                }
+
                 let isTopLevel = firstHeaderIndex == nil && currentArrayTable == nil && currentSection.isEmpty
-                if isTopLevel {
+                if isTopLevel && !removedThisLine {
                     if bracketDepth == 0 && braceDepth == 0 {
                         lastTopLevelAssignmentEndIndex = index
                     } else {
                         inTopLevelMultilineAssignment = true
                     }
                 }
+            }
+        }
 
-                if currentArrayTable == nil && !inAgentEnvSubtable && !unquotedKey.isEmpty {
-                    let normalized = normalizeKey(section: currentSection, key: unquotedKey)
-                    if let newValue = valuesByNormalizedKey[normalized], bracketDepth == 0, braceDepth == 0 {
-                        lines[index] = rebuildAssignmentLine(
-                            originalLine: line,
-                            rawKeyTrimmed: rawKeyTrimmed,
-                            newValue: newValue,
-                            comment: comment
-                        )
-                        updatedKeys.insert(normalized)
-                    }
-                }
+        if !indicesToRemove.isEmpty {
+            for index in indicesToRemove.sorted(by: >) {
+                lines.remove(at: index)
+            }
+            if let lastIdx = lastTopLevelAssignmentEndIndex {
+                let removedBefore = indicesToRemove.filter { $0 < lastIdx }.count
+                lastTopLevelAssignmentEndIndex = lastIdx - removedBefore
             }
         }
 
         let missingLines = entries
-            .filter { !updatedKeys.contains($0.normalizedKey) }
-            .map { "\($0.canonicalKey) = \($0.value)" }
+            .compactMap { entry -> String? in
+                guard !updatedKeys.contains(entry.normalizedKey),
+                      let value = entry.value else {
+                    return nil
+                }
+                return "\(entry.canonicalKey) = \(value)"
+            }
 
         if !missingLines.isEmpty {
             if let insertAfter = lastTopLevelAssignmentEndIndex {
@@ -595,6 +639,13 @@ public enum PhasmConfigWriter: Sendable {
             switch cleanKey {
             case "fontname": return "editorfontname"
             case "fontsize": return "editorfontsize"
+            default: return cleanKey
+            }
+        }
+        if cleanSection == "terminal" {
+            switch cleanKey {
+            case "fontname": return "terminalfontname"
+            case "fontsize": return "terminalfontsize"
             default: return cleanKey
             }
         }

@@ -62,6 +62,16 @@ public struct MainTabItem: Identifiable, Sendable, Equatable {
             return session.title
         }
     }
+
+    public var isUnmodifiedClosable: Bool {
+        guard !isDirty else { return false }
+        switch kind {
+        case .file, .diff:
+            return true
+        case .terminal, .projectTree:
+            return false
+        }
+    }
 }
 
 public struct MainTabGroup: Identifiable, Sendable, Equatable {
@@ -370,6 +380,28 @@ public indirect enum MainPaneNode: Sendable, Equatable {
     }
 
     @discardableResult
+    public mutating func splitAndMoveTab(
+        id tabID: UUID,
+        from groupID: UUID,
+        axis: TerminalSplitAxis,
+        ratio: Double = 0.5
+    ) -> UUID? {
+        guard let sourceGroup = group(for: groupID),
+              sourceGroup.tabs.count > 1,
+              let movedTab = sourceGroup.tabs.first(where: { $0.id == tabID }) else {
+            return nil
+        }
+
+        let removed = removingTab(id: tabID, in: groupID)
+        guard removed.didClose, var nextNode = removed.node else {
+            return nil
+        }
+        let newGroupID = nextNode.splitGroup(id: groupID, axis: axis, newTab: movedTab, ratio: ratio)
+        self = nextNode
+        return newGroupID
+    }
+
+    @discardableResult
     public mutating func updateTab(id tabID: UUID, transform: (inout MainTabItem) -> Void) -> Bool {
         switch self {
         case .tabs(var group):
@@ -642,6 +674,48 @@ public struct WorkspaceContext: Identifiable, Sendable {
     }
 
     @discardableResult
+    public mutating func closeTabs(ids tabIDs: [UUID], inGroup groupID: UUID? = nil) -> [UUID] {
+        let targetGroupID = resolvedGroupID(groupID)
+        var closed: [UUID] = []
+        for tabID in tabIDs {
+            if closeTab(id: tabID, inGroup: targetGroupID) {
+                closed.append(tabID)
+            }
+        }
+        return closed
+    }
+
+    @discardableResult
+    public mutating func closeOtherTabs(keeping tabID: UUID, inGroup groupID: UUID? = nil) -> [UUID] {
+        let targetGroupID = resolvedGroupID(groupID)
+        guard let group = mainPaneRoot.group(for: targetGroupID),
+              group.tabs.contains(where: { $0.id == tabID }) else {
+            return []
+        }
+        let idsToClose = group.tabs.filter { $0.id != tabID }.map(\.id)
+        return closeTabs(ids: idsToClose, inGroup: targetGroupID)
+    }
+
+    @discardableResult
+    public mutating func closeAllTabs(inGroup groupID: UUID? = nil) -> [UUID] {
+        let targetGroupID = resolvedGroupID(groupID)
+        guard let group = mainPaneRoot.group(for: targetGroupID) else {
+            return []
+        }
+        return closeTabs(ids: group.tabs.map(\.id), inGroup: targetGroupID)
+    }
+
+    @discardableResult
+    public mutating func closeUnmodifiedTabs(inGroup groupID: UUID? = nil) -> [UUID] {
+        let targetGroupID = resolvedGroupID(groupID)
+        guard let group = mainPaneRoot.group(for: targetGroupID) else {
+            return []
+        }
+        let idsToClose = group.tabs.filter(\.isUnmodifiedClosable).map(\.id)
+        return closeTabs(ids: idsToClose, inGroup: targetGroupID)
+    }
+
+    @discardableResult
     public mutating func splitGroup(
         id groupID: UUID? = nil,
         axis: TerminalSplitAxis,
@@ -656,6 +730,28 @@ public struct WorkspaceContext: Identifiable, Sendable {
             ratio: ratio
         )
         activeGroupID = newGroupID
+        return newGroupID
+    }
+
+    @discardableResult
+    public mutating func splitAndMoveTab(
+        id tabID: UUID,
+        fromGroup groupID: UUID,
+        axis: TerminalSplitAxis,
+        ratio: Double = 0.5
+    ) -> UUID? {
+        guard let newGroupID = mainPaneRoot.splitAndMoveTab(
+            id: tabID,
+            from: groupID,
+            axis: axis,
+            ratio: ratio
+        ) else {
+            return nil
+        }
+        activeGroupID = newGroupID
+        if let tab = mainPaneRoot.tab(withID: tabID), case .terminal = tab.kind {
+            lastFocusedTerminalTabID = tabID
+        }
         return newGroupID
     }
 

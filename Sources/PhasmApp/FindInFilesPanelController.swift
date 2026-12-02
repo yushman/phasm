@@ -16,6 +16,7 @@ final class FindInFilesPanelController: NSWindowController, NSWindowDelegate, NS
     private let caseSensitiveButton = NSButton()
     private let fileMaskLabel = NSTextField(labelWithString: "Files:")
     private let fileMaskField = NSTextField()
+    private let excludeBinariesCheckbox = NSButton(checkboxWithTitle: "Exclude binaries", target: nil, action: nil)
     private let emptyLabel = NSTextField(labelWithString: "Type to search in project files")
     private let scrollView = NSScrollView()
     private let tableView = NSTableView()
@@ -30,6 +31,7 @@ final class FindInFilesPanelController: NSWindowController, NSWindowDelegate, NS
     private var rootURL: URL?
     private var ignoredDirectories: [String] = []
     private var isCaseSensitive = false
+    private var excludeBinaries = true
     private var results: [ProjectSearchMatch] = []
     private var searchTask: Task<Void, Never>?
     private var previewTask: Task<Void, Never>?
@@ -121,6 +123,7 @@ final class FindInFilesPanelController: NSWindowController, NSWindowDelegate, NS
         previewTextView.backgroundColor = PhasmColors.mainBackground
         previewScrollView.backgroundColor = PhasmColors.mainBackground
         updateCaseButtonAppearance()
+        updateExcludeBinariesAppearance()
         refreshPhasmThemeHierarchy(in: window?.contentView)
         if !results.isEmpty {
             let selected = tableView.selectedRowIndexes
@@ -214,6 +217,11 @@ final class FindInFilesPanelController: NSWindowController, NSWindowDelegate, NS
         scheduleSearch(debounce: false)
     }
 
+    @objc private func toggleExcludeBinaries() {
+        excludeBinaries = excludeBinariesCheckbox.state == .on
+        scheduleSearch(debounce: false)
+    }
+
     private func setupUI(in panel: NSPanel) {
         let container = PhasmHudPanelContainerView()
         panel.contentView = container
@@ -261,6 +269,16 @@ final class FindInFilesPanelController: NSWindowController, NSWindowDelegate, NS
         fileMaskField.drawsBackground = false
         fileMaskField.delegate = self
         fileMaskField.translatesAutoresizingMaskIntoConstraints = false
+
+        excludeBinariesCheckbox.controlSize = .small
+        excludeBinariesCheckbox.font = .systemFont(ofSize: 11.5)
+        excludeBinariesCheckbox.state = .on
+        excludeBinariesCheckbox.toolTip = "Skip compiled artifacts, archives, media, and other binary extensions"
+        excludeBinariesCheckbox.target = self
+        excludeBinariesCheckbox.action = #selector(toggleExcludeBinaries)
+        excludeBinariesCheckbox.translatesAutoresizingMaskIntoConstraints = false
+        excludeBinariesCheckbox.setContentHuggingPriority(.required, for: .horizontal)
+        excludeBinariesCheckbox.setContentCompressionResistancePriority(.required, for: .horizontal)
 
         searchField.nextKeyView = fileMaskField
         fileMaskField.nextKeyView = searchField
@@ -385,6 +403,7 @@ final class FindInFilesPanelController: NSWindowController, NSWindowDelegate, NS
         container.addSubview(filterSeparator)
         container.addSubview(fileMaskLabel)
         container.addSubview(fileMaskField)
+        container.addSubview(excludeBinariesCheckbox)
         container.addSubview(headerSeparator)
         container.addSubview(splitView)
 
@@ -415,8 +434,11 @@ final class FindInFilesPanelController: NSWindowController, NSWindowDelegate, NS
 
             fileMaskField.centerYAnchor.constraint(equalTo: fileMaskLabel.centerYAnchor),
             fileMaskField.leadingAnchor.constraint(equalTo: fileMaskLabel.trailingAnchor, constant: 6),
-            fileMaskField.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -14),
+            fileMaskField.trailingAnchor.constraint(equalTo: excludeBinariesCheckbox.leadingAnchor, constant: -PhasmSpacing.sm),
             fileMaskField.heightAnchor.constraint(equalToConstant: 18),
+
+            excludeBinariesCheckbox.centerYAnchor.constraint(equalTo: fileMaskLabel.centerYAnchor),
+            excludeBinariesCheckbox.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -14),
 
             headerSeparator.topAnchor.constraint(equalTo: fileMaskLabel.bottomAnchor, constant: 7),
             headerSeparator.leadingAnchor.constraint(equalTo: container.leadingAnchor),
@@ -429,6 +451,17 @@ final class FindInFilesPanelController: NSWindowController, NSWindowDelegate, NS
         ])
 
         updateCaseButtonAppearance()
+        updateExcludeBinariesAppearance()
+    }
+
+    private func updateExcludeBinariesAppearance() {
+        excludeBinariesCheckbox.attributedTitle = NSAttributedString(
+            string: "Exclude binaries",
+            attributes: [
+                .font: NSFont.systemFont(ofSize: 11.5),
+                .foregroundColor: PhasmColors.textSecondary,
+            ]
+        )
     }
 
     private func updateCaseButtonAppearance() {
@@ -487,6 +520,7 @@ final class FindInFilesPanelController: NSWindowController, NSWindowDelegate, NS
         let ignored = ignoredDirectories
         let caseSensitivity: SearchCaseSensitivity = isCaseSensitive ? .sensitive : .insensitive
         let fileMask = fileMaskField.stringValue
+        let excludeBinaries = self.excludeBinaries
         let service = searchService
         countLabel.stringValue = "Searching..."
 
@@ -502,7 +536,8 @@ final class FindInFilesPanelController: NSWindowController, NSWindowDelegate, NS
                     in: rootURL,
                     ignoredDirectories: ignored,
                     caseSensitivity: caseSensitivity,
-                    fileMask: fileMask
+                    fileMask: fileMask,
+                    excludeBinaries: excludeBinaries
                 )
                 guard !Task.isCancelled else { return }
                 self.results = matches
