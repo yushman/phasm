@@ -50,6 +50,38 @@ public struct GitCommitFileChange: Identifiable, Sendable, Equatable, Hashable {
     }
 }
 
+public struct GitPushPreview: Sendable, Equatable, Hashable {
+    public let branch: String
+    public let remote: String
+    public let remoteBranch: String
+    public let hasUpstream: Bool
+    public let baseRef: String?
+    public let commits: [GitCommitSummary]
+    public let aggregateFiles: [GitCommitFileChange]
+
+    public var targetDisplayName: String {
+        "\(remote)/\(remoteBranch)"
+    }
+
+    public init(
+        branch: String,
+        remote: String,
+        remoteBranch: String,
+        hasUpstream: Bool,
+        baseRef: String?,
+        commits: [GitCommitSummary],
+        aggregateFiles: [GitCommitFileChange]
+    ) {
+        self.branch = branch
+        self.remote = remote
+        self.remoteBranch = remoteBranch
+        self.hasUpstream = hasUpstream
+        self.baseRef = baseRef
+        self.commits = commits
+        self.aggregateFiles = aggregateFiles
+    }
+}
+
 public struct GitBlameLine: Sendable, Equatable, Hashable {
     public let hash: String
     public let shortHash: String

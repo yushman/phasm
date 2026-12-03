@@ -57,6 +57,12 @@ final class MainAreaViewController: NSViewController {
     var onSendReferenceToTerminal: ((String, UUID) -> Void)?
     var onSendCommitToAgent: ((DiffCommitContext, URL, Int?) -> Void)?
 
+    var onPushPreviewRefresh: ((UUID) -> Void)?
+    var onPushPreviewPush: ((UUID) -> Void)?
+    var onPushPreviewForcePush: ((UUID) -> Void)?
+    var onPushPreviewSelectScope: ((UUID, PushPreviewSelection) -> Void)?
+    var onPushPreviewSelectFile: ((UUID, String) -> Void)?
+
     var onTerminalTitleChanged: ((UUID, String) -> Void)?
     var onTerminalDirectoryChanged: ((UUID, URL) -> Void)?
     var onTerminalBell: ((UUID) -> Void)?
@@ -74,6 +80,7 @@ final class MainAreaViewController: NSViewController {
     private var groupControllers: [UUID: MainTabGroupViewController] = [:]
     private var editorControllers: [UUID: EditorDocumentViewController] = [:]
     private var diffViews: [UUID: DiffContentView] = [:]
+    private var pushPreviewViews: [UUID: PushPreviewContentView] = [:]
     private var projectTreeControllers: [UUID: ProjectTreeViewController] = [:]
     private var terminalViews: [UUID: TerminalTabContentView] = [:]
 
@@ -145,6 +152,9 @@ final class MainAreaViewController: NSViewController {
         for diffView in diffViews.values where diffView.window == nil {
             refreshPhasmThemeHierarchy(in: diffView)
         }
+        for pushPreviewView in pushPreviewViews.values where pushPreviewView.window == nil {
+            refreshPhasmThemeHierarchy(in: pushPreviewView)
+        }
         if isViewLoaded {
             refreshPhasmThemeHierarchy(in: view)
         }
@@ -174,6 +184,11 @@ final class MainAreaViewController: NSViewController {
         }
         diffViews.removeAll()
 
+        for (_, pushPreviewView) in pushPreviewViews {
+            pushPreviewView.removeFromSuperview()
+        }
+        pushPreviewViews.removeAll()
+
         for (_, tree) in projectTreeControllers {
             tree.view.removeFromSuperview()
             tree.removeFromParent()
@@ -192,6 +207,7 @@ final class MainAreaViewController: NSViewController {
         agents: [AgentPreset],
         gitStatuses: [UUID: GitRepositoryStatus],
         diffCache: [UUID: CachedDiffEntry],
+        pushPreviewStates: [UUID: PushPreviewViewState] = [:],
         terminalEnvProvider: ((WorkspaceContext, TerminalSession) -> [String: String])? = nil,
         fileContentProvider: (WorkspaceContext, MainTabItem) -> String?
     ) {
@@ -213,6 +229,10 @@ final class MainAreaViewController: NSViewController {
         for (tabID, diffView) in diffViews where !validTabIDs.contains(tabID) {
             diffView.removeFromSuperview()
             diffViews.removeValue(forKey: tabID)
+        }
+        for (tabID, pushPreviewView) in pushPreviewViews where !validTabIDs.contains(tabID) {
+            pushPreviewView.removeFromSuperview()
+            pushPreviewViews.removeValue(forKey: tabID)
         }
         for (tabID, tree) in projectTreeControllers where !validTabIDs.contains(tabID) {
             tree.view.removeFromSuperview()
@@ -379,6 +399,21 @@ final class MainAreaViewController: NSViewController {
                         preferredTerminalTabID: workspace.preferredTerminalTabID()
                     )
                     contentViewsByTabID[tab.id] = diffView
+
+                case .pushPreview:
+                    let previewView = ensurePushPreviewView(for: tab.id)
+                    let previewState = pushPreviewStates[tab.id] ?? PushPreviewViewState()
+                    let terminalTargets = workspace.terminalTabs().map {
+                        DiffTerminalTarget(tabID: $0.id, title: $0.title)
+                    }
+                    previewView.update(
+                        tabID: tab.id,
+                        workspaceRootURL: workspace.rootURL,
+                        state: previewState,
+                        availableTerminals: terminalTargets,
+                        preferredTerminalTabID: workspace.preferredTerminalTabID()
+                    )
+                    contentViewsByTabID[tab.id] = previewView
 
                 case .terminal(let session):
                     let terminalView = ensureTerminalView(for: tab.id)
@@ -571,7 +606,7 @@ final class MainAreaViewController: NSViewController {
 
     private static func isDiffKind(_ kind: MainTabKind) -> Bool {
         switch kind {
-        case .diff, .compareFiles, .commitDiff:
+        case .diff, .compareFiles, .commitDiff, .pushPreview:
             return true
         case .file, .projectTree, .terminal:
             return false
@@ -585,12 +620,20 @@ final class MainAreaViewController: NSViewController {
 
     func selectNextDiffHunk(in workspace: WorkspaceContext) {
         guard let activeTab = workspace.activeTab, Self.isDiffKind(activeTab.kind) else { return }
-        diffViews[activeTab.id]?.selectNextHunk()
+        if case .pushPreview = activeTab.kind {
+            pushPreviewViews[activeTab.id]?.selectNextHunk()
+        } else {
+            diffViews[activeTab.id]?.selectNextHunk()
+        }
     }
 
     func selectPreviousDiffHunk(in workspace: WorkspaceContext) {
         guard let activeTab = workspace.activeTab, Self.isDiffKind(activeTab.kind) else { return }
-        diffViews[activeTab.id]?.selectPreviousHunk()
+        if case .pushPreview = activeTab.kind {
+            pushPreviewViews[activeTab.id]?.selectPreviousHunk()
+        } else {
+            diffViews[activeTab.id]?.selectPreviousHunk()
+        }
     }
 
     func activeTerminalTabAndLeaf(in workspace: WorkspaceContext) -> (tabID: UUID, leafID: UUID)? {
@@ -856,6 +899,36 @@ final class MainAreaViewController: NSViewController {
         return diffView
     }
 
+    private func ensurePushPreviewView(for tabID: UUID) -> PushPreviewContentView {
+        if let existing = pushPreviewViews[tabID] {
+            return existing
+        }
+        let previewView = PushPreviewContentView()
+        previewView.onRefresh = { [weak self] in
+            self?.onPushPreviewRefresh?(tabID)
+        }
+        previewView.onPush = { [weak self] in
+            self?.onPushPreviewPush?(tabID)
+        }
+        previewView.onForcePush = { [weak self] in
+            self?.onPushPreviewForcePush?(tabID)
+        }
+        previewView.onSelectScope = { [weak self] selection in
+            self?.onPushPreviewSelectScope?(tabID, selection)
+        }
+        previewView.onSelectFile = { [weak self] path in
+            self?.onPushPreviewSelectFile?(tabID, path)
+        }
+        previewView.onOpenFileAtLine = { [weak self] url, line in
+            self?.onOpenFileAtLine?(url, line)
+        }
+        previewView.onSendReferenceToTerminal = { [weak self] reference, targetTabID in
+            self?.onSendReferenceToTerminal?(reference, targetTabID)
+        }
+        pushPreviewViews[tabID] = previewView
+        return previewView
+    }
+
     private func ensureTerminalView(for tabID: UUID) -> TerminalTabContentView {
         if let existing = terminalViews[tabID] {
             return existing
@@ -985,6 +1058,7 @@ final class MainTabGroupViewController: NSViewController {
             case diff(staged: Bool)
             case compareFiles
             case commitDiff
+            case pushPreview
             case terminal(activity: TerminalActivityState)
         }
 
@@ -1266,6 +1340,9 @@ final class MainTabGroupViewController: NSViewController {
             case .commitDiff:
                 isAgentBadge = false
                 kindTag = .commitDiff
+            case .pushPreview:
+                isAgentBadge = false
+                kindTag = .pushPreview
             case .projectTree:
                 isAgentBadge = false
                 kindTag = .projectTree
@@ -1547,7 +1624,7 @@ final class MainTabGroupViewController: NSViewController {
         switch tab.kind {
         case .file, .diff:
             return tab.fileURL
-        case .compareFiles, .commitDiff, .projectTree, .terminal:
+        case .compareFiles, .commitDiff, .pushPreview, .projectTree, .terminal:
             return nil
         }
     }
@@ -2126,6 +2203,9 @@ private final class MainTabPillView: NSControl, NSDraggingSource, PhasmThemeRefr
             kindIcon.contentTintColor = PhasmColors.accentBlue
         case .commitDiff:
             kindIcon.image = PhasmIcons.lucide("git-commit-horizontal", size: 13, fallbackSymbol: "point.topleft.down.curvedto.point.bottomright.up")
+            kindIcon.contentTintColor = PhasmColors.accentBlue
+        case .pushPreview:
+            kindIcon.image = PhasmIcons.lucide("upload", size: 13, fallbackSymbol: "arrow.up.circle")
             kindIcon.contentTintColor = PhasmColors.accentBlue
         case .terminal(let session):
             kindIcon.image = PhasmIcons.lucide("terminal", size: 13, fallbackSymbol: "terminal")

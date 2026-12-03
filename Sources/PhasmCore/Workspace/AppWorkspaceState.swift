@@ -14,6 +14,7 @@ public enum MainTabKind: Sendable, Equatable {
     case diff(staged: Bool)
     case compareFiles(left: URL, right: URL)
     case commitDiff(commitHash: String, shortHash: String, subject: String, path: String)
+    case pushPreview
     case projectTree
     case terminal(TerminalSession)
 }
@@ -66,6 +67,8 @@ public struct MainTabItem: Identifiable, Sendable, Equatable {
         case .commitDiff(_, let shortHash, _, let path):
             let name = fileURL?.lastPathComponent ?? URL(fileURLWithPath: path).lastPathComponent
             return "\(name) (\(shortHash))"
+        case .pushPreview:
+            return "Push"
         case .projectTree:
             return "Files"
         case .terminal(let session):
@@ -76,7 +79,7 @@ public struct MainTabItem: Identifiable, Sendable, Equatable {
     public var isUnmodifiedClosable: Bool {
         guard !isDirty else { return false }
         switch kind {
-        case .file, .diff, .compareFiles, .commitDiff:
+        case .file, .diff, .compareFiles, .commitDiff, .pushPreview:
             return true
         case .terminal, .projectTree:
             return false
@@ -160,7 +163,7 @@ public struct MainTabGroup: Identifiable, Sendable, Equatable {
             return false
         }
         switch tab.kind {
-        case .file, .diff, .compareFiles, .commitDiff:
+        case .file, .diff, .compareFiles, .commitDiff, .pushPreview:
             return true
         case .terminal, .projectTree:
             return false
@@ -693,6 +696,30 @@ public struct WorkspaceContext: Identifiable, Sendable {
     }
 
     @discardableResult
+    public mutating func openPushPreview(inGroup groupID: UUID? = nil) -> MainTabItem {
+        for group in mainPaneRoot.allTabGroups {
+            if let existing = group.tabs.first(where: {
+                if case .pushPreview = $0.kind { return true }
+                return false
+            }) {
+                activeGroupID = group.id
+                mainPaneRoot.selectTab(id: existing.id, in: group.id)
+                return existing
+            }
+        }
+
+        let targetGroupID = resolvedGroupID(groupID)
+        activeGroupID = targetGroupID
+        let tab = MainTabItem(
+            title: "Push",
+            fileURL: rootURL,
+            kind: .pushPreview
+        )
+        mainPaneRoot.openTab(tab, in: targetGroupID, tabLimit: tabLimit)
+        return tab
+    }
+
+    @discardableResult
     public mutating func swapCompareFiles(tabID: UUID) -> MainTabItem? {
         var updatedTab: MainTabItem?
         let didUpdate = mainPaneRoot.updateTab(id: tabID) { item in
@@ -1075,7 +1102,7 @@ public struct WorkspaceContext: Identifiable, Sendable {
                             item.title = remapped.lastPathComponent
                         case .diff:
                             item.title = "\(remapped.lastPathComponent) (Diff)"
-                        case .compareFiles, .commitDiff, .projectTree, .terminal:
+                        case .compareFiles, .commitDiff, .pushPreview, .projectTree, .terminal:
                             break
                         }
                     }
@@ -1100,7 +1127,7 @@ public struct WorkspaceContext: Identifiable, Sendable {
                         resolvedPathCache[remappedRight] = remappedRight.resolvingSymlinksInPath().path
                     }
                     updatedTabIDs.append(tab.id)
-                case .commitDiff, .projectTree, .terminal:
+                case .commitDiff, .pushPreview, .projectTree, .terminal:
                     continue
                 }
             }
@@ -1139,7 +1166,7 @@ public struct WorkspaceContext: Identifiable, Sendable {
                         || Self.matchesAnyPath(resolvedPath(for: right), targetPaths: targetPaths) {
                         tabsToClose.append((group.id, tab.id))
                     }
-                case .commitDiff, .projectTree, .terminal:
+                case .commitDiff, .pushPreview, .projectTree, .terminal:
                     continue
                 }
             }

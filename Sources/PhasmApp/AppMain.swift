@@ -2079,6 +2079,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     private var configLoadGenerations: [UUID: UInt64] = [:]
     private var configs: [UUID: PhasmConfig] = [:]
     private var diffCache: [UUID: CachedDiffEntry] = [:]
+    private var pushPreviewStates: [UUID: PushPreviewViewState] = [:]
+    private var pushPreviewLoadGenerations: [UUID: UInt64] = [:]
+    private var pushPreviewCommitFilesGenerations: [String: UInt64] = [:]
+    private var pushPreviewDiffGenerations: [String: UInt64] = [:]
     private var formattingTabIDs: Set<UUID> = []
     private var pendingSaveTabIDs: Set<UUID> = []
     private var temporaryHookSettingsURLs: [URL] = []
@@ -3266,7 +3270,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             switch activeTab.kind {
             case .file, .diff, .commitDiff:
                 return true
-            case .compareFiles, .projectTree, .terminal:
+            case .compareFiles, .pushPreview, .projectTree, .terminal:
                 return false
             }
         }
@@ -4196,7 +4200,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         switch sourceTab.kind {
         case .file, .diff:
             break
-        case .compareFiles, .commitDiff, .projectTree, .terminal:
+        case .compareFiles, .commitDiff, .pushPreview, .projectTree, .terminal:
             return
         }
 
@@ -4806,6 +4810,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 switch tab.kind {
                 case .diff, .compareFiles, .commitDiff:
                     self.loadDiff(for: tab, in: wsID)
+                case .pushPreview:
+                    if self.pushPreviewStates[tab.id] == nil {
+                        self.loadPushPreview(for: tab.id, in: wsID)
+                    }
                 case .terminal:
                     self.mainAreaController.focusActiveTerminal(in: self.appState.activeWorkspace!)
                 case .file, .projectTree:
@@ -5007,6 +5015,22 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         mainAreaController.onShowFileHistory = { [weak self] fileURL in
             self?.showGitHistoryForFile(fileURL)
         }
+        mainAreaController.onPushPreviewRefresh = { [weak self] tabID in
+            guard let self, let info = self.workspaceInfo(forTabID: tabID) else { return }
+            self.loadPushPreview(for: tabID, in: info.workspace.id)
+        }
+        mainAreaController.onPushPreviewPush = { [weak self] tabID in
+            self?.performGitPush(forceWithLease: false, previewTabID: tabID)
+        }
+        mainAreaController.onPushPreviewForcePush = { [weak self] tabID in
+            self?.performGitPush(forceWithLease: true, previewTabID: tabID)
+        }
+        mainAreaController.onPushPreviewSelectScope = { [weak self] tabID, selection in
+            self?.selectPushPreviewScope(tabID: tabID, selection: selection)
+        }
+        mainAreaController.onPushPreviewSelectFile = { [weak self] tabID, path in
+            self?.selectPushPreviewFile(tabID: tabID, path: path)
+        }
 
         mainAreaController.onTerminalTitleChanged = { [weak self] tabID, title in
             self?.updateTerminalTitle(tabID: tabID, title: title)
@@ -5178,12 +5202,13 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                         return
                     }
                 }
-            case .diff, .compareFiles, .commitDiff, .projectTree:
+            case .diff, .compareFiles, .commitDiff, .pushPreview, .projectTree:
                 break
             }
         }
         diffCache.removeValue(forKey: tabID)
         diffLoadGenerations.removeValue(forKey: tabID)
+        cleanupPushPreviewState(for: tabID)
         gitGutterGenerations.removeValue(forKey: tabID)
         pendingSaveTabIDs.remove(tabID)
         appState.updateActiveWorkspace { context in
@@ -5233,7 +5258,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 if let fileURL = tab.fileURL, !ScratchFileStore.isScratchFile(fileURL), tab.isDirty {
                     dirtyNonScratchTabs.append((workspace.id, tab.id, fileURL, tab.title))
                 }
-            case .diff, .compareFiles, .commitDiff, .projectTree:
+            case .diff, .compareFiles, .commitDiff, .pushPreview, .projectTree:
                 break
             }
         }
@@ -5299,6 +5324,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             }
             diffCache.removeValue(forKey: tab.id)
             diffLoadGenerations.removeValue(forKey: tab.id)
+            cleanupPushPreviewState(for: tab.id)
             gitGutterGenerations.removeValue(forKey: tab.id)
             pendingSaveTabIDs.remove(tab.id)
         }
@@ -5531,30 +5557,368 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     }
 
     func gitPush() {
-        runGitMutation(failureTitle: "Push Failed", isRemote: true) { repoURL, service in
-            try await service.push(in: repoURL)
+        guard let workspace = appState.activeWorkspace,
+              gitStatuses[workspace.id] != nil
+        else { return }
+        var openedTab: MainTabItem?
+        appState.updateActiveWorkspace { context in
+            openedTab = context.openPushPreview()
         }
+        guard let tab = openedTab else { return }
+        loadPushPreview(for: tab.id, in: workspace.id)
     }
 
     func gitForcePush() {
-        guard let workspace = appState.activeWorkspace,
+        performGitPush(forceWithLease: true, previewTabID: nil)
+    }
+
+    private func performGitPush(forceWithLease: Bool, previewTabID: UUID?) {
+        let targetWorkspace: WorkspaceContext?
+        if let previewTabID {
+            targetWorkspace = workspaceInfo(forTabID: previewTabID)?.workspace
+        } else {
+            targetWorkspace = appState.activeWorkspace
+        }
+        guard let workspace = targetWorkspace,
               let status = gitStatuses[workspace.id],
               !busyGitRemoteWorkspaces.contains(workspace.id)
         else { return }
 
-        let branchText = status.branch.head.map { "branch \"\($0)\"" } ?? "the current branch"
-        let alert = NSAlert()
-        alert.alertStyle = .warning
-        alert.messageText = "Force push \(branchText)?"
-        alert.informativeText = "Running git push --force-with-lease will rewrite remote history if no new upstream commits were pushed."
-        let forceButton = alert.addButton(withTitle: "Force Push")
-        forceButton.hasDestructiveAction = true
-        alert.addButton(withTitle: "Cancel").keyEquivalent = "\u{1b}"
-        alert.hideAppIcon()
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        if forceWithLease {
+            let branchText = status.branch.head.map { "branch \"\($0)\"" } ?? "the current branch"
+            let alert = NSAlert()
+            alert.alertStyle = .warning
+            alert.messageText = "Force push \(branchText)?"
+            alert.informativeText = "Running git push --force-with-lease will rewrite remote history if no new upstream commits were pushed."
+            let forceButton = alert.addButton(withTitle: "Force Push")
+            forceButton.hasDestructiveAction = true
+            alert.addButton(withTitle: "Cancel").keyEquivalent = "\u{1b}"
+            alert.hideAppIcon()
+            guard alert.runModal() == .alertFirstButtonReturn else { return }
+        }
 
-        runGitMutation(failureTitle: "Force Push Failed", isRemote: true) { repoURL, service in
-            try await service.push(in: repoURL, forceWithLease: true)
+        let wsID = workspace.id
+        let rootURL = workspace.rootURL
+        let service = gitService
+        busyGitRemoteWorkspaces.insert(wsID)
+        if let previewTabID {
+            pushPreviewStates[previewTabID]?.isPushing = true
+        }
+        syncUI()
+
+        Task { [weak self] in
+            let pushError: Error? = await Task.detached(priority: .userInitiated) {
+                do {
+                    try await service.push(in: rootURL, forceWithLease: forceWithLease)
+                    return nil
+                } catch {
+                    return error
+                }
+            }.value
+
+            guard let self else { return }
+            self.busyGitRemoteWorkspaces.remove(wsID)
+            if let pushError {
+                if let previewTabID {
+                    self.pushPreviewStates[previewTabID]?.isPushing = false
+                }
+                self.syncUI()
+                self.showGitErrorAlert(
+                    title: forceWithLease ? "Force Push Failed" : "Push Failed",
+                    message: pushError.localizedDescription
+                )
+                return
+            }
+
+            if let previewTabID,
+               let wsIndex = self.appState.workspaces.firstIndex(where: { $0.id == wsID }) {
+                self.cleanupPushPreviewState(for: previewTabID)
+                let owningGroupID = self.appState.workspaces[wsIndex].mainPaneRoot.allTabGroups
+                    .first(where: { $0.tabs.contains(where: { $0.id == previewTabID }) })?.id
+                _ = self.appState.workspaces[wsIndex].closeTab(id: previewTabID, inGroup: owningGroupID)
+            }
+
+            if let ws = self.appState.workspaces.first(where: { $0.id == wsID }) {
+                self.mainAreaController.refreshProjectTrees(in: ws)
+                self.refreshOpenDiffTabs(in: ws)
+                self.reloadCleanOpenFiles(in: ws)
+            }
+            self.refreshGitState(for: wsID)
+            self.syncUI()
+        }
+    }
+
+    private func workspaceInfo(forTabID tabID: UUID) -> (workspace: WorkspaceContext, tab: MainTabItem)? {
+        for workspace in appState.workspaces {
+            if let tab = workspace.mainPaneRoot.tab(withID: tabID) {
+                return (workspace, tab)
+            }
+        }
+        return nil
+    }
+
+    private func cleanupPushPreviewState(for tabID: UUID) {
+        pushPreviewStates.removeValue(forKey: tabID)
+        pushPreviewLoadGenerations.removeValue(forKey: tabID)
+        let prefix = "\(tabID.uuidString):"
+        for key in pushPreviewCommitFilesGenerations.keys where key.hasPrefix(prefix) {
+            pushPreviewCommitFilesGenerations.removeValue(forKey: key)
+        }
+        for key in pushPreviewDiffGenerations.keys where key.hasPrefix(prefix) {
+            pushPreviewDiffGenerations.removeValue(forKey: key)
+        }
+    }
+
+    private func loadPushPreview(for tabID: UUID, in workspaceID: UUID) {
+        guard let workspace = appState.workspaces.first(where: { $0.id == workspaceID }) else { return }
+        let generation = (pushPreviewLoadGenerations[tabID] ?? 0) &+ 1
+        pushPreviewLoadGenerations[tabID] = generation
+
+        var nextState = PushPreviewViewState()
+        nextState.isLoading = true
+        nextState.isPushing = pushPreviewStates[tabID]?.isPushing ?? false
+        pushPreviewStates[tabID] = nextState
+        syncUI()
+
+        let rootURL = workspace.rootURL
+        let service = gitService
+
+        Task { [weak self] in
+            let result: Result<GitPushPreview, Error> = await Task.detached(priority: .userInitiated) {
+                do {
+                    return .success(try await service.pushPreview(in: rootURL))
+                } catch {
+                    return .failure(error)
+                }
+            }.value
+
+            guard let self,
+                  self.pushPreviewLoadGenerations[tabID] == generation,
+                  self.appState.workspaces.first(where: { $0.id == workspaceID })?.mainPaneRoot.tab(withID: tabID) != nil
+            else { return }
+
+            switch result {
+            case .success(let preview):
+                var state = PushPreviewViewState()
+                state.isLoading = false
+                state.isPushing = self.busyGitRemoteWorkspaces.contains(workspaceID)
+                state.preview = preview
+
+                if preview.commits.count == 1, let onlyCommit = preview.commits.first {
+                    state.selection = .commit(hash: onlyCommit.hash)
+                    state.selectedFilePath = nil
+                    self.pushPreviewStates[tabID] = state
+                    self.syncUI()
+                    self.loadPushPreviewCommitFiles(
+                        tabID: tabID,
+                        workspaceID: workspaceID,
+                        commitHash: onlyCommit.hash
+                    )
+                } else {
+                    state.selection = .allCommits
+                    state.selectedFilePath = preview.aggregateFiles.first?.path
+                    self.pushPreviewStates[tabID] = state
+                    self.syncUI()
+                    if let firstPath = preview.aggregateFiles.first?.path {
+                        self.loadPushPreviewFileDiff(
+                            tabID: tabID,
+                            workspaceID: workspaceID,
+                            selection: .allCommits,
+                            path: firstPath,
+                            baseRef: preview.baseRef
+                        )
+                    }
+                }
+            case .failure(let error):
+                var state = PushPreviewViewState()
+                state.isLoading = false
+                state.isPushing = self.busyGitRemoteWorkspaces.contains(workspaceID)
+                state.errorMessage = error.localizedDescription
+                self.pushPreviewStates[tabID] = state
+                self.syncUI()
+            }
+        }
+    }
+
+    private func selectPushPreviewScope(tabID: UUID, selection: PushPreviewSelection) {
+        guard let info = workspaceInfo(forTabID: tabID),
+              var state = pushPreviewStates[tabID],
+              let preview = state.preview
+        else { return }
+
+        guard state.selection != selection else { return }
+        state.selection = selection
+
+        switch selection {
+        case .allCommits:
+            let firstPath = preview.aggregateFiles.first?.path
+            state.selectedFilePath = firstPath
+            pushPreviewStates[tabID] = state
+            syncUI()
+            if let firstPath, state.diffCache[selection.diffCacheKey(for: firstPath)] == nil {
+                loadPushPreviewFileDiff(
+                    tabID: tabID,
+                    workspaceID: info.workspace.id,
+                    selection: selection,
+                    path: firstPath,
+                    baseRef: preview.baseRef
+                )
+            }
+        case .commit(let hash):
+            if let cachedFiles = state.commitFilesByHash[hash] {
+                let firstPath = cachedFiles.first?.path
+                state.selectedFilePath = firstPath
+                pushPreviewStates[tabID] = state
+                syncUI()
+                if let firstPath, state.diffCache[selection.diffCacheKey(for: firstPath)] == nil {
+                    loadPushPreviewFileDiff(
+                        tabID: tabID,
+                        workspaceID: info.workspace.id,
+                        selection: selection,
+                        path: firstPath,
+                        baseRef: preview.baseRef
+                    )
+                }
+            } else {
+                state.selectedFilePath = nil
+                pushPreviewStates[tabID] = state
+                syncUI()
+                loadPushPreviewCommitFiles(
+                    tabID: tabID,
+                    workspaceID: info.workspace.id,
+                    commitHash: hash
+                )
+            }
+        }
+    }
+
+    private func selectPushPreviewFile(tabID: UUID, path: String) {
+        guard let info = workspaceInfo(forTabID: tabID),
+              var state = pushPreviewStates[tabID],
+              let preview = state.preview
+        else { return }
+
+        state.selectedFilePath = path
+        let selection = state.selection
+        let cacheKey = selection.diffCacheKey(for: path)
+        pushPreviewStates[tabID] = state
+        syncUI()
+
+        if state.diffCache[cacheKey] == nil {
+            loadPushPreviewFileDiff(
+                tabID: tabID,
+                workspaceID: info.workspace.id,
+                selection: selection,
+                path: path,
+                baseRef: preview.baseRef
+            )
+        }
+    }
+
+    private func loadPushPreviewCommitFiles(
+        tabID: UUID,
+        workspaceID: UUID,
+        commitHash: String
+    ) {
+        guard let workspace = appState.workspaces.first(where: { $0.id == workspaceID }),
+              var state = pushPreviewStates[tabID]
+        else { return }
+
+        let key = "\(tabID.uuidString):\(commitHash)"
+        let generation = (pushPreviewCommitFilesGenerations[key] ?? 0) &+ 1
+        pushPreviewCommitFilesGenerations[key] = generation
+        state.loadingCommitFilesHashes.insert(commitHash)
+        pushPreviewStates[tabID] = state
+        syncUI()
+
+        let rootURL = workspace.rootURL
+        let service = gitService
+
+        Task { [weak self] in
+            let files: [GitCommitFileChange] = await Task.detached(priority: .userInitiated) {
+                (try? await service.commitFiles(in: rootURL, hash: commitHash)) ?? []
+            }.value
+
+            guard let self,
+                  self.pushPreviewCommitFilesGenerations[key] == generation,
+                  var current = self.pushPreviewStates[tabID]
+            else { return }
+
+            current.loadingCommitFilesHashes.remove(commitHash)
+            current.commitFilesByHash[commitHash] = files
+            var pathToLoad: String?
+            if current.selection == .commit(hash: commitHash), current.selectedFilePath == nil {
+                pathToLoad = files.first?.path
+                current.selectedFilePath = pathToLoad
+            }
+            let baseRef = current.preview?.baseRef
+            self.pushPreviewStates[tabID] = current
+            self.syncUI()
+
+            if let pathToLoad {
+                self.loadPushPreviewFileDiff(
+                    tabID: tabID,
+                    workspaceID: workspaceID,
+                    selection: .commit(hash: commitHash),
+                    path: pathToLoad,
+                    baseRef: baseRef
+                )
+            }
+        }
+    }
+
+    private func loadPushPreviewFileDiff(
+        tabID: UUID,
+        workspaceID: UUID,
+        selection: PushPreviewSelection,
+        path: String,
+        baseRef: String?
+    ) {
+        guard let workspace = appState.workspaces.first(where: { $0.id == workspaceID }) else { return }
+        let cacheKey = selection.diffCacheKey(for: path)
+        let genKey = "\(tabID.uuidString):\(cacheKey)"
+        let generation = (pushPreviewDiffGenerations[genKey] ?? 0) &+ 1
+        pushPreviewDiffGenerations[genKey] = generation
+
+        let rootURL = workspace.rootURL
+        let service = gitService
+
+        Task { [weak self] in
+            let entry: CachedDiffEntry = await Task.detached(priority: .userInitiated) {
+                do {
+                    let rawDiff: String
+                    switch selection {
+                    case .allCommits:
+                        rawDiff = try await service.rangeFileDiff(
+                            in: rootURL,
+                            baseRef: baseRef,
+                            path: path
+                        )
+                    case .commit(let hash):
+                        rawDiff = try await service.commitFileDiff(
+                            in: rootURL,
+                            hash: hash,
+                            path: path
+                        )
+                    }
+                    let parsed = GitDiffParser.parseSingle(rawDiff)
+                    return CachedDiffEntry(diff: parsed)
+                } catch {
+                    return CachedDiffEntry(
+                        diff: nil,
+                        errorMessage: "Unable to load diff: \(error.localizedDescription)"
+                    )
+                }
+            }.value
+
+            guard let self,
+                  self.pushPreviewDiffGenerations[genKey] == generation,
+                  var current = self.pushPreviewStates[tabID]
+            else { return }
+
+            current.diffCache[cacheKey] = entry
+            self.pushPreviewStates[tabID] = current
+            self.syncUI()
         }
     }
 
@@ -5935,7 +6299,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 switch tab.kind {
                 case .diff, .compareFiles:
                     loadDiff(for: tab, in: workspace.id)
-                case .commitDiff, .file, .projectTree, .terminal:
+                case .commitDiff, .pushPreview, .file, .projectTree, .terminal:
                     break
                 }
             }
@@ -6170,7 +6534,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 self.syncUI()
             }
 
-        case .file, .projectTree, .terminal:
+        case .pushPreview, .file, .projectTree, .terminal:
             return
         }
     }
@@ -6543,6 +6907,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             agents: activeConfig.agents,
             gitStatuses: gitStatuses,
             diffCache: diffCache,
+            pushPreviewStates: pushPreviewStates,
             terminalEnvProvider: { [weak self] workspace, session in
                 self?.terminalControlEnvironment(for: workspace, session: session) ?? [:]
             },

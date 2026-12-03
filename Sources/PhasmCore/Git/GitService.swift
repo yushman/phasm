@@ -241,6 +241,133 @@ public actor GitService {
         _ = try await runGit(args, in: repoURL, logOutput: true)
     }
 
+    public func pushPreview(in repoURL: URL) async throws -> GitPushPreview {
+        let branchResult = try await runGit(["rev-parse", "--abbrev-ref", "HEAD"], in: repoURL)
+        let branch = branchResult.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !branch.isEmpty, branch != "HEAD" else {
+            throw GitServiceError.invalidOutput("Cannot push from a detached HEAD.")
+        }
+
+        if let upstreamResult = try? await runGit(["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"], in: repoURL) {
+            let upstream = upstreamResult.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !upstream.isEmpty {
+                let remote: String
+                let remoteBranch: String
+                if let slashIndex = upstream.firstIndex(of: "/") {
+                    remote = String(upstream[..<slashIndex])
+                    remoteBranch = String(upstream[upstream.index(after: slashIndex)...])
+                } else {
+                    remote = upstream
+                    remoteBranch = branch
+                }
+
+                let logResult = try await runGit(
+                    ["log", "--format=\(GitHistoryParser.logFormat)", "\(upstream)..HEAD"],
+                    in: repoURL
+                )
+                let commits = GitHistoryParser.parseLog(logResult.stdout)
+
+                let aggregateFiles: [GitCommitFileChange]
+                if commits.isEmpty {
+                    aggregateFiles = []
+                } else {
+                    let diffResult = try await runGit(
+                        ["diff", "--name-status", "\(upstream)..HEAD"],
+                        in: repoURL
+                    )
+                    aggregateFiles = GitHistoryParser.parseCommitFiles(diffResult.stdout)
+                }
+
+                return GitPushPreview(
+                    branch: branch,
+                    remote: remote,
+                    remoteBranch: remoteBranch,
+                    hasUpstream: true,
+                    baseRef: upstream,
+                    commits: commits,
+                    aggregateFiles: aggregateFiles
+                )
+            }
+        }
+
+        let remoteResult = try await runGit(["remote"], in: repoURL)
+        let remotes = remoteResult.stdout
+            .split(whereSeparator: \.isNewline)
+            .map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        guard let remote = remotes.contains("origin") ? "origin" : remotes.first else {
+            throw GitServiceError.invalidOutput("No Git remote is configured for this repository.")
+        }
+
+        let logResult = try await runGit(
+            ["log", "--format=\(GitHistoryParser.logFormat)", "HEAD", "--not", "--remotes"],
+            in: repoURL
+        )
+        let commits = GitHistoryParser.parseLog(logResult.stdout)
+
+        let baseRef: String?
+        let aggregateFiles: [GitCommitFileChange]
+        if commits.isEmpty {
+            baseRef = nil
+            aggregateFiles = []
+        } else if let parentBase = commits.last?.parentHashes.first {
+            baseRef = parentBase
+            let diffResult = try await runGit(
+                ["diff", "--name-status", "\(parentBase)..HEAD"],
+                in: repoURL
+            )
+            aggregateFiles = GitHistoryParser.parseCommitFiles(diffResult.stdout)
+        } else {
+            baseRef = nil
+            let emptyTree = try await emptyTreeHash(in: repoURL)
+            let diffResult = try await runGit(
+                ["diff", "--name-status", emptyTree, "HEAD"],
+                in: repoURL
+            )
+            aggregateFiles = GitHistoryParser.parseCommitFiles(diffResult.stdout)
+        }
+
+        return GitPushPreview(
+            branch: branch,
+            remote: remote,
+            remoteBranch: branch,
+            hasUpstream: false,
+            baseRef: baseRef,
+            commits: commits,
+            aggregateFiles: aggregateFiles
+        )
+    }
+
+    public func rangeFileDiff(in repoURL: URL, baseRef: String?, path: String) async throws -> String {
+        if let baseRef {
+            let trimmed = baseRef.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, !trimmed.hasPrefix("-") else {
+                throw GitServiceError.invalidOutput("Invalid base ref: \(baseRef)")
+            }
+            let result = try await runGit(
+                ["diff", "--no-color", "\(trimmed)..HEAD", "--", path],
+                in: repoURL
+            )
+            return result.stdout
+        }
+
+        let emptyTree = try await emptyTreeHash(in: repoURL)
+        let result = try await runGit(
+            ["diff", "--no-color", emptyTree, "HEAD", "--", path],
+            in: repoURL
+        )
+        return result.stdout
+    }
+
+    private func emptyTreeHash(in repoURL: URL) async throws -> String {
+        let result = try await runGit(["hash-object", "-t", "tree", "/dev/null"], in: repoURL)
+        let hash = result.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !hash.isEmpty else {
+            throw GitServiceError.invalidOutput("Unable to resolve empty Git tree hash.")
+        }
+        return hash
+    }
+
     public func applyPatch(
         in repoURL: URL,
         patch: String,
