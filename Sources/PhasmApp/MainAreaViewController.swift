@@ -1146,10 +1146,8 @@ final class MainTabGroupViewController: NSViewController {
         tabsScrollView.drawsBackground = false
         tabsScrollView.automaticallyAdjustsContentInsets = false
         tabsScrollView.contentInsets = NSEdgeInsets()
-        tabsScrollView.hasHorizontalScroller = true
+        tabsScrollView.hasHorizontalScroller = false
         tabsScrollView.hasVerticalScroller = false
-        tabsScrollView.scrollerStyle = .overlay
-        tabsScrollView.autohidesScrollers = true
         tabsScrollView.horizontalScrollElasticity = .allowed
         tabsScrollView.verticalScrollElasticity = .none
         tabsScrollView.translatesAutoresizingMaskIntoConstraints = false
@@ -1788,7 +1786,7 @@ private final class TabBarScrollView: NSScrollView {
         guard let hit = super.hitTest(point) else { return nil }
         var cursor: NSView? = hit
         while let current = cursor {
-            if current is MainTabPillView || current is NSScroller {
+            if current is MainTabPillView {
                 return hit
             }
             if current === self {
