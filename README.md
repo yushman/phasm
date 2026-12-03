@@ -52,7 +52,7 @@ Native hooks for **Claude Code**, **Codex**, and **Antigravity**, plus a built-i
 
 ### Built-in Git, Inline Review & 45+ Formats
 
-Inspect syntax-highlighted unified and side-by-side diffs, compare any two files from the project tree, stage or revert individual hunks, stash changes, switch branches, and fetch/pull/push from the Git sidebar (`⌘9`). Click any diff line to write an inline review comment and dispatch it straight to an active agent terminal with exact file and line context. Powered by TextMate (`ShikiCore`) grammars with filename and shebang auto-detection.
+Inspect syntax-highlighted unified and side-by-side diffs, compare any two files from the project tree, stage or revert individual hunks, stash changes, switch branches, and fetch/pull/push (with a pre-push diff preview tab) from the Git sidebar (`⌘9`). Click any diff line to write an inline review comment and dispatch it straight to an active agent terminal with exact file and line context. Powered by TextMate (`ShikiCore`) grammars with filename and shebang auto-detection.
 
 <p align="center">
   <img src="Sources/PhasmApp/Resources/Onboarding/git-inline-review.png" alt="Git & Inline Code Review">
@@ -141,7 +141,7 @@ Downloads the latest release, verifies its SHA-256 checksum, and installs `Phasm
 
 ### Manual Download
 
-1. Download `Phasm-0.4.16-arm64.zip` from [GitHub Releases](../../releases).
+1. Download `Phasm-0.4.17-arm64.zip` from [GitHub Releases](../../releases).
 2. Unzip and drag `Phasm.app` into `/Applications`.
 3. Release builds are ad-hoc signed. If macOS Gatekeeper blocks the app on first launch, clear quarantine:
 

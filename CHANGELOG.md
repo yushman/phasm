@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.4.17] - 2026-12-03
+
+### Added
+- Pre-push diff preview tab (**Push Preview**) opened from all Push entry points (sidebar Push button, **Git → Push**, Command Palette) — shows target branch (`branch → remote/branch`), unpushed commits (`All Commits` aggregate + per-commit view), changed files list with status badges, embedded read-only diff viewer, and **Push** / **Force Push…** (`--force-with-lease`) actions.
+
+### Fixed
+- Removed horizontal scrollbar from the tab bar while preserving mouse wheel and trackpad scrolling.
+
 ## [0.4.16] - 2026-12-03
 
 ### Added
