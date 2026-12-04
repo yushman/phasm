@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.4.21] - 2026-12-05
+
+### Added
+- Monochrome agent icons (**Claude Code**, **Codex**, **Antigravity**, **OpenCode**) in the **Workspaces** sidebar and terminal tabs whenever a known agent is detected in a terminal session.
+
+### Changed
+- Updated onboarding, landing page, and README screenshots.
+
 ## [0.4.20] - 2026-12-04
 
 ### Added
