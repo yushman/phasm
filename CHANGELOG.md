@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.4.19] - 2026-12-04
+
+### Changed
+- Replaced the numeric **Git Changes** rail badge with a rounded corner indicator on the button (with the exact changed-file count shown in the tooltip).
+
+### Fixed
+- Download in-app update assets via the GitHub Releases Asset API (`Accept: application/octet-stream`) with automatic fallback to `browser_download_url` to avoid intermittent `HTTP 403` errors from GitHub's web edge.
+
 ## [0.4.18] - 2026-12-04
 
 ### Added
