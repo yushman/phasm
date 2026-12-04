@@ -200,8 +200,8 @@ final class ToolRailView: NSView {
             gitSectionDivider.widthAnchor.constraint(equalToConstant: 20),
             sectionDivider.widthAnchor.constraint(equalToConstant: 20),
 
-            gitChangesBadge.topAnchor.constraint(equalTo: gitChangesButton.topAnchor, constant: -2),
-            gitChangesBadge.trailingAnchor.constraint(equalTo: gitChangesButton.trailingAnchor, constant: 3),
+            gitChangesBadge.topAnchor.constraint(equalTo: gitChangesButton.topAnchor),
+            gitChangesBadge.trailingAnchor.constraint(equalTo: gitChangesButton.trailingAnchor),
 
             stack.topAnchor.constraint(equalTo: topAnchor, constant: PhasmDesign.titlebarHeight + 6),
             stack.centerXAnchor.constraint(equalTo: centerXAnchor),
@@ -252,7 +252,10 @@ final class ToolRailView: NSView {
         gitBranchesButton.isActiveState = isGitVisible && activeGitTab == .branches
         gitChangesButton.isActiveState = isGitVisible && activeGitTab == .changes
         gitHistoryButton.isActiveState = isGitVisible && activeGitTab == .history
-        gitChangesBadge.update(text: GitPanelFormatting.badgeText(for: gitChangesCount))
+        gitChangesBadge.update(isVisible: gitChangesCount > 0)
+        gitChangesButton.toolTip = gitChangesCount > 0
+            ? "Git Changes (\(gitChangesCount)) (Cmd+9)"
+            : "Git Changes (Cmd+9)"
 
         projectButton.isActiveState = isProjectTreeActive
         searchButton.isActiveState = false
@@ -351,31 +354,17 @@ final class ToolRailView: NSView {
 
 @MainActor
 private final class RailBadgeView: NSView {
-    private let label = NSTextField(labelWithString: "")
+    override var isFlipped: Bool { true }
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
-        wantsLayer = true
-        layer?.cornerRadius = 6.5
         translatesAutoresizingMaskIntoConstraints = false
         isHidden = true
 
-        label.font = .monospacedDigitSystemFont(ofSize: 9, weight: .semibold)
-        label.textColor = .white
-        label.alignment = .center
-        label.lineBreakMode = .byClipping
-        label.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(label)
-
         NSLayoutConstraint.activate([
-            heightAnchor.constraint(equalToConstant: 13),
-            widthAnchor.constraint(greaterThanOrEqualToConstant: 13),
-            label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 3.5),
-            label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -3.5),
-            label.centerYAnchor.constraint(equalTo: centerYAnchor),
+            widthAnchor.constraint(equalToConstant: 8),
+            heightAnchor.constraint(equalToConstant: 8),
         ])
-
-        applyAppearance()
     }
 
     @available(*, unavailable)
@@ -387,26 +376,35 @@ private final class RailBadgeView: NSView {
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
-        applyAppearance()
+        needsDisplay = true
     }
 
-    func update(text: String?) {
-        if let text, !text.isEmpty {
-            label.stringValue = text
-            isHidden = false
-        } else {
-            label.stringValue = ""
-            isHidden = true
-        }
+    override func draw(_ dirtyRect: NSRect) {
+        let w = bounds.width
+        let h = bounds.height
+        guard w > 0, h > 0 else { return }
+
+        let outerR = min(PhasmRadius.s, min(w, h))
+        let innerR = min(5.5, min(w, h))
+        let path = NSBezierPath()
+        path.move(to: NSPoint(x: 0, y: 0))
+        path.line(to: NSPoint(x: w - outerR, y: 0))
+        path.appendArc(from: NSPoint(x: w, y: 0), to: NSPoint(x: w, y: outerR), radius: outerR)
+        path.line(to: NSPoint(x: w, y: h))
+        path.line(to: NSPoint(x: innerR, y: h))
+        path.appendArc(from: NSPoint(x: 0, y: h), to: NSPoint(x: 0, y: h - innerR), radius: innerR)
+        path.close()
+
+        PhasmColors.accentBlue.setFill()
+        path.fill()
+    }
+
+    func update(isVisible: Bool) {
+        isHidden = !isVisible
     }
 
     func refreshTheme() {
-        applyAppearance()
-    }
-
-    private func applyAppearance() {
-        layer?.backgroundColor = PhasmColors.accentBlue.resolvedCGColor(in: self)
-        label.textColor = .white
+        needsDisplay = true
     }
 }
 
