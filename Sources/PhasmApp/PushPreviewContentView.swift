@@ -48,6 +48,10 @@ struct PushPreviewViewState: Equatable {
         return !preview.hasUpstream || !preview.commits.isEmpty
     }
 
+    var canForcePush: Bool {
+        !isLoading && !isPushing && preview != nil
+    }
+
     static func == (lhs: PushPreviewViewState, rhs: PushPreviewViewState) -> Bool {
         lhs.isLoading == rhs.isLoading
             && lhs.isPushing == rhs.isPushing
@@ -690,7 +694,7 @@ final class PushPreviewContentView: NSView, PhasmThemeRefreshable {
         }
 
         refreshButton.isEnabled = !state.isLoading && !state.isPushing
-        forcePushButton.isEnabled = state.canPush
+        forcePushButton.isEnabled = state.canForcePush
         pushButton.isEnabled = state.canPush
         pushButton.title = state.isPushing ? "Pushing…" : "Push"
         pushButton.refreshTheme()

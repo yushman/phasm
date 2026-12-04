@@ -4,7 +4,7 @@
 
 **Phasm** is a lightweight, open-source, macOS-first **AIDE (Agentic Integrated Development Environment)** licensed under **MIT / Apache-2.0**.
 
-It is designed around **CLI AI agents** (e.g., Claude Code, Codex CLI, Antigravity, custom agent runners) while preserving **JetBrains IDEA-like ergonomics** for fast file navigation, diff review, and Git operations—without the memory overhead or startup latency of heavy LSP indexing.
+It is designed around **CLI AI agents** (e.g., Claude Code, Codex CLI, Antigravity, OpenCode, custom agent runners) while preserving **JetBrains IDEA-like ergonomics** for fast file navigation, diff review, and Git operations—without the memory overhead or startup latency of heavy LSP indexing.
 
 Core principles:
 - **Terminal-first, editor-assisted**: CLI agents live in first-class GPU-accelerated terminal sessions (`libghostty`); the editor and diff views react instantaneously to agent edits.
@@ -53,15 +53,16 @@ Because external package fetches and `GhosttyKit.xcframework` builds require net
 ```
 
 1. **ToolRail**:
-   - Far-left icon strip providing instant toggles and focus jumps to `Workspace Sidebar` sections (**Workspaces** `Cmd+2` / `Opt+F12` and—separated by a hairline divider—three Git view buttons: **Branches**, **Changes** with changed-file badge, and **History**), followed by a divider and tool actions (`+` Add menu to open a workspace, launch a terminal / configured `AgentPreset`, or create a file/scratch, **Project Files** `Cmd+1`, and **Find in Files** `Cmd+Shift+F`).
+   - Far-left icon strip providing instant toggles and focus jumps to `Workspace Sidebar` sections (**Workspaces** `Cmd+2` / `Opt+F12` and—separated by a hairline divider—three Git view buttons: **Branches**, **Changes** with a corner indicator dot when working-tree changes exist, and **History**), followed by a divider and tool actions (`+` Add menu to open a workspace, launch a terminal / configured `AgentPreset`, or create a file/scratch, **Project Files** `Cmd+1`, and **Find in Files** `Cmd+Shift+F`).
 2. **Collapsible `Workspace Sidebar`**:
    - **Header & Relocated `panel-left` Toggle**: Displays the active project title on the left and `openProjectButton` (`⋮`) plus the `panel-left` `sidebarToggleButton` at the trailing edge. When the sidebar is collapsed, the `panel-left` toggle moves to the main-area titlebar at `PhasmDesign.collapsedTabsLeadingInset` (immediately right of the macOS traffic lights, before the `MainTabGroupViewController` tabs or in `MainAreaViewController.emptyHeaderBar` when no workspaces are open).
    - **`Workspaces` (`WorkspaceSidebarBuilder`)**: Multi-workspace list showing all open project roots with each workspace's running `.terminal` tabs indented directly underneath (live activity, last command duration, exit status, and optional subdirectory suffix when `cwd` differs from the workspace root; subagents remain collapsible under each terminal). Clicking a terminal row switches to that workspace and focuses the corresponding terminal tab.
-   - **`Git` (`GitPanelContainerView`)**: Unified single-row header (`"Git"` title on the left, right-aligned clickable branch pill anchored next to the `⋯` repository actions menu with a `>=` leading constraint from `"Git"`) and three rail-switched views scoped to the active workspace: **Branches** (`GitBranchesView`: `Recent`/`Local`/`Remote` tree, search, checkout, merge, rename/delete), **Changes** (`GitChangesView`: filterable tree/flat file list, staging, stashes, commit/amend), and **History** (`GitHistoryView`: search, branch/file scope chips, date-grouped commits with inline details and `Checkout`/`Cherry-pick`/`Revert`).
-3. **Unified Splittable `Main Area`**:
+   - **`Git` (`GitPanelContainerView`)**: Unified single-row header (`"Git"` title on the left, right-aligned clickable branch pill anchored next to the `⋯` repository actions menu with a `>=` leading constraint from `"Git"`) and three rail-switched views scoped to the active workspace: **Branches** (`GitBranchesView`: `Recent`/`Local`/`Remote` tree, search, checkout, merge, rename/delete), **Changes** (`GitChangesView`: filterable tree/flat file list, multi-file checkbox or classic staging via `git_staging_mode`, folder context menu for batch history/send/stage/unstage/discard, stashes, commit/amend), and **History** (`GitHistoryView`: search, branch/file scope chips, date-grouped commits with inline details and `Checkout`/`Cherry-pick`/`Revert`).
+3. **Unified Splittable `Main Area` & Toast Overlay**:
    - Recursive binary layout (`MainPaneNode`) of `MainTabGroup` panes.
-   - Any `MainTabGroup` can host any tab kind side-by-side: **`Files`** (`.projectTree`), **`Code`** (`.file`), **`Diff`** (`.diff`), and **`Terminal`** (`.terminal`).
+   - Any `MainTabGroup` can host any tab kind side-by-side: **`Files`** (`.projectTree`), **`Code`** (`.file`), **`Diff`** (`.diff`), **`Push Preview`**, and **`Terminal`** (`.terminal`).
    - Closing the last tab in a split branch automatically collapses that branch while keeping at least one root `MainTabGroup`.
+   - `GitToastOverlayView` is mounted in `RootContainerViewController` (bottom-right corner) for non-blocking auto-dismissing Git remote success toasts (`Fetched`, `Pulled`, `Pushed`, `Force Pushed`, `Committed & Pushed`, `Updated Branch`) and persistent error toasts with a `Git Console` action button.
 4. **Bottom 2-Segment `Statusbar`**:
    - **Left**: Active workspace name, current Git branch, ahead/behind counts, and working tree change count.
    - **Right**: Contextual active-tab details—cursor position (`Ln, Col`), file encoding, detected language, and `[Agent]` badge for code/diff tabs; or `cwd`, foreground process, command duration, and exit code for terminal tabs.
@@ -99,7 +100,7 @@ All domain logic lives in `PhasmCore` (UI-agnostic, testable with Swift Testing)
 - **`Editor & Files`**: `MainTabItem` (`.file`, `.diff`, `.projectTree`), lazy directory tree (`Files` tab), `STTextView` wrapper, `STPluginNeon` (`Neon` + `SwiftTreeSitter`) highlighter (`EditorLanguage`), `>1–2 MB` plain-text fallback, `DiffView` (`Unified` / `Side-by-Side`, hunk stage/revert, `F7`/`Shift+F7`).
 - **`Terminal`**: `MainTabKind.terminal(TerminalSession)`, `TerminalSplitNode`, `GhosttyKit` Metal `NSView` host, `TerminalLinkDetector` + OSC 8 handling, command duration/exit metadata (`TerminalWorkItem`) displayed in nested `Workspaces` terminal rows.
 - **`Config`**: `PhasmConfig`, `AgentPreset`, `PhasmConfigLoader` (`~/.config/phasm/config.toml` + `.phasm.toml`, including `[[agents]]`).
-- **`Git`**: Async `git` process runner (`GitService`), `GitStatusParser` (`--porcelain=v2`), `GitHistoryParser`, `GitHistoryGrouping`, `GitBranchTreeBuilder`, unified/side-by-side diff parser, patch application for `Stage Hunk` / `Revert Hunk`.
+- **`Git`**: Async `git` process runner (`GitService`), `GitStatusParser` (`--porcelain=v2`), `GitHistoryParser`, `GitHistoryGrouping`, `GitBranchTreeBuilder`, unified/side-by-side diff parser, patch application for `Stage Hunk` / `Revert Hunk`, `GitBlamePopoverController` (`⌥⌘B`), `PushPreviewContentView` (pre-push diff preview for both Push and Force Push), and `GitToastOverlayView`.
 
 ---
 

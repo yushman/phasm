@@ -13,6 +13,7 @@ final class ToolRailView: NSView {
     var onNewFile: (() -> Void)?
     var onNewScratchFile: (() -> Void)?
     var onOpenWorkspaceFolder: (() -> Void)?
+    var onOpenSettings: (() -> Void)?
 
     private var agents: [AgentPreset] = PhasmConfig.defaultAgents
     private var isSidebarVisible = false
@@ -89,6 +90,15 @@ final class ToolRailView: NSView {
         cornerRadius: PhasmRadius.s,
         toolTip: "Find in Files (Cmd+Shift+F)"
     )
+    private let settingsButton = PhasmHoverButton(
+        symbolName: "gearshape",
+        lucideName: "settings",
+        iconSize: 15,
+        pointSize: 14,
+        weight: .regular,
+        cornerRadius: PhasmRadius.s,
+        toolTip: "Settings (Cmd+,)"
+    )
     private let separator = PhasmHairlineView(orientation: .vertical)
 
     override init(frame frameRect: NSRect) {
@@ -119,6 +129,9 @@ final class ToolRailView: NSView {
         projectButton.action = #selector(projectTapped)
         searchButton.target = self
         searchButton.action = #selector(searchTapped)
+        settingsButton.target = self
+        settingsButton.action = #selector(settingsTapped)
+        settingsButton.translatesAutoresizingMaskIntoConstraints = false
 
         let topSidebarButtons = [workspacesButton]
         let gitButtons = [gitBranchesButton, gitChangesButton, gitHistoryButton]
@@ -173,6 +186,7 @@ final class ToolRailView: NSView {
         addSubview(topDragView)
         addSubview(topDivider)
         addSubview(stack)
+        addSubview(settingsButton)
         addSubview(separator)
 
         let topFull = frostedBackground.topAnchor.constraint(equalTo: topAnchor)
@@ -205,6 +219,11 @@ final class ToolRailView: NSView {
 
             stack.topAnchor.constraint(equalTo: topAnchor, constant: PhasmDesign.titlebarHeight + 6),
             stack.centerXAnchor.constraint(equalTo: centerXAnchor),
+
+            settingsButton.centerXAnchor.constraint(equalTo: centerXAnchor),
+            settingsButton.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -8),
+            settingsButton.widthAnchor.constraint(equalToConstant: 30),
+            settingsButton.heightAnchor.constraint(equalToConstant: 30),
 
             separator.topAnchor.constraint(equalTo: topAnchor, constant: PhasmDesign.titlebarHeight),
             separator.bottomAnchor.constraint(equalTo: bottomAnchor),
@@ -350,6 +369,10 @@ final class ToolRailView: NSView {
     @objc private func searchTapped() {
         onSearch?()
     }
+
+    @objc private func settingsTapped() {
+        onOpenSettings?()
+    }
 }
 
 @MainActor
@@ -425,6 +448,7 @@ extension ToolRailView: PhasmThemeRefreshable {
             addButton,
             projectButton,
             searchButton,
+            settingsButton,
         ] {
             button.refreshTheme()
         }

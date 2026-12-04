@@ -81,5 +81,6 @@ In **Search Everywhere**, press `Tab` or `⌘1`–`⌘3` to switch between **All
 | Action | Shortcut |
 | --- | --- |
 | Commit | `⌘K` |
+| Git Blame Line | `⌥⌘B` |
 | Next Change (Diff Hunk) | `F7` |
 | Previous Change (Diff Hunk) | `⇧F7` |

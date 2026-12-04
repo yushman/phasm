@@ -80,12 +80,12 @@ If `rg` is not installed, **Find in Files** automatically falls back in order:
 
 ### Hooks After Moving or Updating Phasm
 
-Native hook entries in `~/.claude/settings.json`, `~/.codex/hooks.json`, and `~/.gemini/config/hooks.json` point to the bundled `phasm` CLI executable inside `Phasm.app/Contents/MacOS/phasm`.
+Native hook entries in `~/.claude/settings.json`, `~/.codex/hooks.json`, `~/.gemini/config/hooks.json`, and `~/.config/opencode/plugins/phasm.js` point to the bundled `phasm` CLI executable inside `Phasm.app/Contents/MacOS/phasm`.
 
 - On launch, release builds of `Phasm.app` automatically refresh any already-installed Phasm hooks if the executable path changed.
 - If live agent badges still do not update:
   1. Confirm **Enable Agent Control** is checked in **Settings** (`⌘,`) → **Agents** (or `enable_agent_control = true` in `~/.config/phasm/config.toml`).
-  2. Click **Install** / **Reinstall** for your agent in **Settings → Agents**, or re-run `/Applications/Phasm.app/Contents/MacOS/phasm install-hooks <claude|codex|agy>`.
+  2. Click **Install** / **Reinstall** for your agent in **Settings → Agents**, or re-run `/Applications/Phasm.app/Contents/MacOS/phasm install-hooks <claude|codex|agy|opencode>`.
   3. Restart the agent session inside Phasm so it picks up `PHASM_SOCKET` and `PHASM_SESSION_ID`.
 
 ### Large Files, Images & Binary Files

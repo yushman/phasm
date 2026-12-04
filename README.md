@@ -20,7 +20,7 @@
 
 - **Tiny Footprint, 100% Native (~28 MB)** — Pure macOS 15+ AppKit & Swift with an embedded GPU-accelerated Ghostty terminal. Zero Electron, zero Chromium, zero WebView overhead — instant startup and virtually free on disk, RAM, and CPU.
 - **CLI AI Agent Integration via Hooks** — Native hooks for **Claude Code**, **Codex**, **Antigravity**, and **OpenCode**, plus custom CLI agents via config. Track live states (`Working`, `Needs Input`, `Done`, `Error`, `Idle`) across multiple workspaces, jump to the next terminal needing attention (`⌘J`), send context with `⌘⇧L` (`@path:L10` or `@path`), and spot agent-edited files via live badges.
-- **Built-in VCS & Syntax Highlighting for Most Formats** — Unified Git sidebar (`⌘9`) switched from the left rail between **Branches** (grouped branch tree & merge), **Changes** (unified & side-by-side diffs, hunk stage/revert, stash, commit/amend), and **History** (searchable date-grouped commits with inline commit details and `Checkout` / `Cherry-pick` / `Revert`), plus fetch/pull/push, file-tree Git status, and inline diff review comments sent straight to an active agent terminal. TextMate (`ShikiCore`) highlighting covers 45 built-in languages and formats (Swift, TypeScript, Python, Go, Rust, Dockerfile, Terraform/HCL, Groovy, Gradle, Jenkinsfile, Kotlin, Scala, Protobuf, GraphQL, Nginx, Nix, Zig, and more) with filename pattern and shebang auto-detection.
+- **Built-in VCS & Syntax Highlighting for Most Formats** — Unified Git sidebar (`⌘9`) switched from the left rail between **Branches** (grouped branch tree & merge), **Changes** (unified & side-by-side diffs, multi-file checkbox or classic staging, folder batch actions, hunk stage/revert, stash, commit/amend), and **History** (searchable date-grouped commits with inline commit details and `Checkout` / `Cherry-pick` / `Revert`), plus **Git Blame** (`⌥⌘B`), pre-push diff preview, non-blocking Git status toasts, file-tree Git status, and inline diff review comments sent straight to an active agent terminal. TextMate (`ShikiCore`) highlighting covers 45 built-in languages and formats (Swift, TypeScript, Python, Go, Rust, Dockerfile, Terraform/HCL, Groovy, Gradle, Jenkinsfile, Kotlin, Scala, Protobuf, GraphQL, Nginx, Nix, Zig, and more) with filename pattern and shebang auto-detection.
 - **Everything in Tabs — No Legacy Clutter** — No rigid bottom terminal dock vs. editor split. Code files, Git diffs, Ghostty terminals, and AI agents share one unified tab space with flexible splits (`⌘\`, `⌘⇧\`), drag-and-drop across panes, automatic LRU cleanup of old unmodified tabs, and multi-workspace support in one window.
 
 ### App Size Comparison
@@ -52,7 +52,7 @@ Native hooks for **Claude Code**, **Codex**, **Antigravity**, and **OpenCode**, 
 
 ### Built-in Git, Inline Review & 45+ Formats
 
-Use the unified Git sidebar (`⌘9`) — switched from the left rail between **Branches**, **Changes**, and **History** — to browse grouped local/remote branches and merge, inspect syntax-highlighted unified and side-by-side diffs, compare any two files from the project tree, stage or revert individual hunks, stash changes, fetch/pull/push (with a pre-push diff preview tab), and expand commit history inline with `Checkout`, `Cherry-pick`, and `Revert`. Click any diff line to write an inline review comment and dispatch it straight to an active agent terminal with exact file and line context. Powered by TextMate (`ShikiCore`) grammars with filename and shebang auto-detection.
+Use the unified Git sidebar (`⌘9`) — switched from the left rail between **Branches**, **Changes**, and **History** — to browse grouped local/remote branches and merge, inspect syntax-highlighted unified and side-by-side diffs, compare any two files from the project tree, stage/unstage/discard files, folders, or individual hunks, inspect line history with **Git Blame** (`⌥⌘B`), stash changes, fetch/pull/push (with a pre-push diff preview tab for both Push and Force Push, plus non-blocking status toasts), and expand commit history inline with `Checkout`, `Cherry-pick`, and `Revert`. Click any diff line to write an inline review comment and dispatch it straight to an active agent terminal with exact file and line context. Powered by TextMate (`ShikiCore`) grammars with filename and shebang auto-detection.
 
 <p align="center">
   <img src="Sources/PhasmApp/Resources/Onboarding/git-inline-review.png" alt="Git & Inline Code Review">
@@ -98,7 +98,7 @@ Keep multiple repositories open side by side in a single window with isolated fi
 
 - **Markdown Live Preview (`⌘⇧V`) & Scratch Files (`⌘⇧N`)** — Toggle themed GitHub-Flavored Markdown preview directly in the editor path bar (or open HTML files in your default browser), and jot down ephemeral notes in global Scratch files with automatic empty-file cleanup and 30-day TTL pruning.
 - **One Monokai Dark, Ghostty Sync & Custom Theme Editor** — Ships with a crisp One Monokai Dark default palette, automatic **Ghostty (Auto)** theme sync, and a visual **Custom Theme Editor (`Custom...`)** to tweak UI and syntax colors with live preview.
-- **Terminal Font, Restoration & In-App Updates** — Customize terminal font family/size (`terminal_font_name`, `terminal_font_size`) layered over `~/.config/ghostty/config`, enable `restore_terminals = true` to re-launch open terminal tabs/splits on relaunch, and stay up to date via **Phasm → Check for Updates…** with automatic SHA-256 verification.
+- **Terminal Font, Cold Resume & In-App Updates** — Customize terminal font family/size (`terminal_font_name`, `terminal_font_size`) layered over `~/.config/ghostty/config`, enable `restore_terminals = true` to re-launch open terminal tabs/splits and cold-resume supported CLI agent sessions on relaunch, and stay up to date via **Phasm → Check for Updates…** with automatic SHA-256 verification.
 
 <table>
   <tr>
@@ -141,7 +141,7 @@ Downloads the latest release, verifies its SHA-256 checksum, and installs `Phasm
 
 ### Manual Download
 
-1. Download `Phasm-0.4.17-arm64.zip` from [GitHub Releases](../../releases).
+1. Download `Phasm-0.4.19-arm64.zip` from [GitHub Releases](../../releases).
 2. Unzip and drag `Phasm.app` into `/Applications`.
 3. Release builds are ad-hoc signed. If macOS Gatekeeper blocks the app on first launch, clear quarantine:
 

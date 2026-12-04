@@ -27,8 +27,9 @@ Changes saved in **Settings** (`⌘,`) are written to `~/.config/phasm/config.to
 | `large_file_threshold_bytes` | Integer | `1048576` (1 MiB) | `> 0` — files larger than this disable syntax highlighting & bracket matching and switch to horizontal scrolling |
 | `enable_agent_control` | Bool | `false` | Enables the local control socket (`~/Library/Caches/Phasm/control.sock`) and native agent hook tracking |
 | `format_on_save` | Bool | `true` | Enables running matching `[[formatters]]` with `on_save = true` on `⌘S` |
-| `restore_terminals` | Bool | `false` | Re-launches previously open terminal tabs in their last directory using their original command on relaunch or project switch |
+| `restore_terminals` | Bool | `false` | Re-launches previously open terminal tabs in their last directory using their original command (and cold-resumes supported CLI agent sessions when hooks captured a session ID) on relaunch or project switch |
 | `check_for_updates_automatically` | Bool | `true` | Silently checks GitHub Releases on launch (at most once every 24 hours) for new Phasm versions |
+| `git_staging_mode` | String | `"multi"` | `"multi"` (unified `Changes` list with file/folder checkboxes; aliases: `multi_file`, `unified`, `checkboxes`) or `"single"` (classic split `Staged` / `Changes` sections; aliases: `single_file`, `split`, `classic`) |
 
 ### Optional Section Aliases
 
@@ -38,6 +39,7 @@ The parser also accepts grouped TOML sections for convenience:
 - `[terminal]` — `font_name` → `terminal_font_name`, `font_size` → `terminal_font_size`
 - `[layout]` / `[ui]` / `[sidebar]` — `left_width` → `left_sidebar_width`, `right_width` → `right_terminal_width`
 - `[features]` / `[experimental]` — `agent_control` → `enable_agent_control`
+- `[git]` — `staging_mode` → `git_staging_mode`
 
 ## Array Tables
 
@@ -112,6 +114,7 @@ enable_agent_control = true
 format_on_save = true
 restore_terminals = false
 check_for_updates_automatically = true
+git_staging_mode = "multi"
 
 [[agents]]
 name = "Claude Code"

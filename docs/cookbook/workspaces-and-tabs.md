@@ -56,9 +56,9 @@ tab_limit = 12
 
 ## Terminals, Font & Updates
 
-- **Restore terminals on relaunch** — By default, Phasm restores open file, diff, and project tree tabs when reopening the app or switching projects, while starting with fresh terminals. Enable **Restore terminals on relaunch** in **Settings** (`⌘,`) → **Terminals** (or set `restore_terminals = true` in `config.toml`) to automatically re-launch open terminal tabs, split panes, working directories, and initial commands.
+- **Restore terminals on relaunch (with cold agent resume)** — By default, Phasm restores open file, diff, and project tree tabs when reopening the app or switching projects, while starting with fresh terminals. Enable **Restore terminals on relaunch** in **Settings** (`⌘,`) → **Terminals** (or set `restore_terminals = true` in `config.toml`) to automatically re-launch open terminal tabs, split panes, working directories, and initial commands — and cold-resume supported CLI agent sessions (**Claude Code**, **Codex**, **Antigravity**, and **OpenCode**) when Agent Control hooks have captured a session ID.
 - **Terminal font overrides** — Configure `terminal_font_name` and `terminal_font_size` in **Settings** (`⌘,`) → **Terminals** or `config.toml`. When set, they layer cleanly on top of `~/.config/ghostty/config`; when unset, Phasm falls back to your Ghostty defaults.
-- **In-app updates** — Check manually via **Phasm → Check for Updates…** or **Settings → Updates → Check Now**, or leave `check_for_updates_automatically = true` for silent 24-hour checks on launch. Updates verify SHA-256 checksums, perform an atomic `.app` swap and relaunch, and respect HTTP/HTTPS/SOCKS proxy settings.
+- **In-app updates** — Check manually via **Phasm → Check for Updates…** or **Settings → Updates → Check Now**, or leave `check_for_updates_automatically = true` for silent 24-hour checks on launch. Updates download release assets via the GitHub API (with automatic browser fallback if direct download is blocked), verify SHA-256 checksums, perform an atomic `.app` swap and relaunch, and respect HTTP/HTTPS/SOCKS proxy settings.
 
 ## Markdown Preview & Scratch Files
 

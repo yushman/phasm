@@ -1822,7 +1822,7 @@ final class PhasmAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidat
         gitMenu.addItem(.separator())
         gitMenu.addItem(withTitle: "Fetch", action: #selector(gitFetch(_:)), keyEquivalent: "")
         gitMenu.addItem(withTitle: "Pull", action: #selector(gitPull(_:)), keyEquivalent: "")
-        gitMenu.addItem(withTitle: "Push", action: #selector(gitPush(_:)), keyEquivalent: "")
+        gitMenu.addItem(withTitle: "Push...", action: #selector(gitPush(_:)), keyEquivalent: "")
         gitMenu.addItem(withTitle: "Force Push...", action: #selector(gitForcePush(_:)), keyEquivalent: "")
         gitMenu.addItem(.separator())
         gitMenu.addItem(withTitle: "Stage All", action: #selector(gitStageAll(_:)), keyEquivalent: "")
@@ -2147,6 +2147,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 
     private var rootController: RootContainerViewController?
     private let toolRail = ToolRailView()
+    private let gitToastOverlay = GitToastOverlayView()
     private let splitViewController = PhasmSplitViewController()
     private let leftController = LeftSidebarViewController()
     private let mainAreaController = MainAreaViewController()
@@ -4712,7 +4713,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 
         let root = RootContainerViewController(
             toolRail: toolRail,
-            splitViewController: splitViewController
+            splitViewController: splitViewController,
+            toastOverlay: gitToastOverlay
         )
         root.onDropURLs = { [weak self] urls in
             self?.openDroppedURLs(urls)
@@ -4751,6 +4753,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         }
         toolRail.onSearch = { [weak self] in
             self?.showFindInFiles()
+        }
+        toolRail.onOpenSettings = { [weak self] in
+            self?.onRequestShowSettings?()
         }
 
         splitViewController.onSidebarWidthChanged = { [weak self] width in
@@ -4874,7 +4879,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             }
         }
         leftController.onUpdateBranch = { [weak self] branch in
-            self?.runGitMutation(failureTitle: "Update Branch Failed", isRemote: true) { repoURL, service in
+            self?.runGitMutation(
+                failureTitle: "Update Branch Failed",
+                isRemote: true,
+                successTitle: "Updated Branch",
+                successSubtitle: branch
+            ) { repoURL, service in
                 try await service.updateBranch(in: repoURL, name: branch)
             }
         }
@@ -5715,13 +5725,21 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     }
 
     func gitFetch() {
-        runGitMutation(failureTitle: "Fetch Failed", isRemote: true) { repoURL, service in
+        runGitMutation(
+            failureTitle: "Fetch Failed",
+            isRemote: true,
+            successTitle: "Fetched"
+        ) { repoURL, service in
             try await service.fetch(in: repoURL)
         }
     }
 
     func gitPull() {
-        runGitMutation(failureTitle: "Pull Failed", isRemote: true) { repoURL, service in
+        runGitMutation(
+            failureTitle: "Pull Failed",
+            isRemote: true,
+            successTitle: "Pulled"
+        ) { repoURL, service in
             try await service.pull(in: repoURL)
         }
     }
@@ -5739,7 +5757,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     }
 
     func gitForcePush() {
-        performGitPush(forceWithLease: true, previewTabID: nil)
+        gitPush()
     }
 
     private func performGitPush(forceWithLease: Bool, previewTabID: UUID?) {
@@ -5769,6 +5787,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 
         let wsID = workspace.id
         let rootURL = workspace.rootURL
+        let branchName = status.branch.head
         let service = gitService
         busyGitRemoteWorkspaces.insert(wsID)
         if let previewTabID {
@@ -5793,7 +5812,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                     self.pushPreviewStates[previewTabID]?.isPushing = false
                 }
                 self.syncUI()
-                self.showGitErrorAlert(
+                self.showGitErrorToast(
                     title: forceWithLease ? "Force Push Failed" : "Push Failed",
                     message: pushError.localizedDescription
                 )
@@ -5815,6 +5834,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             }
             self.refreshGitState(for: wsID)
             self.syncUI()
+            self.showGitSuccessToast(
+                title: forceWithLease ? "Force Pushed" : "Pushed",
+                subtitle: branchName
+            )
         }
     }
 
@@ -6197,10 +6220,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 }
             } catch {
                 await MainActor.run {
-                    self?.showAlert(
+                    self?.showGitErrorToast(
                         title: amend ? "Amend Failed" : "Commit Failed",
-                        message: error.localizedDescription,
-                        style: .warning
+                        message: error.localizedDescription
                     )
                 }
             }
@@ -6224,7 +6246,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                     guard let self else { return }
                     self.busyGitRemoteWorkspaces.remove(wsID)
                     self.syncUI()
-                    self.showGitErrorAlert(
+                    self.showGitErrorToast(
                         title: "Commit Failed",
                         message: error.localizedDescription
                     )
@@ -6248,6 +6270,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                     }
                     self.refreshGitState(for: wsID)
                     self.syncUI()
+                    self.showGitSuccessToast(title: "Committed & Pushed")
                 }
             } catch {
                 await MainActor.run {
@@ -6258,7 +6281,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                     }
                     self.refreshGitState(for: wsID)
                     self.syncUI()
-                    self.showGitErrorAlert(
+                    self.showGitErrorToast(
                         title: "Push Failed",
                         message: error.localizedDescription
                     )
@@ -6270,6 +6293,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     private func runGitMutation(
         failureTitle: String = "Git Operation Failed",
         isRemote: Bool = false,
+        successTitle: String? = nil,
+        successSubtitle: String? = nil,
         _ operation: @escaping @Sendable (URL, GitService) async throws -> Void
     ) {
         guard let workspace = appState.activeWorkspace else { return }
@@ -6298,6 +6323,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                     if isRemote {
                         self.syncUI()
                     }
+                    if let successTitle {
+                        self.showGitSuccessToast(title: successTitle, subtitle: successSubtitle)
+                    }
                 }
             } catch {
                 await MainActor.run {
@@ -6312,7 +6340,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                     }
                     self.refreshGitState(for: wsID)
                     self.syncUI()
-                    self.showGitErrorAlert(
+                    self.showGitErrorToast(
                         title: failureTitle,
                         message: error.localizedDescription
                     )
@@ -7123,25 +7151,13 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         scheduleProjectSave()
     }
 
-    private func showGitErrorAlert(title: String, message: String) {
-        let alert = NSAlert()
-        alert.alertStyle = .warning
-        alert.messageText = title
-        alert.informativeText = message
-        alert.addButton(withTitle: "OK")
-        alert.addButton(withTitle: "Open Git Console")
-        alert.hideAppIcon()
-        if let window {
-            alert.beginSheetModal(for: window) { [weak self] response in
-                if response == .alertSecondButtonReturn {
-                    self?.onOpenGitConsole?()
-                }
-            }
-        } else {
-            let response = alert.runModal()
-            if response == .alertSecondButtonReturn {
-                onOpenGitConsole?()
-            }
+    private func showGitSuccessToast(title: String, subtitle: String? = nil) {
+        gitToastOverlay.showSuccess(title: title, subtitle: subtitle)
+    }
+
+    private func showGitErrorToast(title: String, message: String) {
+        gitToastOverlay.showError(title: title, message: message) { [weak self] in
+            self?.onOpenGitConsole?()
         }
     }
 
@@ -7202,11 +7218,17 @@ private final class RootContainerViewController: NSViewController {
 
     private let toolRail: ToolRailView
     private let splitViewController: NSSplitViewController
+    private let toastOverlay: GitToastOverlayView
     private var hasAppeared = false
 
-    init(toolRail: ToolRailView, splitViewController: NSSplitViewController) {
+    init(
+        toolRail: ToolRailView,
+        splitViewController: NSSplitViewController,
+        toastOverlay: GitToastOverlayView
+    ) {
         self.toolRail = toolRail
         self.splitViewController = splitViewController
+        self.toastOverlay = toastOverlay
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -7233,6 +7255,7 @@ private final class RootContainerViewController: NSViewController {
 
         view.addSubview(toolRail)
         view.addSubview(splitView)
+        view.addSubview(toastOverlay)
 
         NSLayoutConstraint.activate([
             toolRail.topAnchor.constraint(equalTo: view.topAnchor),
@@ -7243,6 +7266,11 @@ private final class RootContainerViewController: NSViewController {
             splitView.leadingAnchor.constraint(equalTo: toolRail.trailingAnchor),
             splitView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             splitView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+
+            toastOverlay.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -PhasmSpacing.m),
+            toastOverlay.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -PhasmSpacing.m),
+            toastOverlay.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: PhasmSpacing.m),
+            toastOverlay.topAnchor.constraint(greaterThanOrEqualTo: view.topAnchor, constant: PhasmSpacing.m),
         ])
     }
 

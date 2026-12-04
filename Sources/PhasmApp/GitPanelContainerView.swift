@@ -311,7 +311,7 @@ final class GitPanelContainerView: NSView, PhasmThemeRefreshable {
         menu.autoenablesItems = false
 
         let ahead = gitStatus.branch.ahead
-        let pushTitle = ahead > 0 ? "Push (↑\(ahead))" : "Push"
+        let pushTitle = ahead > 0 ? "Push (↑\(ahead))…" : "Push…"
 
         let pullItem = NSMenuItem(title: "Pull", action: #selector(menuPullTapped), keyEquivalent: "")
         pullItem.target = self

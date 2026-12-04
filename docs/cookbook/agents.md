@@ -59,6 +59,15 @@ Hook events drive each terminal session's status badge and collapsible subagents
 
 Press **`⌘J`** (**Terminal → Next Attention Terminal**) from anywhere to jump straight to the next terminal in `Needs Input`, `Error`, or `Done` state across all open workspaces.
 
+## Cold Session Resume
+
+When `restore_terminals = true` is enabled in **Settings** (`⌘,`) → **Terminals** (or `~/.config/phasm/config.toml`) and native hooks are active, Phasm records each agent's external session ID. On app relaunch or project switch, Phasm automatically resumes the previous conversation instead of starting a blank session:
+
+- **Claude Code** — `claude --resume <session-id>`
+- **Codex** — `codex resume <session-id>`
+- **Antigravity** — `agy --resume <session-id>`
+- **OpenCode** — `opencode --session <session-id>`
+
 ## Sending Context to an Agent
 
 - **From the Editor (`⌘⇧L`)** — Sends the current file and cursor line or selection to the active agent terminal as `@relative/path:L10` or `@relative/path:L10-L24`.
