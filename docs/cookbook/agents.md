@@ -13,7 +13,7 @@ Phasm ships with four default agent presets:
 | **Antigravity** | `antigravity` | `agy` | Yes (`~/.gemini/config/hooks.json`) |
 | **OpenCode** | `opencode` | `opencode` | No (runs as a standard preset) |
 
-Launch any preset from the **Terminals** sidebar (`⌘2`) or Command Palette (`⌘⇧P`).
+Launch any preset from the **Workspaces** sidebar (`⌘2` / `⌥F12`) or Command Palette (`⌘⇧P`).
 
 ## Enabling Agent Control & Native Hooks
 
@@ -47,7 +47,7 @@ On launch, release builds of `Phasm.app` automatically refresh already-installed
 
 ## Live Activity States & Attention Jumping
 
-Hook events drive each terminal session's status badge in the **Terminals** sidebar (`⌘2`) and tab bar:
+Hook events drive each terminal session's status badge and collapsible subagents nested under its workspace in the **Workspaces** sidebar (`⌘2` / `⌥F12`) and tab bar:
 
 - **`Working`** — Active prompt or subagent in progress (`task_start`, `subagent_start`). Subagents are tracked inline per session.
 - **`Needs Input`** — Agent requested permission, confirmation, or asked a question (`needs_input`). Marks the session as needing attention.

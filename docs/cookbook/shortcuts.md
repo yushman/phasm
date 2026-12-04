@@ -34,7 +34,7 @@ In **Search Everywhere**, press `Tab` or `⌘1`–`⌘3` to switch between **All
 | Action | Shortcut |
 | --- | --- |
 | Project Files | `⌘1` |
-| Terminals Sidebar | `⌘2` |
+| Workspaces Sidebar | `⌘2` / `⌥F12` |
 | Git Sidebar | `⌘9` |
 
 ## Agents & Terminals

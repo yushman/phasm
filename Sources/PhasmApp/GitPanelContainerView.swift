@@ -19,7 +19,6 @@ final class GitPanelContainerView: NSView, PhasmThemeRefreshable {
         cornerRadius: PhasmRadius.xs,
         toolTip: "Repository Actions"
     )
-    private let headerDivider = PhasmHairlineView(orientation: .horizontal)
     private let contentContainer = NSView()
     private let emptyLabel = NSTextField(labelWithString: "No Git repository")
 
@@ -189,7 +188,6 @@ final class GitPanelContainerView: NSView, PhasmThemeRefreshable {
         applyFocusAppearance()
         branchPill.refreshTheme()
         repoMenuButton.refreshTheme()
-        headerDivider.refreshTheme()
         emptyLabel.textColor = PhasmColors.textTertiary
         branchesView.refreshTheme()
         changesView.refreshTheme()
@@ -219,6 +217,7 @@ final class GitPanelContainerView: NSView, PhasmThemeRefreshable {
                 self.setActiveTab(.branches)
             }
         }
+        branchPill.setContentHuggingPriority(.defaultHigh, for: .horizontal)
         branchPill.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
         repoMenuButton.target = self
@@ -241,7 +240,6 @@ final class GitPanelContainerView: NSView, PhasmThemeRefreshable {
         emptyLabel.translatesAutoresizingMaskIntoConstraints = false
 
         addSubview(headerView)
-        addSubview(headerDivider)
         addSubview(contentContainer)
         addSubview(emptyLabel)
 
@@ -254,8 +252,8 @@ final class GitPanelContainerView: NSView, PhasmThemeRefreshable {
             titleLabel.leadingAnchor.constraint(equalTo: headerView.leadingAnchor, constant: PhasmSpacing.sm),
             titleLabel.centerYAnchor.constraint(equalTo: headerView.centerYAnchor),
 
-            branchPill.leadingAnchor.constraint(equalTo: titleLabel.trailingAnchor, constant: PhasmSpacing.s),
-            branchPill.trailingAnchor.constraint(lessThanOrEqualTo: repoMenuButton.leadingAnchor, constant: -PhasmSpacing.xs),
+            branchPill.leadingAnchor.constraint(greaterThanOrEqualTo: titleLabel.trailingAnchor, constant: PhasmSpacing.s),
+            branchPill.trailingAnchor.constraint(equalTo: repoMenuButton.leadingAnchor, constant: -PhasmSpacing.xs),
             branchPill.centerYAnchor.constraint(equalTo: headerView.centerYAnchor),
             branchPill.heightAnchor.constraint(equalToConstant: 22),
 
@@ -264,11 +262,7 @@ final class GitPanelContainerView: NSView, PhasmThemeRefreshable {
             repoMenuButton.widthAnchor.constraint(equalToConstant: 24),
             repoMenuButton.heightAnchor.constraint(equalToConstant: 22),
 
-            headerDivider.topAnchor.constraint(equalTo: headerView.bottomAnchor),
-            headerDivider.leadingAnchor.constraint(equalTo: leadingAnchor),
-            headerDivider.trailingAnchor.constraint(equalTo: trailingAnchor),
-
-            contentContainer.topAnchor.constraint(equalTo: headerDivider.bottomAnchor),
+            contentContainer.topAnchor.constraint(equalTo: headerView.bottomAnchor),
             contentContainer.leadingAnchor.constraint(equalTo: leadingAnchor),
             contentContainer.trailingAnchor.constraint(equalTo: trailingAnchor),
             contentContainer.bottomAnchor.constraint(equalTo: bottomAnchor),
@@ -300,7 +294,6 @@ final class GitPanelContainerView: NSView, PhasmThemeRefreshable {
         let hasRepo = hasRepository
         branchPill.isHidden = !hasRepo
         repoMenuButton.isHidden = !hasRepo
-        headerDivider.isHidden = !hasRepo
         contentContainer.isHidden = !hasRepo
         emptyLabel.isHidden = hasRepo
 

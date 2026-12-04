@@ -492,6 +492,7 @@ class PhasmSplitView: NSSplitView {
 final class PhasmRoundedSelectionRowView: NSTableRowView {
     private let horizontalInset: CGFloat
     private let verticalInset: CGFloat
+    private let topInset: CGFloat
     private let radius: CGFloat
     private var isHovered = false
     private var hoverTrackingArea: NSTrackingArea?
@@ -499,10 +500,12 @@ final class PhasmRoundedSelectionRowView: NSTableRowView {
     init(
         horizontalInset: CGFloat = PhasmSpacing.s,
         verticalInset: CGFloat = 1,
+        topInset: CGFloat = 0,
         cornerRadius: CGFloat = PhasmRadius.s
     ) {
         self.horizontalInset = horizontalInset
         self.verticalInset = verticalInset
+        self.topInset = topInset
         self.radius = cornerRadius
         super.init(frame: .zero)
     }
@@ -521,9 +524,13 @@ final class PhasmRoundedSelectionRowView: NSTableRowView {
         if let hoverTrackingArea {
             removeTrackingArea(hoverTrackingArea)
         }
+        let trackRect = contentBounds
+        let options: NSTrackingArea.Options = topInset > 0
+            ? [.mouseEnteredAndExited, .activeInActiveApp]
+            : [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect]
         let area = NSTrackingArea(
-            rect: bounds,
-            options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect],
+            rect: trackRect,
+            options: options,
             owner: self,
             userInfo: nil
         )
@@ -532,7 +539,7 @@ final class PhasmRoundedSelectionRowView: NSTableRowView {
 
         if let window {
             let point = convert(window.mouseLocationOutsideOfEventStream, from: nil)
-            let inside = bounds.contains(point)
+            let inside = trackRect.contains(point)
             if isHovered != inside {
                 isHovered = inside
                 needsDisplay = true
@@ -563,8 +570,18 @@ final class PhasmRoundedSelectionRowView: NSTableRowView {
         drawPill(color: PhasmColors.selectedRow)
     }
 
+    private var contentBounds: NSRect {
+        guard topInset > 0 else { return bounds }
+        var rect = bounds
+        if isFlipped {
+            rect.origin.y += topInset
+        }
+        rect.size.height = max(0, rect.size.height - topInset)
+        return rect
+    }
+
     private func drawPill(color: NSColor) {
-        let rect = bounds.insetBy(dx: horizontalInset, dy: verticalInset)
+        let rect = contentBounds.insetBy(dx: horizontalInset, dy: verticalInset)
         guard rect.width > 0, rect.height > 0 else { return }
         let path = NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius)
         color.setFill()

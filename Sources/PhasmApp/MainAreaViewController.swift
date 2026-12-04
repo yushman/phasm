@@ -21,6 +21,7 @@ final class MainAreaViewController: NSViewController {
     var onLaunchAgent: ((AgentPreset) -> Void)?
     var onOpenWorkspaceFolder: (() -> Void)?
     var onQuickOpen: (() -> Void)?
+    var onToggleSidebar: (() -> Void)?
 
     var onOpenFile: ((URL) -> Void)?
     var onCompareFiles: ((URL, URL) -> Void)?
@@ -74,6 +75,15 @@ final class MainAreaViewController: NSViewController {
 
     private let emptyStateContainer = NSView()
     private let emptyHeaderBar = PhasmTitlebarDragView()
+    private let emptySidebarToggleButton = PhasmHoverButton(
+        symbolName: "sidebar.left",
+        lucideName: "panel-left",
+        iconSize: 14,
+        pointSize: 13,
+        weight: .regular,
+        cornerRadius: PhasmRadius.s,
+        toolTip: "Toggle Sidebar (Cmd+Shift+F12)"
+    )
     private let emptyHeaderSeparator = PhasmHairlineView(orientation: .horizontal)
     private let emptyStateView = MainEmptyStateView()
 
@@ -109,6 +119,11 @@ final class MainAreaViewController: NSViewController {
         emptyStateContainer.translatesAutoresizingMaskIntoConstraints = false
         emptyHeaderBar.translatesAutoresizingMaskIntoConstraints = false
 
+        emptySidebarToggleButton.target = self
+        emptySidebarToggleButton.action = #selector(emptySidebarToggleTapped)
+        emptySidebarToggleButton.isHidden = true
+        emptyHeaderBar.addSubview(emptySidebarToggleButton)
+
         emptyStateView.onOpenFolder = { [weak self] in self?.onOpenWorkspaceFolder?() }
         emptyStateView.onNewTerminal = { [weak self] in self?.onNewTerminal?() }
         emptyStateView.onQuickOpen = { [weak self] in self?.onQuickOpen?() }
@@ -128,6 +143,14 @@ final class MainAreaViewController: NSViewController {
             emptyHeaderBar.leadingAnchor.constraint(equalTo: emptyStateContainer.leadingAnchor),
             emptyHeaderBar.trailingAnchor.constraint(equalTo: emptyStateContainer.trailingAnchor),
             emptyHeaderBar.heightAnchor.constraint(equalToConstant: PhasmDesign.titlebarHeight),
+
+            emptySidebarToggleButton.leadingAnchor.constraint(
+                equalTo: emptyHeaderBar.leadingAnchor,
+                constant: PhasmDesign.collapsedTabsLeadingInset
+            ),
+            emptySidebarToggleButton.centerYAnchor.constraint(equalTo: emptyHeaderBar.centerYAnchor),
+            emptySidebarToggleButton.widthAnchor.constraint(equalToConstant: 26),
+            emptySidebarToggleButton.heightAnchor.constraint(equalToConstant: 26),
 
             emptyHeaderSeparator.topAnchor.constraint(equalTo: emptyHeaderBar.bottomAnchor),
             emptyHeaderSeparator.leadingAnchor.constraint(equalTo: emptyStateContainer.leadingAnchor),
@@ -253,6 +276,7 @@ final class MainAreaViewController: NSViewController {
             for terminalView in terminalViews.values {
                 terminalView.setSurfaceActive(false)
             }
+            emptySidebarToggleButton.isHidden = appState.isSidebarVisible
             emptyStateContainer.isHidden = false
             return
         }
@@ -761,6 +785,9 @@ final class MainAreaViewController: NSViewController {
         controller.onShowFileHistory = { [weak self] url in
             self?.onShowFileHistory?(url)
         }
+        controller.onToggleSidebar = { [weak self] in
+            self?.onToggleSidebar?()
+        }
         addChild(controller)
         groupControllers[groupID] = controller
         return controller
@@ -961,6 +988,10 @@ final class MainAreaViewController: NSViewController {
         terminalViews[tabID] = terminalView
         return terminalView
     }
+
+    @objc private func emptySidebarToggleTapped() {
+        onToggleSidebar?()
+    }
 }
 
 private extension NSPasteboard.PasteboardType {
@@ -991,10 +1022,20 @@ final class MainTabGroupViewController: NSViewController {
     var onLaunchAgent: ((AgentPreset) -> Void)?
     var onOpenFolder: (() -> Void)?
     var onQuickOpen: (() -> Void)?
+    var onToggleSidebar: (() -> Void)?
 
     let groupID: UUID
 
     private let headerBar = TabHeaderDropView()
+    private let sidebarToggleButton = PhasmHoverButton(
+        symbolName: "sidebar.left",
+        lucideName: "panel-left",
+        iconSize: 14,
+        pointSize: 13,
+        weight: .regular,
+        cornerRadius: PhasmRadius.s,
+        toolTip: "Toggle Sidebar (Cmd+Shift+F12)"
+    )
     private let tabsScrollView = TabBarScrollView()
     private let tabsDocView = NSView()
     private let tabsStack = NSStackView()
@@ -1148,6 +1189,7 @@ final class MainTabGroupViewController: NSViewController {
         showActiveGroupBorderState = showActiveGroupBorder
         applyGroupAppearance()
 
+        sidebarToggleButton.isHidden = !needsTrafficLightsClearance
         tabsLeadingExpandedConstraint?.isActive = !needsTrafficLightsClearance
         tabsLeadingCollapsedConstraint?.isActive = needsTrafficLightsClearance
 
@@ -1242,6 +1284,11 @@ final class MainTabGroupViewController: NSViewController {
         dropIndicatorView.layer?.cornerRadius = 1
         dropIndicatorView.isHidden = true
 
+        sidebarToggleButton.target = self
+        sidebarToggleButton.action = #selector(sidebarToggleTapped)
+        sidebarToggleButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+        sidebarToggleButton.isHidden = true
+
         addTabButton.target = self
         addTabButton.action = #selector(addTabButtonTapped)
         addTabButton.setContentCompressionResistancePriority(.required, for: .horizontal)
@@ -1254,6 +1301,7 @@ final class MainTabGroupViewController: NSViewController {
         splitDownButton.action = #selector(splitDownTapped)
         splitDownButton.setContentCompressionResistancePriority(.required, for: .horizontal)
 
+        headerBar.addSubview(sidebarToggleButton)
         headerBar.addSubview(tabsScrollView)
         headerBar.addSubview(addTabButton)
         headerBar.addSubview(splitRightButton)
@@ -1261,7 +1309,7 @@ final class MainTabGroupViewController: NSViewController {
         headerBar.addSubview(dropIndicatorView)
 
         let expandedLeading = tabsScrollView.leadingAnchor.constraint(equalTo: headerBar.leadingAnchor, constant: PhasmSpacing.sm)
-        let collapsedLeading = tabsScrollView.leadingAnchor.constraint(equalTo: headerBar.leadingAnchor, constant: PhasmDesign.collapsedTabsLeadingInset)
+        let collapsedLeading = tabsScrollView.leadingAnchor.constraint(equalTo: sidebarToggleButton.trailingAnchor, constant: PhasmSpacing.xs)
         tabsLeadingExpandedConstraint = expandedLeading
         tabsLeadingCollapsedConstraint = collapsedLeading
 
@@ -1271,6 +1319,14 @@ final class MainTabGroupViewController: NSViewController {
 
         let clipView = tabsScrollView.contentView
         NSLayoutConstraint.activate([
+            sidebarToggleButton.leadingAnchor.constraint(
+                equalTo: headerBar.leadingAnchor,
+                constant: PhasmDesign.collapsedTabsLeadingInset
+            ),
+            sidebarToggleButton.centerYAnchor.constraint(equalTo: headerBar.centerYAnchor),
+            sidebarToggleButton.widthAnchor.constraint(equalToConstant: 26),
+            sidebarToggleButton.heightAnchor.constraint(equalToConstant: 26),
+
             tabsDocView.topAnchor.constraint(equalTo: clipView.topAnchor),
             tabsDocView.bottomAnchor.constraint(equalTo: clipView.bottomAnchor),
             tabsDocView.leadingAnchor.constraint(equalTo: clipView.leadingAnchor),
@@ -1618,6 +1674,10 @@ final class MainTabGroupViewController: NSViewController {
     @objc private func splitDownTapped() {
         onActivateGroup?(groupID)
         onSplitGroup?(groupID, .horizontal)
+    }
+
+    @objc private func sidebarToggleTapped() {
+        onToggleSidebar?()
     }
 
     private func associatedFileURL(for tab: MainTabItem) -> URL? {

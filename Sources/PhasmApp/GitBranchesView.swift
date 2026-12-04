@@ -136,12 +136,12 @@ final class GitBranchesView: NSView, NSTableViewDataSource, NSTableViewDelegate,
         addSubview(newBranchButton)
 
         NSLayoutConstraint.activate([
-            searchBar.topAnchor.constraint(equalTo: topAnchor, constant: 6),
-            searchBar.leadingAnchor.constraint(equalTo: leadingAnchor, constant: PhasmSpacing.s),
-            searchBar.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -PhasmSpacing.s),
-            searchBar.heightAnchor.constraint(equalToConstant: 26),
+            searchBar.topAnchor.constraint(equalTo: topAnchor, constant: SidebarSearchBarView.topInset),
+            searchBar.leadingAnchor.constraint(equalTo: leadingAnchor, constant: SidebarSearchBarView.horizontalInset),
+            searchBar.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -SidebarSearchBarView.horizontalInset),
+            searchBar.heightAnchor.constraint(equalToConstant: SidebarSearchBarView.defaultHeight),
 
-            scrollView.topAnchor.constraint(equalTo: searchBar.bottomAnchor, constant: 4),
+            scrollView.topAnchor.constraint(equalTo: searchBar.bottomAnchor, constant: SidebarSearchBarView.bottomSpacing),
             scrollView.leadingAnchor.constraint(equalTo: leadingAnchor),
             scrollView.trailingAnchor.constraint(equalTo: trailingAnchor),
             scrollView.bottomAnchor.constraint(equalTo: footerDivider.topAnchor),
@@ -216,8 +216,18 @@ final class GitBranchesView: NSView, NSTableViewDataSource, NSTableViewDelegate,
         case let .folder(key, _, _, _, _, _, _):
             toggleCollapsed(key: key)
         case let .branch(fullName, _, scope, _, isCurrent, _):
-            guard !isCurrent else { return }
-            checkoutBranch(fullName: fullName, scope: scope)
+            if let cell = tableView.view(atColumn: 0, row: row, makeIfNecessary: false) as? GitBranchItemCellView {
+                cell.openActionsMenu()
+            } else {
+                let rowRect = tableView.rect(ofRow: row)
+                presentBranchMenu(
+                    for: fullName,
+                    scope: scope,
+                    isCurrent: isCurrent,
+                    anchor: tableView,
+                    origin: NSPoint(x: max(0, rowRect.maxX - 28), y: rowRect.maxY + 2)
+                )
+            }
         case let .createBranch(name, baseBranch):
             callbacks.onCreateBranchWithName?(name, baseBranch)
             searchBar.clear(notify: true)
@@ -313,11 +323,12 @@ final class GitBranchesView: NSView, NSTableViewDataSource, NSTableViewDelegate,
         for fullName: String,
         scope: GitBranchScope,
         isCurrent: Bool,
-        anchor: NSView
+        anchor: NSView,
+        origin: NSPoint? = nil
     ) {
         let menu = buildBranchMenu(fullName: fullName, scope: scope, isCurrent: isCurrent)
-        let origin = NSPoint(x: 0, y: anchor.bounds.height + 2)
-        menu.popUp(positioning: nil, at: origin, in: anchor)
+        let popupOrigin = origin ?? NSPoint(x: 0, y: anchor.bounds.height + 2)
+        menu.popUp(positioning: nil, at: popupOrigin, in: anchor)
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
@@ -623,8 +634,8 @@ private final class GitBranchItemCellView: NSTableCellView {
     private let iconView = NSImageView()
     private let nameLabel = NSTextField(labelWithString: "")
     private let moreButton = PhasmHoverButton(
-        symbolName: "ellipsis",
-        lucideName: "ellipsis",
+        symbolName: "chevron.right",
+        lucideName: "chevron-right",
         iconSize: 12,
         pointSize: 11,
         weight: .medium,
@@ -781,7 +792,7 @@ private final class GitBranchItemCellView: NSTableCellView {
         moreButton.isHidden = !(isHovered || isMenuOpen)
     }
 
-    @objc private func moreTapped() {
+    func openActionsMenu() {
         isMenuOpen = true
         updateMoreButtonVisibility()
         onMoreClicked?(moreButton)
@@ -793,6 +804,10 @@ private final class GitBranchItemCellView: NSTableCellView {
             isHovered = false
         }
         updateMoreButtonVisibility()
+    }
+
+    @objc private func moreTapped() {
+        openActionsMenu()
     }
 }
 

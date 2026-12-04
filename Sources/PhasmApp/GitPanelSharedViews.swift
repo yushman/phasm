@@ -323,6 +323,11 @@ final class GitPanelInputContainerView: NSView, PhasmThemeRefreshable {
 
 @MainActor
 final class SidebarSearchBarView: NSView, NSTextFieldDelegate, PhasmThemeRefreshable {
+    static let defaultHeight: CGFloat = 24
+    static let topInset: CGFloat = PhasmSpacing.xs
+    static let horizontalInset: CGFloat = PhasmSpacing.sm
+    static let bottomSpacing: CGFloat = PhasmSpacing.xs
+
     let textField = NSTextField()
 
     var onQueryChanged: ((String) -> Void)?

@@ -760,6 +760,14 @@ final class PhasmTerminalSurfaceView: AppTerminalView {
         surface.sendMousePos(x: -1, y: -1, modifiers: [])
     }
 
+    override func keyDown(with event: NSEvent) {
+        if shouldYieldToMainMenu(event) {
+            nextResponder?.keyDown(with: event)
+            return
+        }
+        super.keyDown(with: event)
+    }
+
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         if event.type == .keyDown {
             let mods = event.modifierFlags.intersection([.command, .option, .control, .shift])
@@ -782,7 +790,7 @@ final class PhasmTerminalSurfaceView: AppTerminalView {
         let lowerKey = rawKey.lowercased()
         let f12Key = String(UnicodeScalar(NSF12FunctionKey)!)
 
-        if mods == .option && rawKey == f12Key {
+        if mods == .option && (rawKey == f12Key || event.keyCode == 111) {
             return true
         }
 
@@ -798,7 +806,7 @@ final class PhasmTerminalSurfaceView: AppTerminalView {
         if mods == [.command, .shift] {
             let keys: Set<String> = ["d", "o", "e", "f", "n", "p", "\\", "z"]
             let keyCodes: Set<UInt16> = [2, 31, 14, 3, 45, 35, 42, 6]
-            return keys.contains(lowerKey) || keyCodes.contains(event.keyCode) || rawKey == f12Key
+            return keys.contains(lowerKey) || keyCodes.contains(event.keyCode) || rawKey == f12Key || event.keyCode == 111
         }
         return false
     }

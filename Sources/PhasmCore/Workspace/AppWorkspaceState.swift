@@ -2,10 +2,9 @@ import Foundation
 
 public enum SidebarSection: String, Sendable, Equatable, Codable, CaseIterable {
     case workspaces
-    case terminals
     case git
 
-    public static let defaultVisibleSections: Set<SidebarSection> = [.workspaces, .terminals, .git]
+    public static let defaultVisibleSections: Set<SidebarSection> = [.workspaces, .git]
 }
 
 public enum GitPanelTab: String, Sendable, Equatable, Codable, CaseIterable {

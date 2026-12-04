@@ -2,9 +2,8 @@ import Foundation
 
 public struct PhasmProject: Codable, Identifiable, Equatable, Sendable {
     public static let defaultSectionHeightRatios: [String: Double] = [
-        SidebarSection.workspaces.rawValue: 0.27,
-        SidebarSection.terminals.rawValue: 0.27,
-        SidebarSection.git.rawValue: 0.46,
+        SidebarSection.workspaces.rawValue: 0.45,
+        SidebarSection.git.rawValue: 0.55,
     ]
 
     public let id: UUID
@@ -133,7 +132,8 @@ public struct PhasmProject: Codable, Identifiable, Equatable, Sendable {
         restoreTerminals: Bool = false
     ) -> (appState: AppWorkspaceState, sectionHeightRatios: [SidebarSection: Double]) {
         let restoredWorkspaces = workspaces.map { $0.toWorkspaceContext(restoreTerminals: restoreTerminals) }
-        let restoredSections = Set(visibleSections)
+        let decodedSections = Set(visibleSections)
+        let restoredSections = decodedSections.isEmpty ? SidebarSection.defaultVisibleSections : decodedSections
         let appState = AppWorkspaceState(
             workspaces: restoredWorkspaces,
             activeWorkspaceID: activeWorkspaceID,
@@ -150,7 +150,7 @@ public struct PhasmProject: Codable, Identifiable, Equatable, Sendable {
             }
         }
         for section in SidebarSection.allCases where restoredRatios[section] == nil {
-            restoredRatios[section] = Self.defaultSectionHeightRatios[section.rawValue] ?? 0.33
+            restoredRatios[section] = Self.defaultSectionHeightRatios[section.rawValue] ?? 0.5
         }
 
         return (appState, restoredRatios)

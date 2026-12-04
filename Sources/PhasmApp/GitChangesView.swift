@@ -257,22 +257,22 @@ final class GitChangesView: NSView, PhasmThemeRefreshable {
         addSubview(commitSplitButton)
 
         NSLayoutConstraint.activate([
-            filterRowView.topAnchor.constraint(equalTo: topAnchor, constant: 4),
-            filterRowView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: PhasmSpacing.sm),
-            filterRowView.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -PhasmSpacing.sm),
-            filterRowView.heightAnchor.constraint(equalToConstant: 24),
+            filterRowView.topAnchor.constraint(equalTo: topAnchor, constant: SidebarSearchBarView.topInset),
+            filterRowView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: SidebarSearchBarView.horizontalInset),
+            filterRowView.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -SidebarSearchBarView.horizontalInset),
+            filterRowView.heightAnchor.constraint(equalToConstant: SidebarSearchBarView.defaultHeight),
 
             searchBar.centerYAnchor.constraint(equalTo: filterRowView.centerYAnchor),
             searchBar.leadingAnchor.constraint(equalTo: filterRowView.leadingAnchor),
             searchBar.trailingAnchor.constraint(equalTo: viewModeButton.leadingAnchor, constant: -4),
-            searchBar.heightAnchor.constraint(equalToConstant: 24),
+            searchBar.heightAnchor.constraint(equalToConstant: SidebarSearchBarView.defaultHeight),
 
             viewModeButton.centerYAnchor.constraint(equalTo: filterRowView.centerYAnchor),
             viewModeButton.trailingAnchor.constraint(equalTo: filterRowView.trailingAnchor),
             viewModeButton.widthAnchor.constraint(equalToConstant: 22),
             viewModeButton.heightAnchor.constraint(equalToConstant: 22),
 
-            scrollView.topAnchor.constraint(equalTo: filterRowView.bottomAnchor, constant: 4),
+            scrollView.topAnchor.constraint(equalTo: filterRowView.bottomAnchor, constant: SidebarSearchBarView.bottomSpacing),
             scrollView.leadingAnchor.constraint(equalTo: leadingAnchor),
             scrollView.trailingAnchor.constraint(equalTo: trailingAnchor),
             scrollView.bottomAnchor.constraint(equalTo: commitDivider.topAnchor),

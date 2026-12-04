@@ -313,9 +313,8 @@ final class PhasmAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidat
         initialDirectory: URL?
     ) -> PhasmProject {
         let defaultRatios: [SidebarSection: Double] = [
-            .workspaces: 0.27,
-            .terminals: 0.27,
-            .git: 0.46,
+            .workspaces: 0.45,
+            .git: 0.55,
         ]
         let initialState: AppWorkspaceState
         let projectName: String
@@ -1579,8 +1578,8 @@ final class PhasmAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidat
         activeWindowController?.openProjectTreeInActiveWorkspace()
     }
 
-    @objc private func toggleTerminalsSidebar(_ sender: Any?) {
-        activeWindowController?.toggleSidebar(section: .terminals)
+    @objc private func toggleWorkspacesSidebar(_ sender: Any?) {
+        activeWindowController?.toggleSidebar(section: .workspaces)
     }
 
     @objc private func toggleGitSidebar(_ sender: Any?) {
@@ -1749,7 +1748,7 @@ final class PhasmAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidat
         toggleMarkdownPreviewItem.keyEquivalentModifierMask = [.command, .shift]
         viewMenu.addItem(.separator())
         viewMenu.addItem(withTitle: "Project Files", action: #selector(openProjectTree(_:)), keyEquivalent: "1")
-        viewMenu.addItem(withTitle: "Terminals", action: #selector(toggleTerminalsSidebar(_:)), keyEquivalent: "2")
+        viewMenu.addItem(withTitle: "Workspaces", action: #selector(toggleWorkspacesSidebar(_:)), keyEquivalent: "2")
         viewMenu.addItem(withTitle: "Git Changes", action: #selector(toggleGitSidebar(_:)), keyEquivalent: "9")
         viewMenu.addItem(withTitle: "Git History", action: #selector(toggleGitHistorySidebar(_:)), keyEquivalent: "")
         viewMenu.addItem(.separator())
@@ -2990,9 +2989,27 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 
     private func installShiftShiftMonitor() {
         shiftEventMonitor = NSEvent.addLocalMonitorForEvents(matching: [.flagsChanged, .keyDown]) { [weak self] event in
-            self?.handleShiftShiftEvent(event)
+            guard let self else { return event }
+            if self.handleKeyWindowShortcut(event) {
+                return nil
+            }
+            self.handleShiftShiftEvent(event)
             return event
         }
+    }
+
+    private func handleKeyWindowShortcut(_ event: NSEvent) -> Bool {
+        guard event.type == .keyDown, window?.isKeyWindow == true else { return false }
+        let mods = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        let rawKey = event.charactersIgnoringModifiers ?? ""
+        let f12Key = String(UnicodeScalar(NSF12FunctionKey)!)
+        if mods == .option && (rawKey == f12Key || event.keyCode == 111) {
+            shiftPressInProgress = false
+            lastShiftTapTime = 0
+            toggleSidebar(section: .workspaces)
+            return true
+        }
+        return false
     }
 
     private func handleShiftShiftEvent(_ event: NSEvent) {
@@ -4647,9 +4664,6 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     }
 
     private func wireCallbacks() {
-        toolRail.onToggleSidebar = { [weak self] in
-            self?.toggleSidebar(section: nil)
-        }
         toolRail.onNewTerminal = { [weak self] in
             self?.addTerminalSession()
         }
@@ -4671,9 +4685,6 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         toolRail.onWorkspaces = { [weak self] in
             self?.toggleSidebar(section: .workspaces)
         }
-        toolRail.onTerminals = { [weak self] in
-            self?.toggleSidebar(section: .terminals)
-        }
         toolRail.onSelectGitTab = { [weak self] tab in
             self?.toggleGitTab(tab)
         }
@@ -4688,6 +4699,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             self.scheduleProjectSave()
         }
 
+        leftController.onToggleSidebar = { [weak self] in
+            self?.toggleSidebar(section: nil)
+        }
         leftController.onFocusSection = { [weak self] section in
             guard let self, self.appState.focusedSection != section else { return }
             self.appState.focusedSection = section
@@ -4965,6 +4979,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         }
         mainAreaController.onQuickOpen = { [weak self] in
             self?.showQuickOpen()
+        }
+        mainAreaController.onToggleSidebar = { [weak self] in
+            self?.toggleSidebar(section: nil)
         }
         mainAreaController.onOpenFile = { [weak self] url in
             self?.openFileAndFocusEditor(url)

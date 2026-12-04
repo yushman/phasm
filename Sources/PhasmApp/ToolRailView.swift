@@ -3,10 +3,8 @@ import PhasmCore
 
 @MainActor
 final class ToolRailView: NSView {
-    var onToggleSidebar: (() -> Void)?
     var onProject: (() -> Void)?
     var onWorkspaces: (() -> Void)?
-    var onTerminals: (() -> Void)?
     var onSelectGitTab: ((GitPanelTab) -> Void)?
     var onSearch: (() -> Void)?
 
@@ -25,15 +23,6 @@ final class ToolRailView: NSView {
     private var frostedTopFullConstraint: NSLayoutConstraint?
     private var frostedTopBelowHeaderConstraint: NSLayoutConstraint?
     private let stack = NSStackView()
-    private let sidebarToggleButton = PhasmHoverButton(
-        symbolName: "sidebar.left",
-        lucideName: "panel-left",
-        iconSize: 15,
-        pointSize: 13.5,
-        weight: .regular,
-        cornerRadius: PhasmRadius.s,
-        toolTip: "Toggle Sidebar (Cmd+Shift+F12)"
-    )
     private let workspacesButton = PhasmHoverButton(
         symbolName: "square.stack.3d.up",
         lucideName: "layers",
@@ -41,16 +30,7 @@ final class ToolRailView: NSView {
         pointSize: 14,
         weight: .regular,
         cornerRadius: PhasmRadius.s,
-        toolTip: "Workspaces"
-    )
-    private let terminalsButton = PhasmHoverButton(
-        symbolName: "terminal",
-        lucideName: "terminal",
-        iconSize: 15,
-        pointSize: 14,
-        weight: .regular,
-        cornerRadius: PhasmRadius.s,
-        toolTip: "Terminals (Cmd+2 / Opt+F12)"
+        toolTip: "Workspaces (Cmd+2 / Opt+F12)"
     )
     private let gitSectionDivider = PhasmHairlineView(orientation: .horizontal)
     private let gitBranchesButton = PhasmHoverButton(
@@ -64,7 +44,7 @@ final class ToolRailView: NSView {
     )
     private let gitChangesButton = PhasmHoverButton(
         symbolName: "plus.forwardslash.minus",
-        lucideName: "file-diff",
+        lucideName: "git-compare-arrows",
         iconSize: 15,
         pointSize: 14,
         weight: .regular,
@@ -125,12 +105,8 @@ final class ToolRailView: NSView {
         stack.spacing = PhasmSpacing.xs
         stack.translatesAutoresizingMaskIntoConstraints = false
 
-        sidebarToggleButton.target = self
-        sidebarToggleButton.action = #selector(toggleSidebarTapped)
         workspacesButton.target = self
         workspacesButton.action = #selector(workspacesTapped)
-        terminalsButton.target = self
-        terminalsButton.action = #selector(terminalsTapped)
         gitBranchesButton.target = self
         gitBranchesButton.action = #selector(gitBranchesTapped)
         gitChangesButton.target = self
@@ -144,7 +120,7 @@ final class ToolRailView: NSView {
         searchButton.target = self
         searchButton.action = #selector(searchTapped)
 
-        let topSidebarButtons = [sidebarToggleButton, workspacesButton, terminalsButton]
+        let topSidebarButtons = [workspacesButton]
         let gitButtons = [gitBranchesButton, gitChangesButton, gitHistoryButton]
         let toolButtons = [addButton, projectButton, searchButton]
 
@@ -162,7 +138,7 @@ final class ToolRailView: NSView {
         }
 
         stack.addArrangedSubview(gitSectionDivider)
-        stack.setCustomSpacing(6, after: terminalsButton)
+        stack.setCustomSpacing(6, after: workspacesButton)
         stack.setCustomSpacing(6, after: gitSectionDivider)
 
         for button in gitButtons {
@@ -253,7 +229,6 @@ final class ToolRailView: NSView {
     ) {
         self.agents = agents.isEmpty ? PhasmConfig.defaultAgents : agents
         self.isSidebarVisible = isSidebarVisible
-        sidebarToggleButton.isActiveState = isSidebarVisible
 
         if isSidebarVisible {
             frostedTopBelowHeaderConstraint?.isActive = false
@@ -268,14 +243,12 @@ final class ToolRailView: NSView {
 
         let sectionAlpha: CGFloat = isSidebarVisible ? 1.0 : 0.45
         workspacesButton.alphaValue = sectionAlpha
-        terminalsButton.alphaValue = sectionAlpha
         gitBranchesButton.alphaValue = sectionAlpha
         gitChangesButton.alphaValue = sectionAlpha
         gitHistoryButton.alphaValue = sectionAlpha
 
         let isGitVisible = isSidebarVisible && visibleSections.contains(.git)
         workspacesButton.isActiveState = isSidebarVisible && visibleSections.contains(.workspaces)
-        terminalsButton.isActiveState = isSidebarVisible && visibleSections.contains(.terminals)
         gitBranchesButton.isActiveState = isGitVisible && activeGitTab == .branches
         gitChangesButton.isActiveState = isGitVisible && activeGitTab == .changes
         gitHistoryButton.isActiveState = isGitVisible && activeGitTab == .history
@@ -283,10 +256,6 @@ final class ToolRailView: NSView {
 
         projectButton.isActiveState = isProjectTreeActive
         searchButton.isActiveState = false
-    }
-
-    @objc private func toggleSidebarTapped() {
-        onToggleSidebar?()
     }
 
     @objc private func addButtonTapped() {
@@ -361,10 +330,6 @@ final class ToolRailView: NSView {
 
     @objc private func workspacesTapped() {
         onWorkspaces?()
-    }
-
-    @objc private func terminalsTapped() {
-        onTerminals?()
     }
 
     @objc private func gitBranchesTapped() {
@@ -455,9 +420,7 @@ extension ToolRailView: PhasmThemeRefreshable {
         separator.refreshTheme()
         gitChangesBadge.refreshTheme()
         for button in [
-            sidebarToggleButton,
             workspacesButton,
-            terminalsButton,
             gitBranchesButton,
             gitChangesButton,
             gitHistoryButton,

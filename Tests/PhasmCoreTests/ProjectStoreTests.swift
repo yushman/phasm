@@ -48,9 +48,8 @@ struct ProjectStoreTests {
             sidebarWidth: 312
         )
         let ratios: [SidebarSection: Double] = [
-            .workspaces: 0.2,
-            .terminals: 0.3,
-            .git: 0.5,
+            .workspaces: 0.35,
+            .git: 0.65,
         ]
 
         let projectID = UUID()
@@ -74,9 +73,8 @@ struct ProjectStoreTests {
         #expect(restoredState.isSidebarVisible == false)
         #expect(restoredState.visibleSections == [.workspaces, .git])
         #expect(restoredState.sidebarWidth == 312)
-        #expect(restored.sectionHeightRatios[.workspaces] == 0.2)
-        #expect(restored.sectionHeightRatios[.terminals] == 0.3)
-        #expect(restored.sectionHeightRatios[.git] == 0.5)
+        #expect(restored.sectionHeightRatios[.workspaces] == 0.35)
+        #expect(restored.sectionHeightRatios[.git] == 0.65)
 
         // Verify zero terminal tabs exist anywhere
         #expect(restoredState.allTerminalWorks().isEmpty)
@@ -574,7 +572,7 @@ struct ProjectStoreTests {
     @Test("Legacy PhasmProject JSON with gitHistory decodes cleanly dropping gitHistory")
     func decodesLegacyProjectJSONWithGitHistory() throws {
         #expect(PhasmProject.defaultSectionHeightRatios["gitHistory"] == nil)
-        #expect(Set(PhasmProject.defaultSectionHeightRatios.keys) == Set(["workspaces", "terminals", "git"]))
+        #expect(Set(PhasmProject.defaultSectionHeightRatios.keys) == Set(["workspaces", "git"]))
 
         let projectID = UUID()
         let workspaceID = UUID()
@@ -624,11 +622,94 @@ struct ProjectStoreTests {
         decoder.dateDecodingStrategy = .iso8601
         let project = try decoder.decode(PhasmProject.self, from: Data(legacyJSON.utf8))
         #expect(project.id == projectID)
-        #expect(project.visibleSections == [.workspaces, .terminals, .git])
+        #expect(project.visibleSections == [.workspaces, .git])
 
         let restored = project.restoreAppState()
-        #expect(restored.appState.visibleSections == [.workspaces, .terminals, .git])
+        #expect(restored.appState.visibleSections == [.workspaces, .git])
         #expect(Set(restored.sectionHeightRatios.keys) == Set(SidebarSection.allCases))
         #expect(restored.sectionHeightRatios[.git] == 0.46)
+    }
+
+    @Test("Legacy PhasmProject JSON containing terminals in visibleSections and sectionHeightRatios decodes cleanly dropping terminals")
+    func decodesLegacyProjectJSONWithTerminals() throws {
+        #expect(PhasmProject.defaultSectionHeightRatios == [
+            SidebarSection.workspaces.rawValue: 0.45,
+            SidebarSection.git.rawValue: 0.55,
+        ])
+
+        let projectID = UUID()
+        let workspaceID = UUID()
+        let groupID = UUID()
+
+        let legacyJSON = """
+        {
+          "activeWorkspaceID" : "\(workspaceID.uuidString)",
+          "id" : "\(projectID.uuidString)",
+          "isSidebarVisible" : true,
+          "name" : "Legacy Terminals Project",
+          "sectionHeightRatios" : {
+            "git" : 0.46,
+            "terminals" : 0.27,
+            "workspaces" : 0.27
+          },
+          "sidebarWidth" : 280,
+          "updatedAt" : "2025-01-01T00:00:00Z",
+          "visibleSections" : [
+            "workspaces",
+            "terminals",
+            "git"
+          ],
+          "workspaces" : [
+            {
+              "activeGroupID" : "\(groupID.uuidString)",
+              "id" : "\(workspaceID.uuidString)",
+              "mainPaneRoot" : {
+                "tabs" : {
+                  "_0" : {
+                    "id" : "\(groupID.uuidString)",
+                    "tabs" : []
+                  }
+                }
+              },
+              "name" : "Repo",
+              "recentFilePaths" : [],
+              "rootPath" : "/tmp/repo"
+            }
+          ]
+        }
+        """
+
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let project = try decoder.decode(PhasmProject.self, from: Data(legacyJSON.utf8))
+        #expect(project.id == projectID)
+        #expect(project.visibleSections == [.workspaces, .git])
+
+        let restored = project.restoreAppState()
+        #expect(restored.appState.visibleSections == [.workspaces, .git])
+        #expect(Set(restored.sectionHeightRatios.keys) == Set([.workspaces, .git]))
+        #expect(restored.sectionHeightRatios[.workspaces] == 0.27)
+        #expect(restored.sectionHeightRatios[.git] == 0.46)
+
+        // Legacy project with only "terminals" visible decodes to empty visibleSections and restores defaultVisibleSections
+        let terminalsOnlyJSON = legacyJSON.replacingOccurrences(
+            of: """
+              "visibleSections" : [
+                "workspaces",
+                "terminals",
+                "git"
+              ],
+            """,
+            with: """
+              "visibleSections" : [
+                "terminals"
+              ],
+            """
+        )
+        let terminalsOnlyProject = try decoder.decode(PhasmProject.self, from: Data(terminalsOnlyJSON.utf8))
+        #expect(terminalsOnlyProject.visibleSections.isEmpty)
+        let restoredTerminalsOnly = terminalsOnlyProject.restoreAppState()
+        #expect(restoredTerminalsOnly.appState.visibleSections == SidebarSection.defaultVisibleSections)
+        #expect(restoredTerminalsOnly.appState.focusedSection == .workspaces)
     }
 }

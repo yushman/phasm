@@ -362,8 +362,8 @@ final class OnboardingSheetController: NSWindowController, NSWindowDelegate {
         let terminalWorksCard = OnboardingFeatureCard(
             lucideName: "terminal",
             fallbackSymbol: "terminal",
-            title: "Terminals Overview",
-            detail: "Live overview of running terminals and agent tasks across workspaces with Working and Needs Input badges.",
+            title: "Terminals in Workspaces",
+            detail: "Running terminals and agent tasks appear nested directly under their workspace in the Workspaces sidebar with Working and Needs Input badges.",
             trailingKeys: ["⌘2", "⌥F12"]
         )
 

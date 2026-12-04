@@ -71,7 +71,7 @@ final class KeymapsWindowController: NSWindowController, NSWindowDelegate, NSTex
             items: [
                 ShortcutItem(action: "Command Palette", keys: ["⌘⇧P"], keywords: "actions commands"),
                 ShortcutItem(action: "Project Files", keys: ["⌘1"], keywords: "tree explorer"),
-                ShortcutItem(action: "Terminals Sidebar", keys: ["⌘2"]),
+                ShortcutItem(action: "Workspaces Sidebar", keys: ["⌘2", "⌥F12"], keywords: "terminals agents"),
                 ShortcutItem(action: "Git Sidebar", keys: ["⌘9"], keywords: "branches changes history"),
                 ShortcutItem(action: "Split Pane Right", keys: ["⌘\\"]),
                 ShortcutItem(action: "Split Pane Down", keys: ["⌘⇧\\"]),

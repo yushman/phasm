@@ -10,7 +10,7 @@ Open multiple repositories in the same window via **File → Open...** (`⌘O`) 
 - **Git sidebar** (`⌘9`) with ToolRail switching across **Branches**, **Changes**, and **History** for branch tree/merge, staging, diffs, stashes, and commit history
 - **Per-project configuration** (`.phasm.toml` and `.phasm/plugins/`)
 
-Meanwhile, the **Terminals** sidebar (`⌘2`) gives you a single live overview of all running terminals and AI agent sessions across every open workspace, and `⌘J` jumps to the next terminal needing attention regardless of which workspace owns it.
+Meanwhile, the **Workspaces** sidebar (`⌘2` / `⌥F12`) gives you a live overview of all open repositories with their running terminals and AI agent sessions nested directly under each workspace, and `⌘J` jumps to the next terminal needing attention regardless of which workspace owns it.
 
 Use **File → New Window** when you want a separate macOS window.
 
@@ -75,7 +75,7 @@ tab_limit = 12
 | **Find in Files** | `⌘⇧F` | Project-wide text search (`rg` with fallback to `git grep` and native Swift search), with a **Match Case** toggle (`Aa`, `⌥⌘C`), **Exclude binaries** enabled by default, file mask filters (`*.swift, *.ts`, exclusions like `!*.md`), and a live read-only syntax-highlighted preview pane below results. |
 | **Command Palette** | `⌘⇧P` | Run built-in commands, Git actions, theme switches, and custom plugin actions. |
 | **Project Files** | `⌘1` | Toggle or focus the Project Files sidebar. |
-| **Terminals Sidebar** | `⌘2` | Toggle or focus the live Terminals & Agents sidebar. |
+| **Workspaces Sidebar** | `⌘2` / `⌥F12` | Toggle or focus the Workspaces sidebar with nested terminals & agent indicators. |
 | **Git Sidebar** | `⌘9` | Toggle or focus the unified Git sidebar (`Branches`, `Changes`, `History`). |
 
 ## Per-Project Overrides (`.phasm.toml`)

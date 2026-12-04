@@ -68,7 +68,7 @@ Code editors, Git diffs, Ghostty terminals, and AI agents live in one unified ta
 
 ### Multiple Workspaces in One Window
 
-Keep multiple repositories open side by side in a single window with isolated file trees, Git status, and `.phasm.toml` overrides while supervising every running terminal and agent task from one live sidebar.
+Keep multiple repositories open side by side in a single window with isolated file trees, Git status, and `.phasm.toml` overrides while supervising running terminals and agent tasks nested directly under each project in the **Workspaces** sidebar.
 
 <p align="center">
   <img src="Sources/PhasmApp/Resources/Onboarding/workspaces-terminal-works.png" width="360" alt="Workspaces & Terminals">

@@ -204,14 +204,14 @@ final class GitHistoryView: NSView, PhasmThemeRefreshable {
         addSubview(emptyLabel)
 
         NSLayoutConstraint.activate([
-            searchBar.topAnchor.constraint(equalTo: topAnchor, constant: PhasmSpacing.xs),
-            searchBar.leadingAnchor.constraint(equalTo: leadingAnchor, constant: PhasmSpacing.sm),
-            searchBar.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -PhasmSpacing.sm),
-            searchBar.heightAnchor.constraint(equalToConstant: 24),
+            searchBar.topAnchor.constraint(equalTo: topAnchor, constant: SidebarSearchBarView.topInset),
+            searchBar.leadingAnchor.constraint(equalTo: leadingAnchor, constant: SidebarSearchBarView.horizontalInset),
+            searchBar.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -SidebarSearchBarView.horizontalInset),
+            searchBar.heightAnchor.constraint(equalToConstant: SidebarSearchBarView.defaultHeight),
 
-            scopeBar.topAnchor.constraint(equalTo: searchBar.bottomAnchor, constant: 6),
-            scopeBar.leadingAnchor.constraint(equalTo: leadingAnchor, constant: PhasmSpacing.sm),
-            scopeBar.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -PhasmSpacing.sm),
+            scopeBar.topAnchor.constraint(equalTo: searchBar.bottomAnchor, constant: SidebarSearchBarView.bottomSpacing),
+            scopeBar.leadingAnchor.constraint(equalTo: leadingAnchor, constant: SidebarSearchBarView.horizontalInset),
+            scopeBar.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -SidebarSearchBarView.horizontalInset),
             scopeBar.heightAnchor.constraint(equalToConstant: 22),
 
             scopeStack.topAnchor.constraint(equalTo: scopeBar.topAnchor),
@@ -219,7 +219,7 @@ final class GitHistoryView: NSView, PhasmThemeRefreshable {
             scopeStack.leadingAnchor.constraint(equalTo: scopeBar.leadingAnchor),
             scopeStack.trailingAnchor.constraint(lessThanOrEqualTo: scopeBar.trailingAnchor),
 
-            scrollView.topAnchor.constraint(equalTo: scopeBar.bottomAnchor, constant: 4),
+            scrollView.topAnchor.constraint(equalTo: scopeBar.bottomAnchor, constant: SidebarSearchBarView.bottomSpacing),
             scrollView.leadingAnchor.constraint(equalTo: leadingAnchor),
             scrollView.trailingAnchor.constraint(equalTo: trailingAnchor),
             scrollView.bottomAnchor.constraint(equalTo: bottomAnchor),

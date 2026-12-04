@@ -1190,9 +1190,6 @@ struct PhasmCoreTests {
         var state = AppWorkspaceState()
 
         #expect(state.visibleSections == SidebarSection.defaultVisibleSections)
-        state.toggleSection(.terminals)
-        #expect(state.isSidebarVisible)
-        #expect(state.visibleSections == [.workspaces, .git])
         state.toggleSection(.workspaces)
         #expect(state.isSidebarVisible)
         #expect(state.visibleSections == [.git])
@@ -1207,10 +1204,10 @@ struct PhasmCoreTests {
         // Clicking section while collapsed opens only that section
         state.toggleSidebarCollapse()
         #expect(!state.isSidebarVisible)
-        state.toggleSection(.terminals)
+        state.toggleSection(.git)
         #expect(state.isSidebarVisible)
-        #expect(state.visibleSections == [.terminals])
-        #expect(state.focusedSection == .terminals)
+        #expect(state.visibleSections == [.git])
+        #expect(state.focusedSection == .git)
         // openOnlySection selects single section and expands sidebar
         state.openOnlySection(.workspaces)
         #expect(state.isSidebarVisible)
@@ -2405,7 +2402,7 @@ struct PhasmCoreTests {
 
         var state = AppWorkspaceState(
             isSidebarVisible: true,
-            visibleSections: [.workspaces, .terminals, .git],
+            visibleSections: [.workspaces, .git],
             focusedSection: .git
         )
 
@@ -2433,11 +2430,12 @@ struct PhasmCoreTests {
         #expect(state.focusedSection == .git)
     }
 
-    @Test("SidebarSection excludes gitHistory")
-    func testSidebarSectionExcludesGitHistory() {
-        #expect(SidebarSection.allCases == [.workspaces, .terminals, .git])
+    @Test("SidebarSection includes only workspaces and git and excludes terminals and gitHistory")
+    func testSidebarSectionIncludesOnlyWorkspacesAndGit() {
+        #expect(SidebarSection.allCases == [.workspaces, .git])
+        #expect(SidebarSection(rawValue: "terminals") == nil)
         #expect(SidebarSection(rawValue: "gitHistory") == nil)
-        #expect(SidebarSection.defaultVisibleSections == [.workspaces, .terminals, .git])
+        #expect(SidebarSection.defaultVisibleSections == [.workspaces, .git])
     }
 }
 

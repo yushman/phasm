@@ -34,32 +34,30 @@ Because external package fetches and `GhosttyKit.xcframework` builds require net
 ## 3. V2 Workspace-Centric Layout Model
 
 ```
-+-------------------------------------------------------------------------------+
-| T |  Workspace Sidebar       |  Unified Splittable Main Area                  |
-| o |  [ + Add ▾ ]             |  +---------------------+---------------------+ |
-| o |                          |  | Files | Code | Diff  | Terminal (Agent)    | |
-| l |  WorkSpaces List         |  +---------------------+---------------------+ |
-| R |   > phasm                |  |                     |                     | |
++---+--------------------------+------------------------------------------------+
+| T |  project         ⋮  [◧]  |  Unified Splittable Main Area                  |
+| o |                          |  +---------------------+---------------------+ |
+| o |  Workspaces              |  | Files | Code | Diff  | Terminal (Agent)    | |
+| l |   > phasm                |  +---------------------+---------------------+ |
+| R |       ● claude           |  |                     |                     | |
 | a |     api-server           |  | STTextView /        | libghostty Metal    | |
-| i |                          |  | DiffView /          | NSView              | |
-| l |  Terminal Works          |  | File Tree           |                     | |
-|   |   ● claude (phasm)       |  |                     |                     | |
-|   |   ✓ codex (api-server)   |  | (Arbitrary H/V      | (Split via          | |
+| i |       ✓ codex            |  | DiffView /          | NSView              | |
+| l |                          |  | File Tree           |                     | |
+|   |  Git        [main ▾] ⋯   |  |                     |                     | |
+|   |   3 changes              |  | (Arbitrary H/V      | (Split via          | |
 |   |                          |  |  MainPaneNode       |  MainPaneNode)      | |
-|   |  Git (Changes / …)       |  |  tab groups)        |                     | |
-|   |   main · 3 changes       |  +---------------------+---------------------+ |
+|   |                          |  |  tab groups)        |                     | |
 +---+--------------------------+------------------------------------------------+
 | workspace · branch (+a/-b) · changes | cursor · encoding · lang / cwd · proc  |
 +-------------------------------------------------------------------------------+
 ```
 
 1. **ToolRail**:
-   - Far-left icon strip providing instant toggles and focus jumps to `Workspace Sidebar` sections (**Workspaces**, **Terminals**, and—separated by a hairline divider—three Git view buttons: **Branches**, **Changes** with changed-file badge, and **History**).
+   - Far-left icon strip providing instant toggles and focus jumps to `Workspace Sidebar` sections (**Workspaces** `Cmd+2` / `Opt+F12` and—separated by a hairline divider—three Git view buttons: **Branches**, **Changes** with changed-file badge, and **History**), followed by a divider and tool actions (`+` Add menu to open a workspace, launch a terminal / configured `AgentPreset`, or create a file/scratch, **Project Files** `Cmd+1`, and **Find in Files** `Cmd+Shift+F`).
 2. **Collapsible `Workspace Sidebar`**:
-   - **`+ Add ▾` Bar**: Quick entrypoint to add a workspace folder or launch a terminal / configured `AgentPreset` (`Claude Code`, `Codex`, `Antigravity`, `OpenCode`).
-   - **`WorkSpaces List`**: Multi-workspace switcher showing all open project roots.
-   - **`Terminal Works`**: Cross-workspace list of active `.terminal` tabs with live activity, last command duration, and exit status; clicking a row switches to that workspace and focuses the corresponding terminal tab.
-   - **`Git` (`GitPanelContainerView`)**: Unified single-row header (clickable branch pill + `⋯` repository actions menu) and three rail-switched views scoped to the active workspace: **Branches** (`GitBranchesView`: `Recent`/`Local`/`Remote` tree, search, checkout, merge, rename/delete), **Changes** (`GitChangesView`: filterable tree/flat file list, staging, stashes, commit/amend), and **History** (`GitHistoryView`: search, branch/file scope chips, date-grouped commits with inline details and `Checkout`/`Cherry-pick`/`Revert`).
+   - **Header & Relocated `panel-left` Toggle**: Displays the active project title on the left and `openProjectButton` (`⋮`) plus the `panel-left` `sidebarToggleButton` at the trailing edge. When the sidebar is collapsed, the `panel-left` toggle moves to the main-area titlebar at `PhasmDesign.collapsedTabsLeadingInset` (immediately right of the macOS traffic lights, before the `MainTabGroupViewController` tabs or in `MainAreaViewController.emptyHeaderBar` when no workspaces are open).
+   - **`Workspaces` (`WorkspaceSidebarBuilder`)**: Multi-workspace list showing all open project roots with each workspace's running `.terminal` tabs indented directly underneath (live activity, last command duration, exit status, and optional subdirectory suffix when `cwd` differs from the workspace root; subagents remain collapsible under each terminal). Clicking a terminal row switches to that workspace and focuses the corresponding terminal tab.
+   - **`Git` (`GitPanelContainerView`)**: Unified single-row header (`"Git"` title on the left, right-aligned clickable branch pill anchored next to the `⋯` repository actions menu with a `>=` leading constraint from `"Git"`) and three rail-switched views scoped to the active workspace: **Branches** (`GitBranchesView`: `Recent`/`Local`/`Remote` tree, search, checkout, merge, rename/delete), **Changes** (`GitChangesView`: filterable tree/flat file list, staging, stashes, commit/amend), and **History** (`GitHistoryView`: search, branch/file scope chips, date-grouped commits with inline details and `Checkout`/`Cherry-pick`/`Revert`).
 3. **Unified Splittable `Main Area`**:
    - Recursive binary layout (`MainPaneNode`) of `MainTabGroup` panes.
    - Any `MainTabGroup` can host any tab kind side-by-side: **`Files`** (`.projectTree`), **`Code`** (`.file`), **`Diff`** (`.diff`), and **`Terminal`** (`.terminal`).
@@ -96,10 +94,10 @@ All domain logic lives in `PhasmCore` (UI-agnostic, testable with Swift Testing)
 
 - **`App`**: `NSApplication` lifecycle, menu bar, `MainWindowController`, global/contextual key dispatch, workspace open entrypoints.
 - **`Workspace`**: `AppWorkspaceState`, `WorkspaceContext`, multi-workspace management, `FSEvents` integration, `AgentChangeTracker`, recent/agent-touched file lists.
-- **`Layout`**: `MainPaneNode`, `MainTabGroup`, `ToolRail` + collapsible `Workspace Sidebar` + unified splittable `Main Area` coordination, pane collapse/restore, maximize/restore (`Cmd+Shift+F12`).
-- **`Sidebar`**: `SidebarSection` (`.workspaces`, `.terminals`, `.git`), `+ Add ▾` launcher (`AgentPreset`), `WorkSpaces List`, cross-workspace `Terminal Works`, and unified `Git` panel (`GitPanelContainerView` hosting `GitBranchesView`, `GitChangesView`, and `GitHistoryView` switched via `GitPanelTab` in `ToolRailView`).
+- **`Layout`**: `MainPaneNode`, `MainTabGroup`, `ToolRail` + collapsible `Workspace Sidebar` (toggled via `panel-left` in `LeftSidebarViewController` header when open, or `MainAreaViewController` / `MainTabGroupViewController` titlebar when closed) + unified splittable `Main Area` coordination, pane collapse/restore, maximize/restore (`Cmd+Shift+F12`).
+- **`Sidebar`**: `SidebarSection` (`.workspaces`, `.git`), `WorkspaceSidebarBuilder` (`WorkspaceSidebarRow`: `.workspace`, `.terminal`, `.subagent`) rendering workspaces with nested terminals and collapsible subagents, and unified `Git` panel (`GitPanelContainerView` hosting `GitBranchesView`, `GitChangesView`, and `GitHistoryView` switched via `GitPanelTab` in `ToolRailView`).
 - **`Editor & Files`**: `MainTabItem` (`.file`, `.diff`, `.projectTree`), lazy directory tree (`Files` tab), `STTextView` wrapper, `STPluginNeon` (`Neon` + `SwiftTreeSitter`) highlighter (`EditorLanguage`), `>1–2 MB` plain-text fallback, `DiffView` (`Unified` / `Side-by-Side`, hunk stage/revert, `F7`/`Shift+F7`).
-- **`Terminal`**: `MainTabKind.terminal(TerminalSession)`, `TerminalSplitNode`, `GhosttyKit` Metal `NSView` host, `TerminalLinkDetector` + OSC 8 handling, command duration/exit metadata for `Terminal Works`.
+- **`Terminal`**: `MainTabKind.terminal(TerminalSession)`, `TerminalSplitNode`, `GhosttyKit` Metal `NSView` host, `TerminalLinkDetector` + OSC 8 handling, command duration/exit metadata (`TerminalWorkItem`) displayed in nested `Workspaces` terminal rows.
 - **`Config`**: `PhasmConfig`, `AgentPreset`, `PhasmConfigLoader` (`~/.config/phasm/config.toml` + `.phasm.toml`, including `[[agents]]`).
 - **`Git`**: Async `git` process runner (`GitService`), `GitStatusParser` (`--porcelain=v2`), `GitHistoryParser`, `GitHistoryGrouping`, `GitBranchTreeBuilder`, unified/side-by-side diff parser, patch application for `Stage Hunk` / `Revert Hunk`.
 
@@ -109,12 +107,12 @@ All domain logic lives in `PhasmCore` (UI-agnostic, testable with Swift Testing)
 
 Core types in `Sources/PhasmCore/Workspace/AppWorkspaceState.swift` (with `TerminalSession`, `TerminalSplitNode`, and `AgentChangeTracker` in `WorkspaceState.swift` and `AgentPreset` in `Sources/PhasmCore/Config/PhasmConfig.swift`):
 
-- **`AppWorkspaceState`**: Top-level multi-workspace state holding `workspaces: [WorkspaceContext]`, `activeWorkspaceID`, `isSidebarVisible`, `focusedSection: SidebarSection?` (`.workspaces` | `.terminals` | `.git`), and `sidebarWidth`, paired with `GitPanelTab` (`.branches` | `.changes` | `.history`) for switching the unified Git panel view.
+- **`AppWorkspaceState`**: Top-level multi-workspace state holding `workspaces: [WorkspaceContext]`, `activeWorkspaceID`, `isSidebarVisible`, `focusedSection: SidebarSection?` (`.workspaces` | `.git`), and `sidebarWidth`, paired with `GitPanelTab` (`.branches` | `.changes` | `.history`) for switching the unified Git panel view.
 - **`WorkspaceContext`**: Per-project context holding `id`, `rootURL`, `name`, `mainPaneRoot: MainPaneNode`, `activeGroupID`, `recentFileURLs`, and `agentTracker: AgentChangeTracker`.
 - **`MainPaneNode`**: Recursive binary tree (`.tabs(MainTabGroup)` | `.split(axis:ratio:first:second:)`) representing the unified splittable `Main Area`, with pure helpers for opening, selecting, closing (auto-collapsing empty branches), and splitting tab groups.
 - **`MainTabGroup`**: Tab container (`id`, `tabs: [MainTabItem]`, `activeTabID`).
 - **`MainTabItem` / `MainTabKind`**: Unified tab representation (`id`, `title`, `fileURL`, `kind: .file(line:column:) | .diff(staged:) | .projectTree | .terminal(TerminalSession)`, `isDirty`, `hasExternalUpdate`, `isPinned`).
-- **`TerminalWorkItem`**: Cross-workspace projection (`workspaceID`, `workspaceName`, `tabID`, `groupID`, `session`, `lastCommandDurationNanos`, `lastExitCode`) powering `Terminal Works`.
+- **`TerminalWorkItem`**: Cross-workspace projection (`workspaceID`, `workspaceName`, `tabID`, `groupID`, `session`, `lastCommandDurationNanos`, `lastExitCode`) grouped under each owning workspace by `WorkspaceSidebarBuilder`.
 - **`TerminalSession` / `TerminalSplitNode`**: Terminal session metadata (`id`, `title`, `workingDirectory`, `foregroundProcess`, `activity: .idle | .running | .bell`, `splitRoot`, `lastCommandDurationNanos`, `lastExitCode`) and optional internal split tree.
 - **`AgentPreset`**: Configured CLI agent runner (`id`, `name`, `command`) loaded from `PhasmConfig.defaultAgents` and `[[agents]]` TOML overrides/extensions.
 - **`AgentChangeTracker`**: Distinguishes local editor writes from external agent edits using a **500ms editor-save suppression window** (with an injectable clock for deterministic tests) and records agent-touched URLs per workspace for badges and `Cmd+E` recents.
@@ -141,11 +139,11 @@ Core types in `Sources/PhasmCore/Workspace/AppWorkspaceState.swift` (with `Termi
 3. Phasm resolves relative paths against the terminal session's `cwd` first, then falls back to `WorkspaceContext.rootURL`.
 4. `WorkspaceContext.openFile(_:line:column:inGroup:)` opens or focuses the `.file` tab in the target `MainTabGroup` and scrolls to `line`/`column`.
 
-### 7.3 Multi-Workspace & Cross-Workspace `Terminal Works`
+### 7.3 Multi-Workspace & Nested Terminals in `Workspaces`
 1. Opening a folder calls `AppWorkspaceState.addOrSelectWorkspace(rootURL:)`, creating or focusing a `WorkspaceContext`.
-2. Launching an agent from `+ Add ▾` uses a configured `AgentPreset` (`command`) to open a `.terminal` tab in the active `WorkspaceContext`.
-3. `AppWorkspaceState.allTerminalWorks()` aggregates every `.terminal` tab across all open `WorkspaceContext`s into `Terminal Works` with activity state, duration, and exit code.
-4. Clicking an entry in `Terminal Works` invokes `AppWorkspaceState.focusTerminal(tabID:in:)`, switching `activeWorkspaceID` and focusing the owning `MainTabGroup` and tab.
+2. Launching an agent from `ToolRail` `+` (or the sidebar header `⋮` menu / Command Palette) uses a configured `AgentPreset` (`command`) to open a `.terminal` tab in the active `WorkspaceContext`.
+3. `AppWorkspaceState.allTerminalWorks()` aggregates every `.terminal` tab across all open `WorkspaceContext`s, and `WorkspaceSidebarBuilder.buildRows(...)` nests each terminal directly under its owning workspace row (with collapsible subagents when agent status is enabled).
+4. Clicking a nested terminal row in `Workspaces` invokes `AppWorkspaceState.focusTerminal(tabID:in:)`, switching `activeWorkspaceID` and focusing the owning `MainTabGroup` and tab.
 
 ### 7.4 Unified `Main Area` Splitting
 1. Splitting a pane calls `MainPaneNode.splitGroup(id:axis:newTab:ratio:)`, replacing a `.tabs(MainTabGroup)` leaf with `.split(axis:ratio:first:second:)` containing any tab kind (`Files`, `Code`, `Diff`, or `Terminal`).
@@ -171,7 +169,7 @@ Core types in `Sources/PhasmCore/Workspace/AppWorkspaceState.swift` (with `Termi
 | --- | --- | --- |
 | `Cmd+1` | Global | Toggle / focus `Workspace Sidebar` (`Workspaces` / `Files`) |
 | `Cmd+9` | Global | Toggle / focus `Workspace Sidebar` (`Git` — `Changes`) |
-| `Opt+F12` / `Cmd+2` | Global | Toggle / focus `Terminal Works` or open/focus active `Terminal` tab |
+| `Opt+F12` / `Cmd+2` | Global | Toggle / focus `Workspaces` sidebar (workspaces with nested terminals & agent indicators) |
 | `Cmd+Shift+F12` | Global | Maximize active `MainTabGroup` / restore unified split layout |
 | `Cmd+Shift+O` | Global | Quick Open file picker (scoped to active `WorkspaceContext`) |
 | `Cmd+Shift+F` | Global | Find in Files (`rg --json` in active `WorkspaceContext`) |
@@ -181,7 +179,7 @@ Core types in `Sources/PhasmCore/Workspace/AppWorkspaceState.swift` (with `Termi
 | `Esc`, `Ctrl+*` | Terminal focused | Always passed directly to the PTY (never intercepted by IDE chrome) |
 
 ### 8.4 Entrypoint (MVP)
-- **GUI-only for MVP**: `File -> Open...` (`Cmd+O`), `+ Add ▾` in `Workspace Sidebar`, Recent Projects menu, and folder Drag & Drop onto the app window/dock icon.
+- **GUI-only for MVP**: `File -> Open...` (`Cmd+O`), `+` in `ToolRail` / `⋮` in `Workspace Sidebar` header, Recent Projects menu, and folder Drag & Drop onto the app window/dock icon.
 - **Post-MVP**: CLI launcher `phasm .` via installed helper binary / URL scheme.
 
 ---
