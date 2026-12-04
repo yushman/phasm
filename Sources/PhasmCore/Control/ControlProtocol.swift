@@ -1,6 +1,12 @@
 import Darwin
 import Foundation
 
+public enum AgentResumeKind: String, Codable, Sendable, Equatable, CaseIterable {
+    case claude
+    case codex
+    case agy
+}
+
 public enum ControlAgentEventKind: String, Codable, Sendable, Equatable, CaseIterable {
     case taskStart = "task_start"
     case taskEnd = "task_end"
@@ -9,6 +15,7 @@ public enum ControlAgentEventKind: String, Codable, Sendable, Equatable, CaseIte
     case needsInput = "needs_input"
     case idle = "idle"
     case error = "error"
+    case sessionExit = "session_exit"
 }
 
 public struct ControlAgentEvent: Codable, Sendable, Equatable {
@@ -20,6 +27,8 @@ public struct ControlAgentEvent: Codable, Sendable, Equatable {
     public var tool: String?
     public var reason: String?
     public var cwd: String?
+    public var externalSessionID: String?
+    public var externalAgentKind: AgentResumeKind?
     public var timestamp: Date
 
     enum CodingKeys: String, CodingKey {
@@ -31,6 +40,8 @@ public struct ControlAgentEvent: Codable, Sendable, Equatable {
         case tool
         case reason
         case cwd
+        case externalSessionID = "external_session_id"
+        case externalAgentKind = "external_agent_kind"
         case timestamp
     }
 
@@ -43,6 +54,8 @@ public struct ControlAgentEvent: Codable, Sendable, Equatable {
         tool: String? = nil,
         reason: String? = nil,
         cwd: String? = nil,
+        externalSessionID: String? = nil,
+        externalAgentKind: AgentResumeKind? = nil,
         timestamp: Date = Date()
     ) {
         self.sessionID = sessionID
@@ -53,6 +66,8 @@ public struct ControlAgentEvent: Codable, Sendable, Equatable {
         self.tool = tool
         self.reason = reason
         self.cwd = cwd
+        self.externalSessionID = externalSessionID
+        self.externalAgentKind = externalAgentKind
         self.timestamp = timestamp
     }
 
@@ -70,6 +85,8 @@ public struct ControlAgentEvent: Codable, Sendable, Equatable {
         self.tool = try container.decodeIfPresent(String.self, forKey: .tool)
         self.reason = try container.decodeIfPresent(String.self, forKey: .reason)
         self.cwd = try container.decodeIfPresent(String.self, forKey: .cwd)
+        self.externalSessionID = try container.decodeIfPresent(String.self, forKey: .externalSessionID)
+        self.externalAgentKind = try container.decodeIfPresent(AgentResumeKind.self, forKey: .externalAgentKind)
         self.timestamp = try container.decodeIfPresent(Date.self, forKey: .timestamp) ?? Date()
     }
 
@@ -83,6 +100,8 @@ public struct ControlAgentEvent: Codable, Sendable, Equatable {
         try container.encodeIfPresent(tool, forKey: .tool)
         try container.encodeIfPresent(reason, forKey: .reason)
         try container.encodeIfPresent(cwd, forKey: .cwd)
+        try container.encodeIfPresent(externalSessionID, forKey: .externalSessionID)
+        try container.encodeIfPresent(externalAgentKind, forKey: .externalAgentKind)
         try container.encode(timestamp, forKey: .timestamp)
     }
 }
@@ -103,6 +122,8 @@ public enum ControlRequest: Sendable, Equatable, Codable {
         case tool
         case reason
         case cwd
+        case externalSessionID = "external_session_id"
+        case externalAgentKind = "external_agent_kind"
         case timestamp
         case path
         case line
@@ -127,6 +148,8 @@ public enum ControlRequest: Sendable, Equatable, Codable {
                 tool: try container.decodeIfPresent(String.self, forKey: .tool),
                 reason: try container.decodeIfPresent(String.self, forKey: .reason),
                 cwd: try container.decodeIfPresent(String.self, forKey: .cwd),
+                externalSessionID: try container.decodeIfPresent(String.self, forKey: .externalSessionID),
+                externalAgentKind: try container.decodeIfPresent(AgentResumeKind.self, forKey: .externalAgentKind),
                 timestamp: try container.decodeIfPresent(Date.self, forKey: .timestamp) ?? Date()
             )
             self = .event(event)
@@ -168,6 +191,8 @@ public enum ControlRequest: Sendable, Equatable, Codable {
             try container.encodeIfPresent(event.tool, forKey: .tool)
             try container.encodeIfPresent(event.reason, forKey: .reason)
             try container.encodeIfPresent(event.cwd, forKey: .cwd)
+            try container.encodeIfPresent(event.externalSessionID, forKey: .externalSessionID)
+            try container.encodeIfPresent(event.externalAgentKind, forKey: .externalAgentKind)
             try container.encode(event.timestamp, forKey: .timestamp)
 
         case .open(let path, let line, let column, let sessionID):

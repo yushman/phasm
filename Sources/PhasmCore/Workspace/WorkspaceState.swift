@@ -172,6 +172,8 @@ public struct TerminalSession: Identifiable, Sendable, Equatable {
     public var splitRoot: TerminalSplitNode
     public var initialCommand: String?
     public var persistedInitialCommand: String?
+    public var externalSessionID: String?
+    public var externalAgentKind: AgentResumeKind?
     public var lastCommandDurationNanos: UInt64?
     public var lastExitCode: Int?
     public var agentState: AgentSessionState
@@ -185,6 +187,8 @@ public struct TerminalSession: Identifiable, Sendable, Equatable {
         splitRoot: TerminalSplitNode? = nil,
         initialCommand: String? = nil,
         persistedInitialCommand: String? = nil,
+        externalSessionID: String? = nil,
+        externalAgentKind: AgentResumeKind? = nil,
         lastCommandDurationNanos: UInt64? = nil,
         lastExitCode: Int? = nil,
         agentState: AgentSessionState = AgentSessionState()
@@ -197,13 +201,32 @@ public struct TerminalSession: Identifiable, Sendable, Equatable {
         self.splitRoot = splitRoot ?? .leaf(sessionID: id)
         self.initialCommand = initialCommand
         self.persistedInitialCommand = persistedInitialCommand
+        self.externalSessionID = externalSessionID
+        self.externalAgentKind = externalAgentKind
         self.lastCommandDurationNanos = lastCommandDurationNanos
         self.lastExitCode = lastExitCode
         self.agentState = agentState
     }
 
     public mutating func applyAgentEvent(_ event: ControlAgentEvent) {
+        if event.event == .sessionExit {
+            agentState = AgentSessionState()
+            persistedInitialCommand = nil
+            initialCommand = nil
+            externalSessionID = nil
+            externalAgentKind = nil
+            foregroundProcess = nil
+            activity = .idle
+            return
+        }
         agentState.applyAgentEvent(event)
+        if let rawExternalID = event.externalSessionID?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !rawExternalID.isEmpty {
+            externalSessionID = rawExternalID
+        }
+        if let kind = event.externalAgentKind {
+            externalAgentKind = kind
+        }
     }
 }
 

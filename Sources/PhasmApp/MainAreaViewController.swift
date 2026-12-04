@@ -1329,7 +1329,7 @@ final class MainTabGroupViewController: NSViewController {
                 }
                 kindTag = .file(tab.fileURL)
             case .terminal(let session):
-                isAgentBadge = session.initialCommand != nil
+                isAgentBadge = session.initialCommand != nil || session.agentState.isActiveOrAnnotated || session.externalSessionID != nil
                 kindTag = .terminal(activity: session.activity)
             case .diff(let staged):
                 isAgentBadge = false

@@ -141,6 +141,9 @@ public struct AgentSessionState: Codable, Sendable, Equatable {
                 ?? Self.sanitizeSingleLine(event.title)
                 ?? "Error"
             updatedAt = event.timestamp
+
+        case .sessionExit:
+            self = AgentSessionState()
         }
     }
 

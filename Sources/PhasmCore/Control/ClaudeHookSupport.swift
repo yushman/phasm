@@ -10,6 +10,7 @@ public enum ClaudeHookMapper {
 
         let tool = stringValue(json["tool_name"])
         let parentAgentID = stringValue(json["parent_agent_id"])
+        let externalSessionID = extractExternalSessionID(from: json)
 
         switch eventName {
         case "UserPromptSubmit":
@@ -19,7 +20,9 @@ public enum ClaudeHookMapper {
                 event: .taskStart,
                 title: prompt,
                 parentAgentID: parentAgentID,
-                tool: tool
+                tool: tool,
+                externalSessionID: externalSessionID,
+                externalAgentKind: .claude
             )
 
         case "SubagentStart":
@@ -36,7 +39,9 @@ public enum ClaudeHookMapper {
                 title: title,
                 agentID: agentID,
                 parentAgentID: parentAgentID,
-                tool: tool
+                tool: tool,
+                externalSessionID: externalSessionID,
+                externalAgentKind: .claude
             )
 
         case "SubagentStop":
@@ -53,7 +58,9 @@ public enum ClaudeHookMapper {
                 title: title,
                 agentID: agentID,
                 parentAgentID: parentAgentID,
-                tool: tool
+                tool: tool,
+                externalSessionID: externalSessionID,
+                externalAgentKind: .claude
             )
 
         case "Notification":
@@ -66,7 +73,9 @@ public enum ClaudeHookMapper {
                 title: stringValue(json["title"]),
                 parentAgentID: parentAgentID,
                 tool: tool,
-                reason: reason
+                reason: reason,
+                externalSessionID: externalSessionID,
+                externalAgentKind: .claude
             )
 
         case "Stop":
@@ -74,12 +83,22 @@ public enum ClaudeHookMapper {
                 sessionID: sessionID,
                 event: .taskEnd,
                 parentAgentID: parentAgentID,
-                tool: tool
+                tool: tool,
+                externalSessionID: externalSessionID,
+                externalAgentKind: .claude
             )
 
         default:
             return nil
         }
+    }
+
+    private static func extractExternalSessionID(from json: [String: Any]) -> String? {
+        stringValue(json["session_id"])
+            ?? stringValue(json["sessionId"])
+            ?? stringValue(json["conversation_id"])
+            ?? stringValue(json["conversationId"])
+            ?? stringValue(json["thread_id"])
     }
 
     private static func stringValue(_ raw: Any?) -> String? {

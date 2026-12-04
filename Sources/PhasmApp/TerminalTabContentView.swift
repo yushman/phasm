@@ -481,7 +481,7 @@ final class TerminalTabContentView: NSView {
     private static func loginShellCommand(for rawCommand: String) -> String? {
         let trimmed = rawCommand.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
-        let script = "\(trimmed); exec zsh -il"
+        let script = "\(trimmed); if [ -n \"$PHASM_CLI\" ] && [ -x \"$PHASM_CLI\" ]; then \"$PHASM_CLI\" event session_exit >/dev/null 2>&1; elif command -v phasm >/dev/null 2>&1; then phasm event session_exit >/dev/null 2>&1; fi; exec zsh -il"
         let escaped = script.replacingOccurrences(of: "'", with: "'\\''")
         return "/bin/zsh -ilc '\(escaped)'"
     }

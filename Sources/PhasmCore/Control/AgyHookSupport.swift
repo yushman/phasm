@@ -10,6 +10,7 @@ public enum AgyHookMapper {
 
         let toolCall = json["toolCall"] as? [String: Any]
         let toolName = stringValue(toolCall?["name"]) ?? stringValue(json["toolName"])
+        let externalSessionID = extractExternalSessionID(from: json)
 
         switch eventName {
         case "PreInvocation":
@@ -17,7 +18,9 @@ public enum AgyHookMapper {
             return ControlAgentEvent(
                 sessionID: sessionID,
                 event: .taskStart,
-                title: prompt
+                title: prompt,
+                externalSessionID: externalSessionID,
+                externalAgentKind: .agy
             )
 
         case "PreToolUse":
@@ -30,7 +33,9 @@ public enum AgyHookMapper {
                     sessionID: sessionID,
                     event: .needsInput,
                     tool: toolName,
-                    reason: question
+                    reason: question,
+                    externalSessionID: externalSessionID,
+                    externalAgentKind: .agy
                 )
 
             case "invoke_subagent":
@@ -44,7 +49,9 @@ public enum AgyHookMapper {
                     event: .subagentStart,
                     title: role,
                     agentID: agentID,
-                    tool: toolName
+                    tool: toolName,
+                    externalSessionID: externalSessionID,
+                    externalAgentKind: .agy
                 )
 
             default:
@@ -56,7 +63,9 @@ public enum AgyHookMapper {
             return ControlAgentEvent(
                 sessionID: sessionID,
                 event: .taskStart,
-                tool: toolName
+                tool: toolName,
+                externalSessionID: externalSessionID,
+                externalAgentKind: .agy
             )
 
         case "Stop":
@@ -66,7 +75,9 @@ public enum AgyHookMapper {
                 return ControlAgentEvent(
                     sessionID: sessionID,
                     event: .error,
-                    reason: reason
+                    reason: reason,
+                    externalSessionID: externalSessionID,
+                    externalAgentKind: .agy
                 )
             }
             if terminationReason == "TERMINAL_STEP_TYPE" {
@@ -75,7 +86,9 @@ public enum AgyHookMapper {
             if (json["fullyIdle"] as? Bool) != false {
                 return ControlAgentEvent(
                     sessionID: sessionID,
-                    event: .taskEnd
+                    event: .taskEnd,
+                    externalSessionID: externalSessionID,
+                    externalAgentKind: .agy
                 )
             }
             return nil
@@ -83,6 +96,14 @@ public enum AgyHookMapper {
         default:
             return nil
         }
+    }
+
+    private static func extractExternalSessionID(from json: [String: Any]) -> String? {
+        stringValue(json["conversationId"])
+            ?? stringValue(json["conversation_id"])
+            ?? stringValue(json["sessionId"])
+            ?? stringValue(json["session_id"])
+            ?? stringValue(json["thread_id"])
     }
 
     public static func stdoutResponse(for data: Data) -> String {

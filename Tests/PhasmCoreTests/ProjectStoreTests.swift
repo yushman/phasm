@@ -400,4 +400,113 @@ struct ProjectStoreTests {
         #expect(store.loadLastProject() == nil)
         #expect(store.listProjects().map(\.id) == [newer.id, older.id])
     }
+
+    @Test("ProjectStore persists/restores externalSessionID and externalAgentKind and decodes legacy terminal JSON")
+    func persistsExternalSessionAndDecodesLegacyTerminalJSON() throws {
+        let tempRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("PhasmProjectStoreExternalSession-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempRoot) }
+
+        let store = PhasmProjectStore(baseDirectory: tempRoot)
+        let repo = tempRoot.appendingPathComponent("repo", isDirectory: true)
+
+        var ws = WorkspaceContext(rootURL: repo, name: "Repo")
+        let agentSession = TerminalSession(
+            title: "Claude Code",
+            workingDirectory: repo,
+            initialCommand: "claude-mm --skip-permissions --settings /tmp/h.json",
+            persistedInitialCommand: "claude-mm --skip-permissions",
+            externalSessionID: "sess-xyz-789",
+            externalAgentKind: .claude
+        )
+        let agentTab = ws.openTerminal(agentSession)
+
+        let state = AppWorkspaceState(workspaces: [ws], activeWorkspaceID: ws.id)
+        let project = PhasmProject.snapshot(
+            name: "Resume Project",
+            appState: state,
+            sectionHeightRatios: [:]
+        )
+
+        try store.saveProject(project)
+        let loaded = try #require(store.loadProject(id: project.id))
+        let restored = loaded.restoreAppState(restoreTerminals: true).appState
+        let restoredWs = try #require(restored.workspaces.first)
+        let restoredTab = try #require(restoredWs.activeGroup?.tabs.first(where: { $0.id == agentTab.id }))
+        guard case .terminal(let restoredSession) = restoredTab.kind else {
+            Issue.record("Expected terminal tab")
+            return
+        }
+        #expect(restoredSession.persistedInitialCommand == "claude-mm --skip-permissions")
+        #expect(restoredSession.externalSessionID == "sess-xyz-789")
+        #expect(restoredSession.externalAgentKind == .claude)
+
+        // Legacy saved terminal JSON without externalSessionID / externalAgentKind decodes cleanly
+        let legacyProjectID = UUID()
+        let legacyWsID = UUID()
+        let legacyGroupID = UUID()
+        let legacyTabID = UUID()
+        let legacySessionID = UUID()
+        let legacyJSON = """
+        {
+          "activeWorkspaceID" : "\(legacyWsID.uuidString)",
+          "id" : "\(legacyProjectID.uuidString)",
+          "isSidebarVisible" : true,
+          "name" : "Legacy Terminal Project",
+          "sectionHeightRatios" : {
+            "git" : 0.46,
+            "terminals" : 0.27,
+            "workspaces" : 0.27
+          },
+          "sidebarWidth" : 260,
+          "updatedAt" : "2025-01-01T00:00:00Z",
+          "visibleSections" : ["workspaces", "terminals", "git"],
+          "workspaces" : [
+            {
+              "activeGroupID" : "\(legacyGroupID.uuidString)",
+              "id" : "\(legacyWsID.uuidString)",
+              "mainPaneRoot" : {
+                "tabs" : {
+                  "_0" : {
+                    "activeTabID" : "\(legacyTabID.uuidString)",
+                    "id" : "\(legacyGroupID.uuidString)",
+                    "tabs" : [
+                      {
+                        "id" : "\(legacyTabID.uuidString)",
+                        "isPinned" : false,
+                        "kind" : {
+                          "terminal" : {
+                            "initialCommand" : "claude",
+                            "sessionID" : "\(legacySessionID.uuidString)",
+                            "workingDirectoryPath" : "/tmp/legacy"
+                          }
+                        },
+                        "title" : "Claude Code"
+                      }
+                    ]
+                  }
+                }
+              },
+              "name" : "Legacy Repo",
+              "recentFilePaths" : [],
+              "rootPath" : "/tmp/legacy"
+            }
+          ]
+        }
+        """
+
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let decodedLegacy = try decoder.decode(PhasmProject.self, from: Data(legacyJSON.utf8))
+        let restoredLegacy = decodedLegacy.restoreAppState(restoreTerminals: true).appState
+        let legacyTab = try #require(restoredLegacy.workspaces.first?.activeGroup?.tabs.first)
+        guard case .terminal(let legacySession) = legacyTab.kind else {
+            Issue.record("Expected legacy terminal tab")
+            return
+        }
+        #expect(legacySession.id == legacySessionID)
+        #expect(legacySession.persistedInitialCommand == "claude")
+        #expect(legacySession.externalSessionID == nil)
+        #expect(legacySession.externalAgentKind == nil)
+    }
 }

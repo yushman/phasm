@@ -11,6 +11,7 @@ public enum CodexHookMapper {
         let tool = stringValue(json["tool_name"])
         let parentAgentID = stringValue(json["parent_agent_id"])
         let cwd = stringValue(json["cwd"])
+        let externalSessionID = extractExternalSessionID(from: json)
 
         switch eventName {
         case "UserPromptSubmit":
@@ -21,7 +22,9 @@ public enum CodexHookMapper {
                 title: prompt,
                 parentAgentID: parentAgentID,
                 tool: tool,
-                cwd: cwd
+                cwd: cwd,
+                externalSessionID: externalSessionID,
+                externalAgentKind: .codex
             )
 
         case "SubagentStart":
@@ -39,7 +42,9 @@ public enum CodexHookMapper {
                 agentID: agentID,
                 parentAgentID: parentAgentID,
                 tool: tool,
-                cwd: cwd
+                cwd: cwd,
+                externalSessionID: externalSessionID,
+                externalAgentKind: .codex
             )
 
         case "SubagentStop":
@@ -57,7 +62,9 @@ public enum CodexHookMapper {
                 agentID: agentID,
                 parentAgentID: parentAgentID,
                 tool: tool,
-                cwd: cwd
+                cwd: cwd,
+                externalSessionID: externalSessionID,
+                externalAgentKind: .codex
             )
 
         case "PermissionRequest", "Notification":
@@ -73,7 +80,9 @@ public enum CodexHookMapper {
                 parentAgentID: parentAgentID,
                 tool: tool,
                 reason: reason,
-                cwd: cwd
+                cwd: cwd,
+                externalSessionID: externalSessionID,
+                externalAgentKind: .codex
             )
 
         case "PreToolUse":
@@ -88,7 +97,9 @@ public enum CodexHookMapper {
                 parentAgentID: parentAgentID,
                 tool: tool,
                 reason: reason,
-                cwd: cwd
+                cwd: cwd,
+                externalSessionID: externalSessionID,
+                externalAgentKind: .codex
             )
 
         case "PostToolUse":
@@ -100,7 +111,9 @@ public enum CodexHookMapper {
                 event: .taskStart,
                 parentAgentID: parentAgentID,
                 tool: tool,
-                cwd: cwd
+                cwd: cwd,
+                externalSessionID: externalSessionID,
+                externalAgentKind: .codex
             )
 
         case "Stop":
@@ -109,12 +122,22 @@ public enum CodexHookMapper {
                 event: .taskEnd,
                 parentAgentID: parentAgentID,
                 tool: tool,
-                cwd: cwd
+                cwd: cwd,
+                externalSessionID: externalSessionID,
+                externalAgentKind: .codex
             )
 
         default:
             return nil
         }
+    }
+
+    private static func extractExternalSessionID(from json: [String: Any]) -> String? {
+        stringValue(json["session_id"])
+            ?? stringValue(json["thread_id"])
+            ?? stringValue(json["sessionId"])
+            ?? stringValue(json["conversation_id"])
+            ?? stringValue(json["conversationId"])
     }
 
     private static func firstQuestionText(from toolInput: [String: Any]?) -> String? {

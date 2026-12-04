@@ -2429,25 +2429,43 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     }
 
     private func prepareRestoredTerminals() {
-        guard isAgentControlEnabled,
-              let phasmPath = PhasmAppDelegate.resolvePhasmCLIPath(),
-              !ClaudeHooksInstaller.isInstalled(expectedExecutablePath: phasmPath) else {
-            return
-        }
+        let phasmPath = isAgentControlEnabled ? PhasmAppDelegate.resolvePhasmCLIPath() : nil
+        let needsPerSessionClaudeHooks: Bool = {
+            guard let phasmPath else { return false }
+            return !ClaudeHooksInstaller.isInstalled(expectedExecutablePath: phasmPath)
+        }()
+
         for wsIndex in appState.workspaces.indices {
             let terminalTabIDs = appState.workspaces[wsIndex].terminalTabs().map(\.id)
             for tabID in terminalTabIDs {
                 _ = appState.workspaces[wsIndex].updateTerminalSession(tabID: tabID) { session in
-                    guard let baseCommand = session.persistedInitialCommand ?? session.initialCommand,
-                          ClaudeHooksConfig.isClaudeCommand(baseCommand),
-                          let settingsURL = self.writeClaudeHookSettings(sessionID: session.id, phasmPath: phasmPath) else {
+                    guard let rawBase = session.persistedInitialCommand?.trimmingCharacters(in: .whitespacesAndNewlines),
+                          !rawBase.isEmpty else {
                         return
                     }
-                    session.persistedInitialCommand = baseCommand
-                    session.initialCommand = ClaudeHooksConfig.commandWithSettings(
-                        baseCommand,
-                        settingsFilePath: settingsURL.path
-                    )
+
+                    var launchCommand = rawBase
+                    if let extID = session.externalSessionID?.trimmingCharacters(in: .whitespacesAndNewlines),
+                       !extID.isEmpty {
+                        launchCommand = AgentSessionResume.resumeCommand(
+                            for: launchCommand,
+                            externalSessionID: extID,
+                            agentKind: session.externalAgentKind
+                        )
+                    }
+
+                    if needsPerSessionClaudeHooks,
+                       let phasmPath,
+                       (ClaudeHooksConfig.isClaudeCommand(rawBase) || session.externalAgentKind == .claude),
+                       let settingsURL = self.writeClaudeHookSettings(sessionID: session.id, phasmPath: phasmPath) {
+                        launchCommand = ClaudeHooksConfig.commandWithSettings(
+                            launchCommand,
+                            settingsFilePath: settingsURL.path
+                        )
+                    }
+
+                    session.persistedInitialCommand = rawBase
+                    session.initialCommand = launchCommand
                 }
             }
         }
@@ -2511,6 +2529,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         ]
 
         if let phasmPath = PhasmAppDelegate.resolvePhasmCLIPath() {
+            env["PHASM_CLI"] = phasmPath
             let binDir = URL(fileURLWithPath: phasmPath).deletingLastPathComponent().path
             let existingPath = ProcessInfo.processInfo.environment["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin"
             let pathComponents = existingPath.split(separator: ":").map(String.init)
@@ -2542,6 +2561,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     }
 
     func handleControlEvent(_ event: ControlAgentEvent) -> Bool {
+        guard !isTerminating else {
+            return false
+        }
         let transition: (workspaceID: UUID, tabID: UUID, previousStatus: AgentSessionStatus, newStatus: AgentSessionStatus)?
         if let sessionID = event.sessionID {
             transition = appState.applyAgentEvent(event, matchingSessionID: sessionID)
@@ -6855,6 +6877,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 session.lastCommandDurationNanos = durationNanos
                 if session.activity != .bell {
                     session.activity = .idle
+                }
+                if session.persistedInitialCommand == nil {
+                    session.agentState = AgentSessionState()
+                    session.externalSessionID = nil
+                    session.externalAgentKind = nil
                 }
             }
         }

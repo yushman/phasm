@@ -344,7 +344,9 @@ public struct SavedTabItem: Codable, Identifiable, Equatable, Sendable {
             sessionID: UUID,
             workingDirectoryPath: String,
             initialCommand: String?,
-            splitRoot: TerminalSplitNode?
+            splitRoot: TerminalSplitNode?,
+            externalSessionID: String? = nil,
+            externalAgentKind: AgentResumeKind? = nil
         )
     }
 
@@ -406,7 +408,9 @@ public struct SavedTabItem: Codable, Identifiable, Equatable, Sendable {
                 sessionID: session.id,
                 workingDirectoryPath: session.workingDirectory.standardizedFileURL.path,
                 initialCommand: session.persistedInitialCommand ?? session.initialCommand,
-                splitRoot: session.splitRoot
+                splitRoot: session.splitRoot,
+                externalSessionID: session.externalSessionID,
+                externalAgentKind: session.externalAgentKind
             )
             self.isPinned = tab.isPinned
         }
@@ -450,7 +454,7 @@ public struct SavedTabItem: Codable, Identifiable, Equatable, Sendable {
                 kind: .compareFiles(left: leftURL, right: rightURL),
                 isPinned: isPinned
             )
-        case .terminal(let sessionID, let workingDirectoryPath, let initialCommand, let splitRoot):
+        case .terminal(let sessionID, let workingDirectoryPath, let initialCommand, let splitRoot, let externalSessionID, let externalAgentKind):
             let dirURL = workingDirectoryPath.isEmpty
                 ? workspaceRoot.standardizedFileURL
                 : URL(fileURLWithPath: workingDirectoryPath, isDirectory: true).standardizedFileURL
@@ -462,7 +466,9 @@ public struct SavedTabItem: Codable, Identifiable, Equatable, Sendable {
                 activity: initialCommand != nil ? .running : .idle,
                 splitRoot: splitRoot ?? .leaf(sessionID: sessionID),
                 initialCommand: initialCommand,
-                persistedInitialCommand: initialCommand
+                persistedInitialCommand: initialCommand,
+                externalSessionID: externalSessionID,
+                externalAgentKind: externalAgentKind
             )
             return MainTabItem(
                 id: id,

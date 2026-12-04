@@ -1438,6 +1438,209 @@ struct AgentControlTests {
         #expect(try CodexHooksInstaller.refreshIfInstalled(hooksURL: codexURL, phasmExecutablePath: newPath, isExecutable: { _ in true }))
         #expect(CodexHooksInstaller.isInstalled(hooksURL: codexURL, expectedExecutablePath: newPath, isExecutable: { _ in true }))
     }
+
+    @Test("ControlAgentEvent and hook mappers round-trip externalSessionID, externalAgentKind, and sessionExit")
+    func externalSessionAndSessionExitProtocolAndHookMappers() throws {
+        let sessionID = UUID()
+        let fixedTimestamp = Date(timeIntervalSince1970: 1_700_000_500)
+        let event = ControlAgentEvent(
+            sessionID: sessionID,
+            event: .taskStart,
+            title: "Resume test",
+            externalSessionID: "sess-abc-123",
+            externalAgentKind: .claude,
+            timestamp: fixedTimestamp
+        )
+
+        let encoder = JSONEncoder()
+        let decoder = JSONDecoder()
+
+        let decodedEvent = try decoder.decode(ControlAgentEvent.self, from: try encoder.encode(event))
+        #expect(decodedEvent.externalSessionID == "sess-abc-123")
+        #expect(decodedEvent.externalAgentKind == .claude)
+
+        let request = ControlRequest.event(event)
+        let decodedRequest = try decoder.decode(ControlRequest.self, from: try encoder.encode(request))
+        if case .event(let reqEvent) = decodedRequest {
+            #expect(reqEvent.externalSessionID == "sess-abc-123")
+            #expect(reqEvent.externalAgentKind == .claude)
+        } else {
+            Issue.record("Expected .event request")
+        }
+
+        let exitRequest = ControlRequest.event(ControlAgentEvent(
+            sessionID: sessionID,
+            event: .sessionExit,
+            timestamp: fixedTimestamp
+        ))
+        let decodedExit = try decoder.decode(ControlRequest.self, from: try encoder.encode(exitRequest))
+        if case .event(let exitEvent) = decodedExit {
+            #expect(exitEvent.event == .sessionExit)
+        } else {
+            Issue.record("Expected .event request for sessionExit")
+        }
+
+        // Backward compatibility: legacy JSON without external fields decodes cleanly
+        let legacyJSON = Data(#"{"cmd":"event","event":"task_start","title":"Old"}"#.utf8)
+        let decodedLegacy = try decoder.decode(ControlRequest.self, from: legacyJSON)
+        if case .event(let legacyEvent) = decodedLegacy {
+            #expect(legacyEvent.event == .taskStart)
+            #expect(legacyEvent.externalSessionID == nil)
+            #expect(legacyEvent.externalAgentKind == nil)
+        } else {
+            Issue.record("Expected legacy .event request")
+        }
+
+        // Claude hook mapper extracts session_id and sets .claude
+        let claudeData = Data(#"{"hook_event_name":"UserPromptSubmit","prompt":"Hi","session_id":"claude-sess-1"}"#.utf8)
+        let claudeEvent = ClaudeHookMapper.mapHookPayload(claudeData, sessionID: sessionID)
+        #expect(claudeEvent?.externalSessionID == "claude-sess-1")
+        #expect(claudeEvent?.externalAgentKind == .claude)
+
+        // Codex hook mapper extracts thread_id / session_id and sets .codex
+        let codexData = Data(#"{"hook_event_name":"Stop","thread_id":"codex-thread-9"}"#.utf8)
+        let codexEvent = CodexHookMapper.mapHookPayload(codexData, sessionID: sessionID)
+        #expect(codexEvent?.externalSessionID == "codex-thread-9")
+        #expect(codexEvent?.externalAgentKind == .codex)
+
+        // Agy hook mapper extracts conversationId and sets .agy
+        let agyData = Data(#"{"hookEventName":"PreInvocation","lastUserInput":"Hello","conversationId":"agy-conv-7"}"#.utf8)
+        let agyEvent = AgyHookMapper.mapHookPayload(agyData, sessionID: sessionID)
+        #expect(agyEvent?.externalSessionID == "agy-conv-7")
+        #expect(agyEvent?.externalAgentKind == .agy)
+    }
+
+    @Test("AgentSessionResume builds resume commands preserving custom wrappers, env prefixes, and flags")
+    func agentSessionResumeCommandBuilding() {
+        // Custom wrapper binary + user flags with explicit agentKind
+        #expect(
+            AgentSessionResume.resumeCommand(
+                for: "claude-mm --skip-permissions",
+                externalSessionID: "sess-123",
+                agentKind: .claude
+            ) == "claude-mm --skip-permissions --resume sess-123"
+        )
+
+        // Fallback detection from executable name when agentKind is nil
+        #expect(
+            AgentSessionResume.resumeCommand(
+                for: "ENV_A=1 /opt/homebrew/bin/claude --model opus",
+                externalSessionID: "sess-456",
+                agentKind: nil
+            ) == "ENV_A=1 /opt/homebrew/bin/claude --model opus --resume sess-456"
+        )
+
+        // Codex inserts `resume <id>` after executable while preserving env prefixes and flags
+        #expect(
+            AgentSessionResume.resumeCommand(
+                for: "CODEX_HOME=/tmp/c codex --model o3 --full-auto",
+                externalSessionID: "thread-789",
+                agentKind: .codex
+            ) == "CODEX_HOME=/tmp/c codex resume thread-789 --model o3 --full-auto"
+        )
+        #expect(
+            AgentSessionResume.resumeCommand(
+                for: "codex-custom --sandbox read-only",
+                externalSessionID: "thread-999",
+                agentKind: .codex
+            ) == "codex-custom resume thread-999 --sandbox read-only"
+        )
+
+        // Antigravity (agy) uses --resume <id>
+        #expect(
+            AgentSessionResume.resumeCommand(
+                for: "agy --model gemini",
+                externalSessionID: "conv-42",
+                agentKind: .agy
+            ) == "agy --model gemini --resume conv-42"
+        )
+
+        // Idempotency: does not duplicate resume flags/subcommands
+        #expect(
+            AgentSessionResume.resumeCommand(
+                for: "claude --resume existing-id",
+                externalSessionID: "sess-123",
+                agentKind: .claude
+            ) == "claude --resume existing-id"
+        )
+        #expect(
+            AgentSessionResume.resumeCommand(
+                for: "codex resume existing-id --full-auto",
+                externalSessionID: "thread-789",
+                agentKind: .codex
+            ) == "codex resume existing-id --full-auto"
+        )
+        #expect(
+            AgentSessionResume.resumeCommand(
+                for: "agy --resume=existing-id",
+                externalSessionID: "conv-42",
+                agentKind: .agy
+            ) == "agy --resume=existing-id"
+        )
+
+        // Shell quoting when session ID contains spaces or special characters
+        #expect(
+            AgentSessionResume.resumeCommand(
+                for: "claude",
+                externalSessionID: "sess id's",
+                agentKind: .claude
+            ) == "claude --resume 'sess id'\\''s'"
+        )
+
+        // Unknown command with nil agentKind or empty session ID is returned unchanged
+        #expect(
+            AgentSessionResume.resumeCommand(
+                for: "opencode --flag",
+                externalSessionID: "sess-1",
+                agentKind: nil
+            ) == "opencode --flag"
+        )
+        #expect(
+            AgentSessionResume.resumeCommand(
+                for: "claude",
+                externalSessionID: "   ",
+                agentKind: .claude
+            ) == "claude"
+        )
+    }
+
+    @Test("TerminalSession captures externalSessionID/kind and resets chrome and command on sessionExit")
+    func terminalSessionCapturesExternalSessionAndResetsOnExit() {
+        let root = URL(fileURLWithPath: "/tmp/ws")
+        var session = TerminalSession(
+            title: "Claude Code",
+            workingDirectory: root,
+            foregroundProcess: "Claude Code",
+            activity: .running,
+            initialCommand: "claude-mm --skip-permissions --settings /tmp/s.json",
+            persistedInitialCommand: "claude-mm --skip-permissions"
+        )
+
+        session.applyAgentEvent(ControlAgentEvent(
+            sessionID: session.id,
+            event: .taskStart,
+            title: "Fix bug",
+            externalSessionID: "claude-sess-42",
+            externalAgentKind: .claude
+        ))
+        #expect(session.agentState.status == .working)
+        #expect(session.agentState.isActiveOrAnnotated)
+        #expect(session.externalSessionID == "claude-sess-42")
+        #expect(session.externalAgentKind == .claude)
+
+        session.applyAgentEvent(ControlAgentEvent(
+            sessionID: session.id,
+            event: .sessionExit
+        ))
+        #expect(session.agentState == AgentSessionState())
+        #expect(!session.agentState.isActiveOrAnnotated)
+        #expect(session.persistedInitialCommand == nil)
+        #expect(session.initialCommand == nil)
+        #expect(session.externalSessionID == nil)
+        #expect(session.externalAgentKind == nil)
+        #expect(session.foregroundProcess == nil)
+        #expect(session.activity == .idle)
+    }
 }
 
 private final class LockedBox<T>: @unchecked Sendable {
