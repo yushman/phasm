@@ -1,6 +1,20 @@
 import Foundation
 
 public enum AgentSessionResume {
+    public static func detectKind(inCommand command: String) -> AgentResumeKind? {
+        let trimmedCommand = command.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedCommand.isEmpty else {
+            return nil
+        }
+
+        let tokens = scanTokens(in: trimmedCommand)
+        guard let execIndex = executableTokenIndex(in: tokens) else {
+            return nil
+        }
+
+        return detectKind(from: tokens[execIndex].value)
+    }
+
     public static func resumeCommand(
         for command: String,
         externalSessionID: String,

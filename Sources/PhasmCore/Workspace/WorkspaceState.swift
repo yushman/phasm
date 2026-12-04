@@ -228,6 +228,42 @@ public struct TerminalSession: Identifiable, Sendable, Equatable {
             externalAgentKind = kind
         }
     }
+
+    public var detectedAgentKind: AgentResumeKind? {
+        if let externalAgentKind {
+            return externalAgentKind
+        }
+        if let persistedInitialCommand,
+           let kind = AgentSessionResume.detectKind(inCommand: persistedInitialCommand) {
+            return kind
+        }
+        if let initialCommand,
+           let kind = AgentSessionResume.detectKind(inCommand: initialCommand) {
+            return kind
+        }
+        if let foregroundProcess {
+            return Self.detectAgentKind(fromProcessName: foregroundProcess)
+        }
+        return nil
+    }
+
+    private static func detectAgentKind(fromProcessName raw: String) -> AgentResumeKind? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let normalized = URL(fileURLWithPath: trimmed).lastPathComponent.lowercased()
+        switch normalized {
+        case "claude", "claude code":
+            return .claude
+        case "codex":
+            return .codex
+        case "agy", "antigravity":
+            return .agy
+        case "opencode", "open code":
+            return .opencode
+        default:
+            return nil
+        }
+    }
 }
 
 public enum FileChangeOutcome: Sendable, Equatable {

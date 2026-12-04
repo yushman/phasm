@@ -1647,6 +1647,7 @@ private final class TerminalWorkRowCellView: NSView, PhasmThemeRefreshable {
         self.onClose = onClose
         treeGuideBottomConstraint?.constant = isLastInWorkspace ? -WorkspaceTreeMetrics.lastGuideBottomInset : 0
         treeGuide.refreshTheme()
+        iconView.image = PhasmIcons.terminalIcon(for: item.session, size: 13)
 
         let location = WorkspaceSidebarBuilder.terminalLocationDetail(for: item)
 

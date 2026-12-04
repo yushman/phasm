@@ -1,4 +1,5 @@
 import AppKit
+import PhasmCore
 
 @MainActor
 enum PhasmIcons {
@@ -45,6 +46,30 @@ enum PhasmIcons {
         }
         fallback.isTemplate = true
         return fallback
+    }
+
+    static func agentIcon(
+        _ kind: AgentResumeKind,
+        size: CGFloat = 13
+    ) -> NSImage? {
+        loadSVG(
+            name: kind.rawValue,
+            subdirectory: "Resources/Icons/Agents",
+            size: size,
+            isTemplate: true
+        )
+    }
+
+    static func terminalIcon(
+        for session: TerminalSession,
+        size: CGFloat = 13
+    ) -> NSImage? {
+        if let kind = session.detectedAgentKind,
+           let image = agentIcon(kind, size: size)
+        {
+            return image
+        }
+        return lucide("terminal", size: size, fallbackSymbol: "terminal")
     }
 
     static func catppuccin(

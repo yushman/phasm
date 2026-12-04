@@ -2152,6 +2152,96 @@ struct AgentControlTests {
         #expect(session.externalAgentKind == nil)
         #expect(session.foregroundProcess == nil)
         #expect(session.activity == .idle)
+        #expect(session.detectedAgentKind == nil)
+    }
+
+    @Test("AgentSessionResume.detectKind parses executables across paths, flags, and env assignments")
+    func detectKindInCommand() {
+        #expect(AgentSessionResume.detectKind(inCommand: "claude") == .claude)
+        #expect(AgentSessionResume.detectKind(inCommand: "FOO=1 BAR=baz /opt/homebrew/bin/claude --dangerously-skip-permissions") == .claude)
+        #expect(AgentSessionResume.detectKind(inCommand: "  '/usr/local/bin/codex' --model o3 ") == .codex)
+        #expect(AgentSessionResume.detectKind(inCommand: "DEBUG=1 agy chat") == .agy)
+        #expect(AgentSessionResume.detectKind(inCommand: "/usr/local/bin/opencode --session abc") == .opencode)
+        #expect(AgentSessionResume.detectKind(inCommand: "zsh -l") == nil)
+        #expect(AgentSessionResume.detectKind(inCommand: "aider --model sonnet") == nil)
+        #expect(AgentSessionResume.detectKind(inCommand: "   ") == nil)
+        #expect(AgentSessionResume.detectKind(inCommand: "FOO=1 BAR=2") == nil)
+    }
+
+    @Test("TerminalSession.detectedAgentKind resolves priority, foregroundProcess, sessionExit, and unknown agents")
+    func terminalSessionDetectedAgentKind() {
+        let root = URL(fileURLWithPath: "/tmp/ws")
+
+        let externalWins = TerminalSession(
+            title: "Codex",
+            workingDirectory: root,
+            foregroundProcess: "codex",
+            initialCommand: "codex",
+            persistedInitialCommand: "codex",
+            externalAgentKind: .claude
+        )
+        #expect(externalWins.detectedAgentKind == .claude)
+
+        let fromPersisted = TerminalSession(
+            title: "Terminal",
+            workingDirectory: root,
+            foregroundProcess: "zsh",
+            initialCommand: "aider",
+            persistedInitialCommand: "ENV=1 /usr/local/bin/codex --full-auto"
+        )
+        #expect(fromPersisted.detectedAgentKind == .codex)
+
+        let fromInitial = TerminalSession(
+            title: "Terminal",
+            workingDirectory: root,
+            foregroundProcess: "zsh",
+            initialCommand: "FOO=bar /opt/bin/opencode -s sess-1"
+        )
+        #expect(fromInitial.detectedAgentKind == .opencode)
+
+        let processCases: [(String, AgentResumeKind?)] = [
+            ("claude", .claude),
+            ("  Claude Code  ", .claude),
+            ("/opt/homebrew/bin/claude", .claude),
+            ("CODEX", .codex),
+            ("agy", .agy),
+            ("Antigravity", .agy),
+            ("opencode", .opencode),
+            ("Open Code", .opencode),
+            ("zsh", nil),
+            ("/bin/zsh", nil),
+            ("aider", nil),
+            ("custom-agent", nil),
+            ("   ", nil),
+        ]
+        for (process, expected) in processCases {
+            let session = TerminalSession(
+                title: "Claude Code",
+                workingDirectory: root,
+                foregroundProcess: process
+            )
+            #expect(session.detectedAgentKind == expected)
+        }
+
+        let titleOnly = TerminalSession(
+            title: "Claude Code",
+            workingDirectory: root,
+            foregroundProcess: nil
+        )
+        #expect(titleOnly.detectedAgentKind == nil)
+
+        var exitingSession = TerminalSession(
+            title: "Claude Code",
+            workingDirectory: root,
+            foregroundProcess: "claude",
+            activity: .running,
+            initialCommand: "claude --continue",
+            persistedInitialCommand: "claude",
+            externalAgentKind: .claude
+        )
+        #expect(exitingSession.detectedAgentKind == .claude)
+        exitingSession.applyAgentEvent(ControlAgentEvent(sessionID: exitingSession.id, event: .sessionExit))
+        #expect(exitingSession.detectedAgentKind == nil)
     }
 }
 

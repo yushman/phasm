@@ -1100,7 +1100,7 @@ final class MainTabGroupViewController: NSViewController {
             case compareFiles
             case commitDiff
             case pushPreview
-            case terminal(activity: TerminalActivityState)
+            case terminal(activity: TerminalActivityState, agentKind: AgentResumeKind?)
         }
 
         let tabID: UUID
@@ -1386,7 +1386,7 @@ final class MainTabGroupViewController: NSViewController {
                 kindTag = .file(tab.fileURL)
             case .terminal(let session):
                 isAgentBadge = session.initialCommand != nil || session.agentState.isActiveOrAnnotated || session.externalSessionID != nil
-                kindTag = .terminal(activity: session.activity)
+                kindTag = .terminal(activity: session.activity, agentKind: session.detectedAgentKind)
             case .diff(let staged):
                 isAgentBadge = false
                 kindTag = .diff(staged: staged)
@@ -2268,7 +2268,7 @@ private final class MainTabPillView: NSControl, NSDraggingSource, PhasmThemeRefr
             kindIcon.image = PhasmIcons.lucide("upload", size: 13, fallbackSymbol: "arrow.up.circle")
             kindIcon.contentTintColor = PhasmColors.accentBlue
         case .terminal(let session):
-            kindIcon.image = PhasmIcons.lucide("terminal", size: 13, fallbackSymbol: "terminal")
+            kindIcon.image = PhasmIcons.terminalIcon(for: session, size: 13)
             switch session.activity {
             case .running:
                 kindIcon.contentTintColor = PhasmColors.runningGreen
