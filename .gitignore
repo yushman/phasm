@@ -23,3 +23,6 @@ icon/
 dist/
 Packaging/*.iconset
 .slimspec/changes/
+
+# Site
+_site/
