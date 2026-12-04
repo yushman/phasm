@@ -493,10 +493,9 @@ final class PhasmAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidat
         let socketURL: URL
         let symlinkURL: URL?
         if Self.isDevMode {
-            let devCacheDir = FileManager.default.homeDirectoryForCurrentUser
-                .appendingPathComponent("Library/Caches/Phasm-Dev", isDirectory: true)
+            let devCacheDir = ControlSocketPath.devCacheDirectory
             socketURL = ControlSocketPath.socketURL(directory: devCacheDir)
-            symlinkURL = nil
+            symlinkURL = ControlSocketPath.symlinkURL(directory: devCacheDir)
         } else {
             socketURL = ControlSocketPath.socketURL()
             symlinkURL = ControlSocketPath.symlinkURL()
@@ -900,6 +899,36 @@ final class PhasmAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidat
         }
     }
 
+    private func toggleOpenCodeHooks() {
+        guard isAgentControlEnabled else { return }
+        do {
+            let pluginURL = OpenCodeHooksInstaller.defaultPluginURL
+            if Self.areOpenCodeHooksInstalled(pluginURL: pluginURL) {
+                try OpenCodeHooksInstaller.uninstall(pluginURL: pluginURL)
+                showAppAlert(
+                    title: "OpenCode Hooks Uninstalled",
+                    message: "Removed Phasm plugin from \(pluginURL.path)."
+                )
+            } else {
+                guard let phasmPath = Self.resolvePhasmCLIPath() else {
+                    showAppAlert(
+                        title: "Cannot Install OpenCode Hooks",
+                        message: "Could not locate the phasm CLI binary next to the app executable.",
+                        style: .warning
+                    )
+                    return
+                }
+                try OpenCodeHooksInstaller.install(pluginURL: pluginURL, phasmExecutablePath: phasmPath)
+                showAppAlert(
+                    title: "OpenCode Hooks Installed",
+                    message: "Installed Phasm plugin in \(pluginURL.path)."
+                )
+            }
+        } catch {
+            showAppErrorAlert(error)
+        }
+    }
+
     private func toggleAgentHookFromOnboarding(_ provider: OnboardingAgentHookProvider) -> Result<Bool, Error> {
         if !isAgentControlEnabled {
             var editable = PhasmConfigWriter.EditableSettings(config: globalConfig)
@@ -953,6 +982,22 @@ final class PhasmAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidat
                     ))
                 }
                 try AgyHooksInstaller.install(phasmExecutablePath: phasmPath)
+                return .success(true)
+
+            case .openCode:
+                let pluginURL = OpenCodeHooksInstaller.defaultPluginURL
+                if Self.areOpenCodeHooksInstalled(pluginURL: pluginURL) {
+                    try OpenCodeHooksInstaller.uninstall(pluginURL: pluginURL)
+                    return .success(false)
+                }
+                guard let phasmPath = Self.resolvePhasmCLIPath() else {
+                    return .failure(NSError(
+                        domain: "PhasmOnboardingHooks",
+                        code: 1,
+                        userInfo: [NSLocalizedDescriptionKey: "Could not locate the phasm CLI binary next to the app executable."]
+                    ))
+                }
+                try OpenCodeHooksInstaller.install(pluginURL: pluginURL, phasmExecutablePath: phasmPath)
                 return .success(true)
             }
         } catch {
@@ -1029,6 +1074,11 @@ final class PhasmAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidat
         return CodexHooksInstaller.isInstalled(hooksURL: hooksURL, expectedExecutablePath: phasmPath)
     }
 
+    static func areOpenCodeHooksInstalled(pluginURL: URL = OpenCodeHooksInstaller.defaultPluginURL) -> Bool {
+        guard let phasmPath = resolvePhasmCLIPath() else { return false }
+        return OpenCodeHooksInstaller.isInstalled(pluginURL: pluginURL, expectedExecutablePath: phasmPath)
+    }
+
     private func refreshInstalledHooksIfNeeded() {
         guard !Self.isDevMode else { return }
         guard let phasmPath = Self.resolvePhasmCLIPath() else { return }
@@ -1036,6 +1086,10 @@ final class PhasmAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidat
         _ = try? AgyHooksInstaller.refreshIfInstalled(phasmExecutablePath: phasmPath)
         _ = try? CodexHooksInstaller.refreshIfInstalled(
             hooksURL: CodexHooksInstaller.defaultHooksURL,
+            phasmExecutablePath: phasmPath
+        )
+        _ = try? OpenCodeHooksInstaller.refreshIfInstalled(
+            pluginURL: OpenCodeHooksInstaller.defaultPluginURL,
             phasmExecutablePath: phasmPath
         )
     }
@@ -1283,6 +1337,9 @@ final class PhasmAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidat
         }
         controller.onToggleCodexHooks = { [weak self] in
             self?.toggleCodexHooks()
+        }
+        controller.onToggleOpenCodeHooks = { [weak self] in
+            self?.toggleOpenCodeHooks()
         }
         controller.onRunPluginAgentHooks = { [weak self] agent, install in
             self?.runPluginAgentHooks(agent: agent, install: install)
@@ -2569,7 +2626,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         if let sessionID = event.sessionID {
             transition = appState.applyAgentEvent(event, matchingSessionID: sessionID)
         } else if let cwd = event.cwd {
-            transition = appState.applyAgentEvent(event, matchingCWD: cwd, preferredAgentHint: "codex")
+            transition = appState.applyAgentEvent(
+                event,
+                matchingCWD: cwd,
+                preferredAgentHint: event.externalAgentKind?.rawValue ?? "codex"
+            )
         } else {
             transition = nil
         }

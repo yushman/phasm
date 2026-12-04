@@ -5,9 +5,11 @@ public enum PhasmCLICommand: Sendable, Equatable {
     case hookClaude(sessionID: UUID?, socketPath: String?)
     case hookAgy(sessionID: UUID?, socketPath: String?)
     case hookCodex(sessionID: UUID?, socketPath: String?)
+    case hookOpenCode(sessionID: UUID?, socketPath: String?)
     case installHooksClaude(uninstall: Bool)
     case installHooksAgy(uninstall: Bool)
     case installHooksCodex(uninstall: Bool)
+    case installHooksOpenCode(uninstall: Bool)
     case open(path: String, line: Int?, column: Int?, sessionID: UUID?)
     case diff(path: String, sessionID: UUID?)
     case notify(sessionID: UUID?, title: String, body: String?)
@@ -104,8 +106,9 @@ public enum PhasmCLIParser {
             )
 
         case "hook":
-            guard let target = rest.first, target == "claude" || target == "agy" || target == "codex" else {
-                throw PhasmCLIParseError.invalidArguments("Usage: phasm hook <claude|agy|codex> [--session <uuid>] [--socket <path>]")
+            guard let target = rest.first,
+                  target == "claude" || target == "agy" || target == "codex" || target == "opencode" else {
+                throw PhasmCLIParseError.invalidArguments("Usage: phasm hook <claude|agy|codex|opencode> [--session <uuid>] [--socket <path>]")
             }
             var sessionID = envSessionID
             var socketPath = envSocketPath
@@ -136,13 +139,16 @@ public enum PhasmCLIParser {
                 return .hookAgy(sessionID: sessionID, socketPath: socketPath)
             case "codex":
                 return .hookCodex(sessionID: sessionID, socketPath: socketPath)
+            case "opencode":
+                return .hookOpenCode(sessionID: sessionID, socketPath: socketPath)
             default:
                 return .hookClaude(sessionID: sessionID, socketPath: socketPath)
             }
 
         case "install-hooks":
-            guard let target = rest.first, target == "claude" || target == "agy" || target == "codex" else {
-                throw PhasmCLIParseError.invalidArguments("Usage: phasm install-hooks <claude|agy|codex> [--uninstall]")
+            guard let target = rest.first,
+                  target == "claude" || target == "agy" || target == "codex" || target == "opencode" else {
+                throw PhasmCLIParseError.invalidArguments("Usage: phasm install-hooks <claude|agy|codex|opencode> [--uninstall]")
             }
             let flags = rest.dropFirst()
             var uninstall = false
@@ -158,6 +164,8 @@ public enum PhasmCLIParser {
                 return .installHooksAgy(uninstall: uninstall)
             case "codex":
                 return .installHooksCodex(uninstall: uninstall)
+            case "opencode":
+                return .installHooksOpenCode(uninstall: uninstall)
             default:
                 return .installHooksClaude(uninstall: uninstall)
             }
@@ -202,13 +210,16 @@ public enum PhasmCLIParser {
              .hookCodex(_, let socketPath):
             explicitSocketPath = socketPath
             allowDefaultFallback = false
+        case .hookOpenCode(_, let socketPath):
+            explicitSocketPath = socketPath
+            allowDefaultFallback = true
         case .event:
             explicitSocketPath = nil
             allowDefaultFallback = false
         case .open, .diff, .notify:
             explicitSocketPath = nil
             allowDefaultFallback = true
-        case .help, .installHooksClaude, .installHooksAgy, .installHooksCodex:
+        case .help, .installHooksClaude, .installHooksAgy, .installHooksCodex, .installHooksOpenCode:
             return nil
         }
 

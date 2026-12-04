@@ -5,6 +5,7 @@ public enum AgentResumeKind: String, Codable, Sendable, Equatable, CaseIterable 
     case claude
     case codex
     case agy
+    case opencode
 }
 
 public enum ControlAgentEventKind: String, Codable, Sendable, Equatable, CaseIterable {
@@ -238,6 +239,11 @@ public enum ControlSocketPath {
             .appendingPathComponent("Library/Caches/Phasm", isDirectory: true)
     }
 
+    public static var devCacheDirectory: URL {
+        FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Caches/Phasm-Dev", isDirectory: true)
+    }
+
     public static func socketURL(
         pid: Int32 = getpid(),
         directory: URL = defaultCacheDirectory
@@ -247,6 +253,13 @@ public enum ControlSocketPath {
 
     public static func symlinkURL(directory: URL = defaultCacheDirectory) -> URL {
         directory.appendingPathComponent("control.sock", isDirectory: false)
+    }
+
+    public static func defaultSymlinkURL(forExecutablePath executablePath: String) -> URL {
+        if executablePath.contains("Phasm-Dev.app/") {
+            return symlinkURL(directory: devCacheDirectory)
+        }
+        return symlinkURL(directory: defaultCacheDirectory)
     }
 }
 

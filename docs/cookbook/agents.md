@@ -11,7 +11,7 @@ Phasm ships with four default agent presets:
 | **Claude Code** | `claude-code` | `claude` | Yes (`~/.claude/settings.json`) |
 | **Codex** | `codex` | `codex` | Yes (`~/.codex/hooks.json` or `$CODEX_HOME/hooks.json`) |
 | **Antigravity** | `antigravity` | `agy` | Yes (`~/.gemini/config/hooks.json`) |
-| **OpenCode** | `opencode` | `opencode` | No (runs as a standard preset) |
+| **OpenCode** | `opencode` | `opencode` | Yes (`~/.config/opencode/plugins/phasm.js` or `$OPENCODE_CONFIG_DIR/plugins/phasm.js`) |
 
 Launch any preset from the **Workspaces** sidebar (`⌘2` / `⌥F12`) or Command Palette (`⌘⇧P`).
 
@@ -27,6 +27,7 @@ You can install or remove hooks from **Settings** (`⌘,`) → **Agents** → **
 /Applications/Phasm.app/Contents/MacOS/phasm install-hooks claude
 /Applications/Phasm.app/Contents/MacOS/phasm install-hooks codex
 /Applications/Phasm.app/Contents/MacOS/phasm install-hooks agy
+/Applications/Phasm.app/Contents/MacOS/phasm install-hooks opencode
 ```
 
 Pass `--uninstall` to remove Phasm's hook entries without touching your other settings:
@@ -44,6 +45,7 @@ On launch, release builds of `Phasm.app` automatically refresh already-installed
 | **Claude Code** | `~/.claude/settings.json` | `UserPromptSubmit`, `SubagentStart`, `SubagentStop`, `Notification`, `Stop` |
 | **Codex** | `$CODEX_HOME/hooks.json` (default `~/.codex/hooks.json`) | `UserPromptSubmit`, `SubagentStart`, `SubagentStop`, `PermissionRequest`, `Notification`, `PreToolUse` (`request_user_input`), `PostToolUse` (`request_user_input`), `Stop` |
 | **Antigravity** | `~/.gemini/config/hooks.json` (under `"phasm"` key) | `PreInvocation`, `PreToolUse` (`ask_question\|invoke_subagent`), `PostToolUse` (`ask_question\|invoke_subagent`), `Stop` |
+| **OpenCode** | `$OPENCODE_CONFIG_DIR/plugins/phasm.js` (or `$XDG_CONFIG_HOME/opencode/plugins/phasm.js`, default `~/.config/opencode/plugins/phasm.js`) | `session.status`, `session.idle`, `session.error`, `permission.asked`, `permission.updated`, `permission.replied`, `question.asked`, `question.replied`, `question.rejected`, `tool.execute.before`/`after` (`task`, `question`) |
 
 ## Live Activity States & Attention Jumping
 

@@ -5,6 +5,7 @@ enum OnboardingAgentHookProvider: CaseIterable {
     case claudeCode
     case codex
     case antigravity
+    case openCode
 
     var displayName: String {
         switch self {
@@ -14,6 +15,8 @@ enum OnboardingAgentHookProvider: CaseIterable {
             return "Codex"
         case .antigravity:
             return "Antigravity"
+        case .openCode:
+            return "OpenCode"
         }
     }
 
@@ -26,6 +29,8 @@ enum OnboardingAgentHookProvider: CaseIterable {
             return PhasmAppDelegate.areCodexHooksInstalled()
         case .antigravity:
             return PhasmAppDelegate.areAntigravityHooksInstalled()
+        case .openCode:
+            return PhasmAppDelegate.areOpenCodeHooksInstalled()
         }
     }
 }

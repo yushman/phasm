@@ -42,6 +42,18 @@ public enum AgentSessionResume {
             let prefix = trimmedCommand[..<insertionPoint]
             let suffix = trimmedCommand[insertionPoint...]
             return "\(prefix) resume \(quotedID)\(suffix)"
+
+        case .opencode:
+            let hasSession = tokens.dropFirst(execIndex + 1).contains { token in
+                token.value == "--session"
+                    || token.value.hasPrefix("--session=")
+                    || token.value == "-s"
+                    || token.value.hasPrefix("-s=")
+            }
+            if hasSession {
+                return trimmedCommand
+            }
+            return "\(trimmedCommand) --session \(quotedID)"
         }
     }
 
@@ -142,6 +154,8 @@ public enum AgentSessionResume {
             return .codex
         case "agy":
             return .agy
+        case "opencode":
+            return .opencode
         default:
             return nil
         }

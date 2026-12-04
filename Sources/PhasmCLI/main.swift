@@ -8,8 +8,8 @@ private func printUsage() {
 
     Commands:
       event <type> [--session <uuid>] [--title <text>] [--agent-id <id>] [--parent-agent-id <id>] [--tool <name>] [--reason <text>]
-      hook <claude|agy|codex> [--session <uuid>] [--socket <path>]
-      install-hooks <claude|agy|codex> [--uninstall]
+      hook <claude|agy|codex|opencode> [--session <uuid>] [--socket <path>]
+      install-hooks <claude|agy|codex|opencode> [--uninstall]
       open <path[:line[:col]]>
       diff <path>
       notify <title> [body]
@@ -40,13 +40,19 @@ private func run() -> Int32 {
         return 1
     }
 
+    let defaultSymlinkURL = ControlSocketPath.defaultSymlinkURL(forExecutablePath: resolvedExecutablePath())
+
     switch command {
     case .help:
         printUsage()
         return 0
 
     case .event(let event):
-        guard let socketPath = PhasmCLIParser.resolveSocketPath(for: command, environment: environment) else {
+        guard let socketPath = PhasmCLIParser.resolveSocketPath(
+            for: command,
+            environment: environment,
+            defaultSymlinkURL: defaultSymlinkURL
+        ) else {
             return 0
         }
         do {
@@ -62,7 +68,11 @@ private func run() -> Int32 {
         return 0
 
     case .hookClaude(let sessionID, _):
-        guard let socketPath = PhasmCLIParser.resolveSocketPath(for: command, environment: environment) else {
+        guard let socketPath = PhasmCLIParser.resolveSocketPath(
+            for: command,
+            environment: environment,
+            defaultSymlinkURL: defaultSymlinkURL
+        ) else {
             return 0
         }
         let stdinData = FileHandle.standardInput.readDataToEndOfFile()
@@ -75,7 +85,11 @@ private func run() -> Int32 {
     case .hookAgy(let sessionID, _):
         let stdinData = FileHandle.standardInput.readDataToEndOfFile()
         let response = AgyHookMapper.stdoutResponse(for: stdinData)
-        if let socketPath = PhasmCLIParser.resolveSocketPath(for: command, environment: environment),
+        if let socketPath = PhasmCLIParser.resolveSocketPath(
+            for: command,
+            environment: environment,
+            defaultSymlinkURL: defaultSymlinkURL
+        ),
            let event = AgyHookMapper.mapHookPayload(stdinData, sessionID: sessionID) {
             _ = try? ControlSocketClient.send(.event(event), socketPath: socketPath, timeoutSeconds: 1.0)
         }
@@ -83,11 +97,30 @@ private func run() -> Int32 {
         return 0
 
     case .hookCodex(let sessionID, _):
-        guard let socketPath = PhasmCLIParser.resolveSocketPath(for: command, environment: environment) else {
+        guard let socketPath = PhasmCLIParser.resolveSocketPath(
+            for: command,
+            environment: environment,
+            defaultSymlinkURL: defaultSymlinkURL
+        ) else {
             return 0
         }
         let stdinData = FileHandle.standardInput.readDataToEndOfFile()
         guard let event = CodexHookMapper.mapHookPayload(stdinData, sessionID: sessionID) else {
+            return 0
+        }
+        _ = try? ControlSocketClient.send(.event(event), socketPath: socketPath, timeoutSeconds: 1.0)
+        return 0
+
+    case .hookOpenCode(let sessionID, _):
+        guard let socketPath = PhasmCLIParser.resolveSocketPath(
+            for: command,
+            environment: environment,
+            defaultSymlinkURL: defaultSymlinkURL
+        ) else {
+            return 0
+        }
+        let stdinData = FileHandle.standardInput.readDataToEndOfFile()
+        guard let event = OpenCodeHookMapper.mapHookPayload(stdinData, sessionID: sessionID) else {
             return 0
         }
         _ = try? ControlSocketClient.send(.event(event), socketPath: socketPath, timeoutSeconds: 1.0)
@@ -142,8 +175,29 @@ private func run() -> Int32 {
             return 1
         }
 
+    case .installHooksOpenCode(let uninstall):
+        do {
+            let pluginURL = OpenCodeHooksInstaller.pluginURL(environment: environment)
+            if uninstall {
+                try OpenCodeHooksInstaller.uninstall(pluginURL: pluginURL)
+                print("Removed Phasm plugin from \(pluginURL.path)")
+            } else {
+                let exePath = resolvedExecutablePath()
+                try OpenCodeHooksInstaller.install(pluginURL: pluginURL, phasmExecutablePath: exePath)
+                print("Installed Phasm plugin in \(pluginURL.path)")
+            }
+            return 0
+        } catch {
+            fputs("phasm: \(error.localizedDescription)\n", stderr)
+            return 1
+        }
+
     case .open(let path, let line, let column, let sessionID):
-        guard let socketPath = PhasmCLIParser.resolveSocketPath(for: command, environment: environment) else {
+        guard let socketPath = PhasmCLIParser.resolveSocketPath(
+            for: command,
+            environment: environment,
+            defaultSymlinkURL: defaultSymlinkURL
+        ) else {
             fputs("phasm: Phasm control socket is not available\n", stderr)
             return 1
         }
@@ -164,7 +218,11 @@ private func run() -> Int32 {
         }
 
     case .diff(let path, let sessionID):
-        guard let socketPath = PhasmCLIParser.resolveSocketPath(for: command, environment: environment) else {
+        guard let socketPath = PhasmCLIParser.resolveSocketPath(
+            for: command,
+            environment: environment,
+            defaultSymlinkURL: defaultSymlinkURL
+        ) else {
             fputs("phasm: Phasm control socket is not available\n", stderr)
             return 1
         }
@@ -185,7 +243,11 @@ private func run() -> Int32 {
         }
 
     case .notify(let sessionID, let title, let body):
-        guard let socketPath = PhasmCLIParser.resolveSocketPath(for: command, environment: environment) else {
+        guard let socketPath = PhasmCLIParser.resolveSocketPath(
+            for: command,
+            environment: environment,
+            defaultSymlinkURL: defaultSymlinkURL
+        ) else {
             fputs("phasm: Phasm control socket is not available\n", stderr)
             return 1
         }

@@ -1590,10 +1590,10 @@ struct AgentControlTests {
         // Unknown command with nil agentKind or empty session ID is returned unchanged
         #expect(
             AgentSessionResume.resumeCommand(
-                for: "opencode --flag",
+                for: "aider --flag",
                 externalSessionID: "sess-1",
                 agentKind: nil
-            ) == "opencode --flag"
+            ) == "aider --flag"
         )
         #expect(
             AgentSessionResume.resumeCommand(
@@ -1602,6 +1602,518 @@ struct AgentControlTests {
                 agentKind: .claude
             ) == "claude"
         )
+    }
+
+    @Test("OpenCodeHookMapper maps session, permission, question, and task subagent payloads with externalAgentKind .opencode")
+    func openCodeHookMapperPayloads() {
+        let sessionID = UUID()
+
+        // session.status with object { type: "busy" }
+        let busyObj = Data(#"""
+        {
+          "hook_event": "session.status",
+          "directory": "/tmp/project",
+          "properties": {
+            "sessionID": "oc-sess-1",
+            "status": { "type": "busy", "message": "Implementing feature" }
+          }
+        }
+        """#.utf8)
+        let busyEvent = OpenCodeHookMapper.mapHookPayload(busyObj, sessionID: sessionID)
+        #expect(busyEvent?.event == .taskStart)
+        #expect(busyEvent?.sessionID == sessionID)
+        #expect(busyEvent?.title == "Implementing feature")
+        #expect(busyEvent?.cwd == "/tmp/project")
+        #expect(busyEvent?.externalSessionID == "oc-sess-1")
+        #expect(busyEvent?.externalAgentKind == .opencode)
+
+        // session.status with string "busy" and "idle"
+        let busyStr = Data(#"{"type":"session.status","properties":{"session_id":"oc-sess-2","status":"busy"}}"#.utf8)
+        let busyStrEvent = OpenCodeHookMapper.mapHookPayload(busyStr, sessionID: sessionID)
+        #expect(busyStrEvent?.event == .taskStart)
+        #expect(busyStrEvent?.externalSessionID == "oc-sess-2")
+        #expect(busyStrEvent?.externalAgentKind == .opencode)
+
+        let idleStr = Data(#"{"hook_event":"session.status","properties":{"sessionID":"oc-sess-2","status":"idle"}}"#.utf8)
+        let idleStrEvent = OpenCodeHookMapper.mapHookPayload(idleStr, sessionID: sessionID)
+        #expect(idleStrEvent?.event == .taskEnd)
+        #expect(idleStrEvent?.externalAgentKind == .opencode)
+
+        // session.status with v2 "active" and "error"
+        let activeStatus = Data(#"{"hook_event":"session.status","data":{"sessionID":"oc-sess-2","status":{"type":"active","message":"Working on v2"}}}"#.utf8)
+        let activeStatusEvent = OpenCodeHookMapper.mapHookPayload(activeStatus, sessionID: sessionID)
+        #expect(activeStatusEvent?.event == .taskStart)
+        #expect(activeStatusEvent?.title == "Working on v2")
+        #expect(activeStatusEvent?.externalSessionID == "oc-sess-2")
+        #expect(activeStatusEvent?.externalAgentKind == .opencode)
+
+        let errorStatus = Data(#"{"hook_event":"session.status","data":{"sessionID":"oc-sess-2","status":{"type":"error","message":"Execution crashed"}}}"#.utf8)
+        let errorStatusEvent = OpenCodeHookMapper.mapHookPayload(errorStatus, sessionID: sessionID)
+        #expect(errorStatusEvent?.event == .error)
+        #expect(errorStatusEvent?.reason == "Execution crashed")
+        #expect(errorStatusEvent?.externalSessionID == "oc-sess-2")
+        #expect(errorStatusEvent?.externalAgentKind == .opencode)
+
+        // v2 session.prompt and session.execution.* events with data container
+        let promptPayload = Data(#"{"hook_event":"session.prompt","sessionID":"oc-sess-v2","title":"Fix OpenCode v2","directory":"/tmp/v2"}"#.utf8)
+        let promptEvent = OpenCodeHookMapper.mapHookPayload(promptPayload, sessionID: sessionID)
+        #expect(promptEvent?.event == .taskStart)
+        #expect(promptEvent?.title == "Fix OpenCode v2")
+        #expect(promptEvent?.cwd == "/tmp/v2")
+        #expect(promptEvent?.externalSessionID == "oc-sess-v2")
+        #expect(promptEvent?.externalAgentKind == .opencode)
+
+        let execStarted = Data(#"{"type":"session.execution.started","data":{"sessionID":"oc-sess-v2","prompt":"Run tests"}}"#.utf8)
+        let execStartedEvent = OpenCodeHookMapper.mapHookPayload(execStarted, sessionID: sessionID)
+        #expect(execStartedEvent?.event == .taskStart)
+        #expect(execStartedEvent?.title == "Run tests")
+        #expect(execStartedEvent?.externalSessionID == "oc-sess-v2")
+        #expect(execStartedEvent?.externalAgentKind == .opencode)
+
+        let execSucceeded = Data(#"{"type":"session.execution.succeeded","data":{"sessionID":"oc-sess-v2"}}"#.utf8)
+        let execSucceededEvent = OpenCodeHookMapper.mapHookPayload(execSucceeded, sessionID: sessionID)
+        #expect(execSucceededEvent?.event == .taskEnd)
+        #expect(execSucceededEvent?.externalSessionID == "oc-sess-v2")
+        #expect(execSucceededEvent?.externalAgentKind == .opencode)
+
+        let execInterrupted = Data(#"{"type":"session.execution.interrupted","data":{"sessionID":"oc-sess-v2"}}"#.utf8)
+        let execInterruptedEvent = OpenCodeHookMapper.mapHookPayload(execInterrupted, sessionID: sessionID)
+        #expect(execInterruptedEvent?.event == .taskEnd)
+        #expect(execInterruptedEvent?.externalSessionID == "oc-sess-v2")
+        #expect(execInterruptedEvent?.externalAgentKind == .opencode)
+
+        let execFailed = Data(#"{"type":"session.execution.failed","data":{"sessionID":"oc-sess-v2","error":{"message":"Provider timeout"}}}"#.utf8)
+        let execFailedEvent = OpenCodeHookMapper.mapHookPayload(execFailed, sessionID: sessionID)
+        #expect(execFailedEvent?.event == .error)
+        #expect(execFailedEvent?.reason == "Provider timeout")
+        #expect(execFailedEvent?.externalSessionID == "oc-sess-v2")
+        #expect(execFailedEvent?.externalAgentKind == .opencode)
+
+        // session.idle
+        let idle = Data(#"{"hook_event":"session.idle","properties":{"sessionID":"oc-sess-3"}}"#.utf8)
+        let idleEvent = OpenCodeHookMapper.mapHookPayload(idle, sessionID: sessionID)
+        #expect(idleEvent?.event == .taskEnd)
+        #expect(idleEvent?.externalSessionID == "oc-sess-3")
+        #expect(idleEvent?.externalAgentKind == .opencode)
+
+        // session.error (object and string)
+        let errObj = Data(#"{"hook_event":"session.error","properties":{"sessionID":"oc-sess-4","error":{"name":"APIError","data":{"message":"Rate limit exceeded"}}}}"#.utf8)
+        let errEvent = OpenCodeHookMapper.mapHookPayload(errObj, sessionID: sessionID)
+        #expect(errEvent?.event == .error)
+        #expect(errEvent?.reason == "Rate limit exceeded")
+        #expect(errEvent?.externalSessionID == "oc-sess-4")
+        #expect(errEvent?.externalAgentKind == .opencode)
+
+        // permission.asked and permission.updated -> needsInput, permission.replied -> taskStart
+        let permAsked = Data(#"{"hook_event":"permission.asked","properties":{"sessionID":"oc-sess-5","permission":"bash","title":"Run git status"}}"#.utf8)
+        let permAskedEvent = OpenCodeHookMapper.mapHookPayload(permAsked, sessionID: sessionID)
+        #expect(permAskedEvent?.event == .needsInput)
+        #expect(permAskedEvent?.tool == "bash")
+        #expect(permAskedEvent?.reason == "Run git status")
+        #expect(permAskedEvent?.externalAgentKind == .opencode)
+
+        let permUpdated = Data(#"{"hook_event":"permission.updated","properties":{"sessionID":"oc-sess-5","type":"edit","message":"Allow file edit?"}}"#.utf8)
+        let permUpdatedEvent = OpenCodeHookMapper.mapHookPayload(permUpdated, sessionID: sessionID)
+        #expect(permUpdatedEvent?.event == .needsInput)
+        #expect(permUpdatedEvent?.tool == "edit")
+        #expect(permUpdatedEvent?.reason == "Allow file edit?")
+        #expect(permUpdatedEvent?.externalAgentKind == .opencode)
+
+        let permReplied = Data(#"{"hook_event":"permission.replied","properties":{"sessionID":"oc-sess-5"}}"#.utf8)
+        let permRepliedEvent = OpenCodeHookMapper.mapHookPayload(permReplied, sessionID: sessionID)
+        #expect(permRepliedEvent?.event == .taskStart)
+        #expect(permRepliedEvent?.externalAgentKind == .opencode)
+
+        // question.asked / replied / rejected
+        let qAsked = Data(#"{"hook_event":"question.asked","properties":{"sessionID":"oc-sess-6","questions":[{"question":"Which database?"}]}}"#.utf8)
+        let qAskedEvent = OpenCodeHookMapper.mapHookPayload(qAsked, sessionID: sessionID)
+        #expect(qAskedEvent?.event == .needsInput)
+        #expect(qAskedEvent?.tool == "question")
+        #expect(qAskedEvent?.reason == "Which database?")
+        #expect(qAskedEvent?.externalAgentKind == .opencode)
+
+        let qReplied = Data(#"{"hook_event":"question.replied","properties":{"sessionID":"oc-sess-6"}}"#.utf8)
+        #expect(OpenCodeHookMapper.mapHookPayload(qReplied, sessionID: sessionID)?.event == .taskStart)
+
+        let qRejected = Data(#"{"hook_event":"question.rejected","properties":{"sessionID":"oc-sess-6"}}"#.utf8)
+        #expect(OpenCodeHookMapper.mapHookPayload(qRejected, sessionID: sessionID)?.event == .taskStart)
+
+        // tool.execute.before/after for task -> subagentStart / subagentEnd
+        let taskBefore = Data(#"""
+        {
+          "hook_event": "tool.execute.before",
+          "tool": "task",
+          "sessionID": "oc-sess-7",
+          "callID": "call-sub-1",
+          "directory": "/tmp/ws",
+          "args": { "description": "Explore codebase", "subagent_type": "explore" }
+        }
+        """#.utf8)
+        let taskBeforeEvent = OpenCodeHookMapper.mapHookPayload(taskBefore, sessionID: sessionID)
+        #expect(taskBeforeEvent?.event == .subagentStart)
+        #expect(taskBeforeEvent?.agentID == "call-sub-1")
+        #expect(taskBeforeEvent?.title == "Explore codebase")
+        #expect(taskBeforeEvent?.tool == "task")
+        #expect(taskBeforeEvent?.externalSessionID == "oc-sess-7")
+        #expect(taskBeforeEvent?.externalAgentKind == .opencode)
+
+        let taskAfter = Data(#"""
+        {
+          "hook_event": "tool.execute.after",
+          "tool": "task",
+          "sessionID": "oc-sess-7",
+          "callID": "call-sub-1",
+          "title": "Explore codebase"
+        }
+        """#.utf8)
+        let taskAfterEvent = OpenCodeHookMapper.mapHookPayload(taskAfter, sessionID: sessionID)
+        #expect(taskAfterEvent?.event == .subagentEnd)
+        #expect(taskAfterEvent?.agentID == "call-sub-1")
+        #expect(taskAfterEvent?.title == "Explore codebase")
+        #expect(taskAfterEvent?.tool == "task")
+        #expect(taskAfterEvent?.externalAgentKind == .opencode)
+
+        // tool.execute.before/after for question
+        let qBefore = Data(#"{"hook_event":"tool.execute.before","tool":"question","sessionID":"oc-sess-7","callID":"call-q-1","args":{"questions":[{"header":"Target","question":"Pick target?"}]}}"#.utf8)
+        let qBeforeEvent = OpenCodeHookMapper.mapHookPayload(qBefore, sessionID: sessionID)
+        #expect(qBeforeEvent?.event == .needsInput)
+        #expect(qBeforeEvent?.tool == "question")
+        #expect(qBeforeEvent?.reason == "Pick target?")
+
+        let qAfter = Data(#"{"hook_event":"tool.execute.after","tool":"question","sessionID":"oc-sess-7","callID":"call-q-1"}"#.utf8)
+        let qAfterEvent = OpenCodeHookMapper.mapHookPayload(qAfter, sessionID: sessionID)
+        #expect(qAfterEvent?.event == .taskStart)
+        #expect(qAfterEvent?.tool == "question")
+
+        // tool.execute.before/after with v2 `input` args
+        let taskBeforeInput = Data(#"""
+        {
+          "hook_event": "tool.execute.before",
+          "tool": "task",
+          "sessionID": "oc-sess-8",
+          "callID": "call-sub-2",
+          "input": { "description": "Audit hooks" }
+        }
+        """#.utf8)
+        let taskBeforeInputEvent = OpenCodeHookMapper.mapHookPayload(taskBeforeInput, sessionID: sessionID)
+        #expect(taskBeforeInputEvent?.event == .subagentStart)
+        #expect(taskBeforeInputEvent?.agentID == "call-sub-2")
+        #expect(taskBeforeInputEvent?.title == "Audit hooks")
+        #expect(taskBeforeInputEvent?.externalSessionID == "oc-sess-8")
+
+        let taskAfterInput = Data(#"""
+        {
+          "hook_event": "tool.execute.after",
+          "tool": "task",
+          "sessionID": "oc-sess-8",
+          "callID": "call-sub-2",
+          "input": { "description": "Audit hooks" }
+        }
+        """#.utf8)
+        let taskAfterInputEvent = OpenCodeHookMapper.mapHookPayload(taskAfterInput, sessionID: sessionID)
+        #expect(taskAfterInputEvent?.event == .subagentEnd)
+        #expect(taskAfterInputEvent?.agentID == "call-sub-2")
+        #expect(taskAfterInputEvent?.title == "Audit hooks")
+
+        // Ignored tools, unknown events, empty/malformed payloads return nil
+        let bashBefore = Data(#"{"hook_event":"tool.execute.before","tool":"bash","callID":"c1"}"#.utf8)
+        #expect(OpenCodeHookMapper.mapHookPayload(bashBefore, sessionID: sessionID) == nil)
+        let unknown = Data(#"{"hook_event":"message.part.updated","properties":{}}"#.utf8)
+        #expect(OpenCodeHookMapper.mapHookPayload(unknown, sessionID: sessionID) == nil)
+        #expect(OpenCodeHookMapper.mapHookPayload(Data(), sessionID: sessionID) == nil)
+        #expect(OpenCodeHookMapper.mapHookPayload(Data("not json".utf8), sessionID: sessionID) == nil)
+    }
+
+    @Test("OpenCodeHooksInstaller manages plugin lifecycle, env path precedence, and refreshIfInstalled")
+    func openCodeHooksInstallerLifecycleAndPathPrecedence() throws {
+        // Env path precedence: OPENCODE_CONFIG_DIR > XDG_CONFIG_HOME > ~/.config/opencode
+        let customDirURL = OpenCodeHooksInstaller.pluginURL(environment: [
+            "OPENCODE_CONFIG_DIR": "/tmp/custom-opencode",
+            "XDG_CONFIG_HOME": "/tmp/xdg",
+        ])
+        #expect(customDirURL.path == "/tmp/custom-opencode/plugins/phasm.js")
+
+        let xdgURL = OpenCodeHooksInstaller.pluginURL(environment: [
+            "OPENCODE_CONFIG_DIR": "   ",
+            "XDG_CONFIG_HOME": "/tmp/xdg-config",
+        ])
+        #expect(xdgURL.path == "/tmp/xdg-config/opencode/plugins/phasm.js")
+
+        let defaultURL = OpenCodeHooksInstaller.pluginURL(environment: [:])
+        #expect(defaultURL.path.hasSuffix("/.config/opencode/plugins/phasm.js"))
+
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("phasm-opencode-hooks-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let pluginURL = dir.appendingPathComponent("plugins/phasm.js")
+        let oldBin = "/Applications/Phasm Old.app/Contents/MacOS/phasm"
+        let newBin = "/Applications/Phasm.app/Contents/MacOS/phasm"
+
+        #expect(!OpenCodeHooksInstaller.hasPhasmPlugin(pluginURL: pluginURL))
+        #expect(!OpenCodeHooksInstaller.isInstalled(pluginURL: pluginURL))
+
+        try OpenCodeHooksInstaller.install(pluginURL: pluginURL, phasmExecutablePath: oldBin)
+        #expect(OpenCodeHooksInstaller.hasPhasmPlugin(pluginURL: pluginURL))
+        #expect(OpenCodeHooksInstaller.isInstalled(pluginURL: pluginURL))
+        #expect(OpenCodeHooksInstaller.isInstalled(pluginURL: pluginURL, expectedExecutablePath: oldBin, isExecutable: { _ in true }))
+        #expect(!OpenCodeHooksInstaller.isInstalled(pluginURL: pluginURL, expectedExecutablePath: newBin, isExecutable: { _ in true }))
+
+        let source = try String(contentsOf: pluginURL, encoding: .utf8)
+        #expect(source.contains(OpenCodeHooksConfig.pluginMarker))
+        #expect(source.contains("// phasm-plugin-version: 4"))
+        #expect(source.contains("export default {"))
+        #expect(source.contains("id: \"phasm\""))
+        #expect(source.contains("async setup(ctx = {})"))
+        #expect(source.contains("ctx?.location?.directory"))
+        #expect(source.contains("ctx.event.subscribe({ types: [...FORWARDED_EVENTS], signal: ac.signal })"))
+        #expect(source.contains("ctx.tool.hook"))
+        #expect(!source.contains("export const PhasmPlugin"))
+        #expect(!source.contains("PHASM_SOCKET"))
+        #expect(source.contains("\"hook\", \"opencode\""))
+        #expect(!source.contains("\"session.error\""))
+        #expect(!source.contains("\"permission.updated\""))
+        #expect(!source.contains("\"question.asked\""))
+        #expect(!source.contains("\"question.replied\""))
+        #expect(!source.contains("\"question.rejected\""))
+
+        // refreshIfInstalled updates stale executable path, then is a no-op
+        #expect(try OpenCodeHooksInstaller.refreshIfInstalled(pluginURL: pluginURL, phasmExecutablePath: newBin, isExecutable: { _ in true }))
+        #expect(OpenCodeHooksInstaller.isInstalled(pluginURL: pluginURL, expectedExecutablePath: newBin, isExecutable: { _ in true }))
+        #expect(try !OpenCodeHooksInstaller.refreshIfInstalled(pluginURL: pluginURL, phasmExecutablePath: newBin, isExecutable: { _ in true }))
+
+        // refreshIfInstalled upgrades a v3 plugin to v4 even when executable path is unchanged
+        let v3Source = """
+        // phasm-managed-opencode-plugin
+        // phasm-plugin-version: 3
+        const PHASM_BIN = "\(newBin)";
+        export default { id: "phasm", async setup() {} };
+        """
+        try v3Source.write(to: pluginURL, atomically: true, encoding: .utf8)
+        #expect(OpenCodeHooksInstaller.hasPhasmPlugin(pluginURL: pluginURL))
+        #expect(!OpenCodeHooksInstaller.isInstalled(pluginURL: pluginURL, expectedExecutablePath: newBin, isExecutable: { _ in true }))
+        #expect(try OpenCodeHooksInstaller.refreshIfInstalled(pluginURL: pluginURL, phasmExecutablePath: newBin, isExecutable: { _ in true }))
+        #expect(OpenCodeHooksInstaller.isInstalled(pluginURL: pluginURL, expectedExecutablePath: newBin, isExecutable: { _ in true }))
+        let upgradedSource = try String(contentsOf: pluginURL, encoding: .utf8)
+        #expect(upgradedSource.contains("// phasm-plugin-version: 4"))
+        #expect(upgradedSource.contains("ctx?.location?.directory"))
+        #expect(upgradedSource.contains("types: [...FORWARDED_EVENTS]"))
+        #expect(!upgradedSource.contains("PHASM_SOCKET"))
+
+        // uninstall removes Phasm-managed plugin
+        try OpenCodeHooksInstaller.uninstall(pluginURL: pluginURL)
+        #expect(!FileManager.default.fileExists(atPath: pluginURL.path))
+        #expect(!OpenCodeHooksInstaller.hasPhasmPlugin(pluginURL: pluginURL))
+
+        // uninstall does not delete a user-authored non-Phasm file
+        try FileManager.default.createDirectory(at: pluginURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try "export default () => ({});\n".write(to: pluginURL, atomically: true, encoding: .utf8)
+        #expect(!OpenCodeHooksInstaller.hasPhasmPlugin(pluginURL: pluginURL))
+        try OpenCodeHooksInstaller.uninstall(pluginURL: pluginURL)
+        #expect(FileManager.default.fileExists(atPath: pluginURL.path))
+    }
+
+    @Test("AgentSessionResume builds --session resume commands for OpenCode")
+    func agentSessionResumeOpenCode() {
+        #expect(
+            AgentSessionResume.resumeCommand(
+                for: "opencode --model sonnet",
+                externalSessionID: "oc-123",
+                agentKind: .opencode
+            ) == "opencode --model sonnet --session oc-123"
+        )
+        #expect(
+            AgentSessionResume.resumeCommand(
+                for: "ENV=1 /opt/homebrew/bin/opencode",
+                externalSessionID: "oc-456",
+                agentKind: nil
+            ) == "ENV=1 /opt/homebrew/bin/opencode --session oc-456"
+        )
+        #expect(
+            AgentSessionResume.resumeCommand(
+                for: "opencode --session existing",
+                externalSessionID: "oc-123",
+                agentKind: .opencode
+            ) == "opencode --session existing"
+        )
+        #expect(
+            AgentSessionResume.resumeCommand(
+                for: "opencode --session=existing",
+                externalSessionID: "oc-123",
+                agentKind: .opencode
+            ) == "opencode --session=existing"
+        )
+        #expect(
+            AgentSessionResume.resumeCommand(
+                for: "opencode -s existing",
+                externalSessionID: "oc-123",
+                agentKind: .opencode
+            ) == "opencode -s existing"
+        )
+        #expect(
+            AgentSessionResume.resumeCommand(
+                for: "opencode -s=existing",
+                externalSessionID: "oc-123",
+                agentKind: .opencode
+            ) == "opencode -s=existing"
+        )
+    }
+
+    @Test("PhasmCLIParser parses hook opencode and install-hooks opencode and resolves socket with default symlink fallback")
+    func cliParserOpenCodeHooksAndSocketResolution() throws {
+        let sessionID = UUID()
+
+        let hookFromEnv = try PhasmCLIParser.parse(
+            arguments: ["hook", "opencode"],
+            environment: [
+                "PHASM_SESSION_ID": sessionID.uuidString,
+                "PHASM_SOCKET": "/tmp/phasm-oc.sock",
+            ]
+        )
+        #expect(hookFromEnv == .hookOpenCode(sessionID: sessionID, socketPath: "/tmp/phasm-oc.sock"))
+
+        let explicitID = UUID()
+        let hookExplicit = try PhasmCLIParser.parse(
+            arguments: ["hook", "opencode", "--session", explicitID.uuidString, "--socket", "/tmp/explicit.sock"],
+            environment: [:]
+        )
+        #expect(hookExplicit == .hookOpenCode(sessionID: explicitID, socketPath: "/tmp/explicit.sock"))
+
+        let installCmd = try PhasmCLIParser.parse(arguments: ["install-hooks", "opencode"], environment: [:])
+        #expect(installCmd == .installHooksOpenCode(uninstall: false))
+
+        let uninstallCmd = try PhasmCLIParser.parse(arguments: ["install-hooks", "opencode", "--uninstall"], environment: [:])
+        #expect(uninstallCmd == .installHooksOpenCode(uninstall: true))
+
+        // Socket resolution: hook opencode falls back to defaultSymlinkURL when present on disk,
+        // prefers explicit --socket and PHASM_SOCKET, and returns nil when the symlink does not exist.
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("phasm-oc-sock-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let fakeSymlink = dir.appendingPathComponent("control.sock")
+        let missingSymlink = dir.appendingPathComponent("missing.sock")
+        try Data().write(to: fakeSymlink)
+
+        #expect(
+            PhasmCLIParser.resolveSocketPath(
+                for: .hookOpenCode(sessionID: nil, socketPath: nil),
+                environment: [:],
+                defaultSymlinkURL: fakeSymlink
+            ) == fakeSymlink.path
+        )
+        #expect(
+            PhasmCLIParser.resolveSocketPath(
+                for: .hookOpenCode(sessionID: nil, socketPath: nil),
+                environment: [:],
+                defaultSymlinkURL: missingSymlink
+            ) == nil
+        )
+        #expect(
+            PhasmCLIParser.resolveSocketPath(
+                for: .hookOpenCode(sessionID: nil, socketPath: nil),
+                environment: ["PHASM_SOCKET": "/tmp/env.sock"],
+                defaultSymlinkURL: fakeSymlink
+            ) == "/tmp/env.sock"
+        )
+        #expect(
+            PhasmCLIParser.resolveSocketPath(
+                for: .hookOpenCode(sessionID: nil, socketPath: "/tmp/explicit.sock"),
+                environment: ["PHASM_SOCKET": "/tmp/env.sock"],
+                defaultSymlinkURL: fakeSymlink
+            ) == "/tmp/explicit.sock"
+        )
+        #expect(
+            PhasmCLIParser.resolveSocketPath(
+                for: .installHooksOpenCode(uninstall: false),
+                environment: ["PHASM_SOCKET": "/tmp/env.sock"],
+                defaultSymlinkURL: fakeSymlink
+            ) == nil
+        )
+    }
+
+    @Test("ControlSocketPath.defaultSymlinkURL selects dev or prod cache directory from executable path")
+    func controlSocketPathDefaultSymlinkForExecutable() {
+        let devURL = ControlSocketPath.defaultSymlinkURL(
+            forExecutablePath: "/Users/dev/proj/phasm/.build/Phasm-Dev.app/Contents/MacOS/phasm"
+        )
+        #expect(devURL == ControlSocketPath.symlinkURL(directory: ControlSocketPath.devCacheDirectory))
+        #expect(devURL.path.hasSuffix("/Library/Caches/Phasm-Dev/control.sock"))
+
+        let prodURL = ControlSocketPath.defaultSymlinkURL(
+            forExecutablePath: "/Applications/Phasm.app/Contents/MacOS/phasm"
+        )
+        #expect(prodURL == ControlSocketPath.symlinkURL(directory: ControlSocketPath.defaultCacheDirectory))
+        #expect(prodURL.path.hasSuffix("/Library/Caches/Phasm/control.sock"))
+
+        let arbitraryURL = ControlSocketPath.defaultSymlinkURL(
+            forExecutablePath: "/usr/local/bin/phasm"
+        )
+        #expect(arbitraryURL == ControlSocketPath.symlinkURL(directory: ControlSocketPath.defaultCacheDirectory))
+    }
+
+    @Test("AppWorkspaceState routes CWD-matched OpenCode events to OpenCode terminal tab")
+    func openCodeCwdRoutingPrefersOpenCodeTerminal() {
+        let repoA = URL(fileURLWithPath: "/tmp/phasm-oc-repo-a")
+        let repoB = URL(fileURLWithPath: "/tmp/phasm-oc-repo-b")
+        var wsA = WorkspaceContext(rootURL: repoA)
+        var wsB = WorkspaceContext(rootURL: repoB)
+
+        let zshSession = TerminalSession(
+            title: "Terminal",
+            workingDirectory: repoA,
+            foregroundProcess: "zsh"
+        )
+        let codexSession = TerminalSession(
+            title: "Codex",
+            workingDirectory: repoA,
+            foregroundProcess: "Codex",
+            initialCommand: "codex"
+        )
+        let openCodeSession = TerminalSession(
+            title: "OpenCode",
+            workingDirectory: repoA,
+            foregroundProcess: "opencode",
+            initialCommand: "opencode"
+        )
+        let otherSession = TerminalSession(
+            title: "OpenCode",
+            workingDirectory: repoB,
+            foregroundProcess: "opencode",
+            initialCommand: "opencode"
+        )
+
+        let zshTab = wsA.openTerminal(zshSession)
+        let codexTab = wsA.openTerminal(codexSession)
+        let openCodeTab = wsA.openTerminal(openCodeSession)
+        _ = wsA.selectTab(id: zshTab.id)
+        _ = wsB.openTerminal(otherSession)
+
+        var appState = AppWorkspaceState(workspaces: [wsA, wsB], activeWorkspaceID: wsA.id)
+
+        let startEvent = ControlAgentEvent(
+            sessionID: nil,
+            event: .taskStart,
+            title: "Run OpenCode task",
+            cwd: repoA.appendingPathComponent("Sources").path,
+            externalSessionID: "oc-sess-cwd",
+            externalAgentKind: .opencode
+        )
+        let transition = appState.applyAgentEvent(
+            startEvent,
+            matchingCWD: repoA.appendingPathComponent("Sources").path,
+            preferredAgentHint: "opencode"
+        )
+
+        #expect(transition?.workspaceID == wsA.id)
+        #expect(transition?.tabID == openCodeTab.id)
+        #expect(transition?.previousStatus == .idle)
+        #expect(transition?.newStatus == .working)
+
+        let works = appState.allTerminalWorks()
+        #expect(works.first { $0.tabID == openCodeTab.id }?.session.agentState.status == .working)
+        #expect(works.first { $0.tabID == codexTab.id }?.session.agentState.status == .idle)
+        #expect(works.first { $0.tabID == zshTab.id }?.session.agentState.status == .idle)
     }
 
     @Test("TerminalSession captures externalSessionID/kind and resets chrome and command on sessionExit")

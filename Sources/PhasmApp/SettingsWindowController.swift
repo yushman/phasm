@@ -32,6 +32,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     var onToggleClaudeHooks: (() -> Void)?
     var onToggleAntigravityHooks: (() -> Void)?
     var onToggleCodexHooks: (() -> Void)?
+    var onToggleOpenCodeHooks: (() -> Void)?
     var onRunPluginAgentHooks: ((AgentPreset, Bool) -> Void)?
     var onOpenGlobalConfig: (() -> Void)?
     var onOpenProjectConfig: (() -> Void)?
@@ -1008,6 +1009,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         }
 
         let codexURL = CodexHooksInstaller.hooksURL()
+        let openCodeURL = OpenCodeHooksInstaller.pluginURL()
         let builtIns: [BuiltInHookSpec] = [
             BuiltInHookSpec(
                 name: "Claude Code",
@@ -1033,6 +1035,15 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
                 isInstalled: PhasmAppDelegate.areCodexHooksInstalled(hooksURL: codexURL),
                 action: { [weak self] in
                     self?.onToggleCodexHooks?()
+                    self?.rebuildHooksList()
+                }
+            ),
+            BuiltInHookSpec(
+                name: "OpenCode",
+                path: Self.abbreviateHomePath(openCodeURL.path),
+                isInstalled: PhasmAppDelegate.areOpenCodeHooksInstalled(pluginURL: openCodeURL),
+                action: { [weak self] in
+                    self?.onToggleOpenCodeHooks?()
                     self?.rebuildHooksList()
                 }
             ),
