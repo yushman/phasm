@@ -353,7 +353,7 @@ final class OnboardingSheetController: NSWindowController, NSWindowDelegate {
         let screenshot = OnboardingScreenshotView(
             imageName: "workspaces-terminal-works",
             width: 236,
-            fallbackAspectRatio: 601.0 / 612.0
+            fallbackAspectRatio: 1064.0 / 616.0
         )
 
         let workspacesCard = OnboardingFeatureCard(
@@ -471,7 +471,7 @@ final class OnboardingSheetController: NSWindowController, NSWindowDelegate {
         let screenshot = OnboardingScreenshotView(
             imageName: "agent-hooks",
             width: 260,
-            fallbackAspectRatio: 238.0 / 525.0
+            fallbackAspectRatio: 404.0 / 660.0
         )
 
         let legendCard = OnboardingAgentStatusLegendCard()
