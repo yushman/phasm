@@ -6,6 +6,35 @@ public enum GitCheckState: Sendable, Equatable {
     case mixed
 }
 
+public struct GitDiscardTarget: Sendable, Equatable {
+    public let path: String
+    public let isUntracked: Bool
+
+    public init(path: String, isUntracked: Bool) {
+        self.path = path
+        self.isUntracked = isUntracked
+    }
+}
+
+public struct GitDirectoryActions: Sendable, Equatable {
+    public let stageablePaths: [String]
+    public let unstageablePaths: [String]
+    public let discardableEntries: [GitDiscardTarget]
+    public let hasTrackedFiles: Bool
+
+    public init(
+        stageablePaths: [String] = [],
+        unstageablePaths: [String] = [],
+        discardableEntries: [GitDiscardTarget] = [],
+        hasTrackedFiles: Bool = false
+    ) {
+        self.stageablePaths = stageablePaths
+        self.unstageablePaths = unstageablePaths
+        self.discardableEntries = discardableEntries
+        self.hasTrackedFiles = hasTrackedFiles
+    }
+}
+
 public struct GitUnifiedChangeEntry: Sendable, Equatable {
     public let path: String
     public let originalPath: String?
@@ -465,5 +494,49 @@ public enum GitFileTreeBuilder {
                 )
             )
         }
+    }
+
+    public static func directoryActions(
+        for entries: [GitUnifiedChangeEntry],
+        directoryPath: String
+    ) -> GitDirectoryActions {
+        guard !directoryPath.isEmpty else { return GitDirectoryActions() }
+        let prefix = directoryPath.hasSuffix("/") ? directoryPath : "\(directoryPath)/"
+        let matching = entries.filter { $0.path.hasPrefix(prefix) }
+        return GitDirectoryActions(
+            stageablePaths: matching.filter { $0.checkState != .checked }.map(\.path),
+            unstageablePaths: matching.filter(\.hasStagedChanges).map(\.path),
+            discardableEntries: matching.filter(\.hasUnstagedChanges).map {
+                GitDiscardTarget(path: $0.path, isUntracked: $0.isUntracked)
+            },
+            hasTrackedFiles: matching.contains { !$0.isUntracked }
+        )
+    }
+
+    public static func directoryActions(
+        for entries: [GitStatusEntry],
+        directoryPath: String,
+        staged: Bool
+    ) -> GitDirectoryActions {
+        guard !directoryPath.isEmpty else { return GitDirectoryActions() }
+        let prefix = directoryPath.hasSuffix("/") ? directoryPath : "\(directoryPath)/"
+        let matching = entries.filter { $0.path.hasPrefix(prefix) }
+        let hasTrackedFiles = matching.contains { !$0.isUntracked }
+        if staged {
+            return GitDirectoryActions(
+                stageablePaths: [],
+                unstageablePaths: matching.map(\.path),
+                discardableEntries: [],
+                hasTrackedFiles: hasTrackedFiles
+            )
+        }
+        return GitDirectoryActions(
+            stageablePaths: matching.map(\.path),
+            unstageablePaths: [],
+            discardableEntries: matching.map {
+                GitDiscardTarget(path: $0.path, isUntracked: $0.isUntracked)
+            },
+            hasTrackedFiles: hasTrackedFiles
+        )
     }
 }

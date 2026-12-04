@@ -252,4 +252,100 @@ struct GitUnifiedChangesTests {
         unbornStatus = try await service.status(in: unbornRepo)
         #expect(unbornStatus.stagedEntries.map(\.path) == ["y.txt"])
     }
+
+    @Test("directoryActions aggregates unified entries with prefix boundary and filtering")
+    func directoryActionsUnified() {
+        let entries = [
+            GitUnifiedChangeEntry(path: "Sources/App/Staged.swift", indexStatus: .modified),
+            GitUnifiedChangeEntry(path: "Sources/App/Mixed.swift", indexStatus: .modified, worktreeStatus: .modified),
+            GitUnifiedChangeEntry(path: "Sources/Core/Unstaged.swift", worktreeStatus: .modified),
+            GitUnifiedChangeEntry(path: "Sources/New/Untracked.swift", worktreeStatus: .untracked, isUntracked: true),
+            GitUnifiedChangeEntry(path: "SourcesExtra/Other.swift", worktreeStatus: .modified),
+        ]
+
+        let sources = GitFileTreeBuilder.directoryActions(for: entries, directoryPath: "Sources")
+        #expect(sources.stageablePaths == [
+            "Sources/App/Mixed.swift",
+            "Sources/Core/Unstaged.swift",
+            "Sources/New/Untracked.swift",
+        ])
+        #expect(sources.unstageablePaths == [
+            "Sources/App/Staged.swift",
+            "Sources/App/Mixed.swift",
+        ])
+        #expect(sources.discardableEntries == [
+            GitDiscardTarget(path: "Sources/App/Mixed.swift", isUntracked: false),
+            GitDiscardTarget(path: "Sources/Core/Unstaged.swift", isUntracked: false),
+            GitDiscardTarget(path: "Sources/New/Untracked.swift", isUntracked: true),
+        ])
+        #expect(sources.hasTrackedFiles)
+
+        let untrackedOnly = GitFileTreeBuilder.directoryActions(for: entries, directoryPath: "Sources/New")
+        #expect(untrackedOnly.stageablePaths == ["Sources/New/Untracked.swift"])
+        #expect(untrackedOnly.unstageablePaths.isEmpty)
+        #expect(untrackedOnly.discardableEntries == [
+            GitDiscardTarget(path: "Sources/New/Untracked.swift", isUntracked: true),
+        ])
+        #expect(!untrackedOnly.hasTrackedFiles)
+
+        let filtered = GitFileTreeBuilder.filter(entries, query: "Staged.swift")
+        let filteredApp = GitFileTreeBuilder.directoryActions(for: filtered, directoryPath: "Sources/App")
+        #expect(filteredApp.stageablePaths.isEmpty)
+        #expect(filteredApp.unstageablePaths == ["Sources/App/Staged.swift"])
+        #expect(filteredApp.discardableEntries.isEmpty)
+        #expect(filteredApp.hasTrackedFiles)
+
+        let empty = GitFileTreeBuilder.directoryActions(for: entries, directoryPath: "")
+        #expect(empty == GitDirectoryActions())
+    }
+
+    @Test("directoryActions aggregates classic staged and unstaged entries")
+    func directoryActionsClassic() {
+        let stagedEntries = [
+            GitStatusEntry(path: "Sources/App/A.swift", stagedStatus: .modified, unstagedStatus: nil),
+            GitStatusEntry(path: "Sources/App/B.swift", stagedStatus: .added, unstagedStatus: nil),
+            GitStatusEntry(path: "SourcesExtra/C.swift", stagedStatus: .modified, unstagedStatus: nil),
+        ]
+
+        let stagedActions = GitFileTreeBuilder.directoryActions(
+            for: stagedEntries,
+            directoryPath: "Sources",
+            staged: true
+        )
+        #expect(stagedActions.stageablePaths.isEmpty)
+        #expect(stagedActions.unstageablePaths == ["Sources/App/A.swift", "Sources/App/B.swift"])
+        #expect(stagedActions.discardableEntries.isEmpty)
+        #expect(stagedActions.hasTrackedFiles)
+
+        let unstagedEntries = [
+            GitStatusEntry(path: "Sources/Core/D.swift", stagedStatus: nil, unstagedStatus: .modified),
+            GitStatusEntry(path: "Sources/New/E.swift", stagedStatus: nil, unstagedStatus: .untracked),
+            GitStatusEntry(path: "SourcesExtra/F.swift", stagedStatus: nil, unstagedStatus: .modified),
+        ]
+
+        let unstagedActions = GitFileTreeBuilder.directoryActions(
+            for: unstagedEntries,
+            directoryPath: "Sources",
+            staged: false
+        )
+        #expect(unstagedActions.stageablePaths == ["Sources/Core/D.swift", "Sources/New/E.swift"])
+        #expect(unstagedActions.unstageablePaths.isEmpty)
+        #expect(unstagedActions.discardableEntries == [
+            GitDiscardTarget(path: "Sources/Core/D.swift", isUntracked: false),
+            GitDiscardTarget(path: "Sources/New/E.swift", isUntracked: true),
+        ])
+        #expect(unstagedActions.hasTrackedFiles)
+
+        let untrackedOnly = GitFileTreeBuilder.directoryActions(
+            for: unstagedEntries,
+            directoryPath: "Sources/New",
+            staged: false
+        )
+        #expect(untrackedOnly.stageablePaths == ["Sources/New/E.swift"])
+        #expect(untrackedOnly.unstageablePaths.isEmpty)
+        #expect(untrackedOnly.discardableEntries == [
+            GitDiscardTarget(path: "Sources/New/E.swift", isUntracked: true),
+        ])
+        #expect(!untrackedOnly.hasTrackedFiles)
+    }
 }

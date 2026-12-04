@@ -461,7 +461,8 @@ final class GitChangesView: NSView, PhasmThemeRefreshable {
                             fileCount: fileCount,
                             checkState: checkState,
                             filePaths: filePaths,
-                            isCollapsed: isCollapsed
+                            isCollapsed: isCollapsed,
+                            actions: GitFileTreeBuilder.directoryActions(for: entries, directoryPath: fullPath)
                         )
                     )
                 case .file(let entry, let displayName, let depth):
@@ -506,7 +507,12 @@ final class GitChangesView: NSView, PhasmThemeRefreshable {
                             fileCount: fileCount,
                             checkState: nil,
                             filePaths: [],
-                            isCollapsed: isCollapsed
+                            isCollapsed: isCollapsed,
+                            actions: GitFileTreeBuilder.directoryActions(
+                                for: entries,
+                                directoryPath: fullPath,
+                                staged: staged
+                            )
                         )
                     )
                 case .file(let entry, let displayName, let depth):
@@ -567,7 +573,7 @@ final class GitChangesView: NSView, PhasmThemeRefreshable {
         guard rows.indices.contains(row) else { return }
 
         switch rows[row] {
-        case .directory(let key, _, _, _, _, _, _, _):
+        case .directory(let key, _, _, _, _, _, _, _, _):
             toggleDirectoryCollapsed(key: key)
         case .stashesHeader:
             toggleStashesCollapsed()
@@ -871,7 +877,7 @@ extension GitChangesView: NSTableViewDataSource, NSTableViewDelegate {
             cell.configure(count: count, isCollapsed: isCollapsed)
             return cell
 
-        case .directory(_, let displayName, let fullPath, let depth, let fileCount, let checkState, let filePaths, let isCollapsed):
+        case .directory(_, let displayName, let fullPath, let depth, let fileCount, let checkState, let filePaths, let isCollapsed, _):
             let id = NSUserInterfaceItemIdentifier("GitChangesDirectoryCell")
             let cell = (tableView.makeView(withIdentifier: id, owner: self) as? GitChangesDirectoryCellView)
                 ?? GitChangesDirectoryCellView(identifier: id)
@@ -998,8 +1004,66 @@ extension GitChangesView: NSMenuDelegate {
         guard rows.indices.contains(row) else { return }
 
         switch rows[row] {
-        case .header, .changesHeader, .stashesHeader, .directory:
+        case .header, .changesHeader, .stashesHeader:
             return
+
+        case .directory(_, _, let fullPath, _, _, _, _, _, let actions):
+            guard let rootURL = activeWorkspaceRootURL else { return }
+            let folderURL = rootURL.appendingPathComponent(fullPath).standardizedFileURL
+
+            let historyItem = NSMenuItem(
+                title: "Git History for Folder",
+                action: #selector(contextShowFileHistoryTapped(_:)),
+                keyEquivalent: ""
+            )
+            historyItem.target = self
+            historyItem.representedObject = folderURL
+            historyItem.isEnabled = actions.hasTrackedFiles
+            menu.addItem(historyItem)
+
+            menu.addItem(makeSendToTerminalMenuItem(for: folderURL))
+
+            let hasGitActions = !actions.stageablePaths.isEmpty
+                || !actions.unstageablePaths.isEmpty
+                || !actions.discardableEntries.isEmpty
+            if hasGitActions {
+                menu.addItem(.separator())
+            }
+
+            if !actions.stageablePaths.isEmpty {
+                let stageItem = NSMenuItem(
+                    title: "Stage (\(actions.stageablePaths.count))",
+                    action: #selector(contextStagePathsTapped(_:)),
+                    keyEquivalent: ""
+                )
+                stageItem.target = self
+                stageItem.representedObject = actions.stageablePaths
+                menu.addItem(stageItem)
+            }
+
+            if !actions.unstageablePaths.isEmpty {
+                let unstageItem = NSMenuItem(
+                    title: "Unstage (\(actions.unstageablePaths.count))",
+                    action: #selector(contextUnstagePathsTapped(_:)),
+                    keyEquivalent: ""
+                )
+                unstageItem.target = self
+                unstageItem.representedObject = actions.unstageablePaths
+                menu.addItem(unstageItem)
+            }
+
+            if !actions.discardableEntries.isEmpty {
+                let discardItem = NSMenuItem(
+                    title: "Discard Changes (\(actions.discardableEntries.count))...",
+                    action: #selector(contextDiscardEntriesTapped(_:)),
+                    keyEquivalent: ""
+                )
+                discardItem.target = self
+                discardItem.representedObject = GitChangesDiscardPayload(
+                    entries: actions.discardableEntries.map { ($0.path, $0.isUntracked) }
+                )
+                menu.addItem(discardItem)
+            }
 
         case .entry(let clickedEntry, _, _):
             guard let rootURL = activeWorkspaceRootURL else { return }
@@ -1248,7 +1312,8 @@ private enum GitChangesRow: Equatable, Sendable {
         fileCount: Int,
         checkState: GitCheckState?,
         filePaths: [String],
-        isCollapsed: Bool
+        isCollapsed: Bool,
+        actions: GitDirectoryActions
     )
     case entry(GitUnifiedChangeEntry, displayName: String, depth: Int)
     case classicEntry(GitStatusEntry, staged: Bool, displayName: String, depth: Int)
