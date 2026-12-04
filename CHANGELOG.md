@@ -6,6 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.4.18] - 2026-12-04
+
+### Added
+- Unified **Git** sidebar panel with left rail switcher (**Branches**, **Changes** with changed-file badge, **History**), right-aligned branch pill (`…/tail`, `↑`/`↓` counters), searchable `Recent` / `Local` / `Remote` branch tree with click-to-open action menu (`Checkout`, `Merge`, `New Branch from…`, `Update`, `Rename…`, `Delete…`), hover file-history icons, scope chips, date-grouped commits, and inline `%B` commit details with copy hash and `Checkout` / `Cherry-pick` / `Revert` actions.
+- Cold resume for agent terminal sessions.
+
+### Changed
+- Merged the separate **Terminals** sidebar section into **Workspaces**: running terminals and collapsible subagents now appear directly under their owning workspace with vertical tree guides and inter-workspace spacing (`⌘2` / `⌥F12` now toggle **Workspaces**).
+- Relocated the sidebar toggle button (`panel-left`) out of the left rail into the sidebar header (right of `⋮`) when open, and immediately right of the macOS traffic lights before tabs when collapsed.
+- Added active left accent bars across all active tool rail buttons and bundled Lucide `git-compare-arrows` / `history` icons.
+
 ## [0.4.17] - 2026-12-03
 
 ### Added
