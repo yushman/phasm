@@ -6,6 +6,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.4.20] - 2026-12-04
+
+### Added
+- Native **OpenCode** hooks integration and cold session resume (`opencode --session`).
+- Right-click context menu on folders in **Git Changes** (**Git History for Folder**, **Send to Terminal**, **Stage**, **Unstage**, **Discard Changes…**) applying actions to all matching files in the folder in both unified and classic staging modes while respecting active filters.
+- Non-blocking in-app Git toast notifications in the bottom-right corner: auto-dismissing success toasts for remote operations (`Fetched`, `Pulled`, `Pushed`, `Force Pushed`, `Committed & Pushed`, `Updated Branch`) and persistent error toasts with a **Git Console** button for Git failures.
+- **Settings** button (`⌘,`) pinned to the bottom of the left tool rail.
+
+### Changed
+- **Force Push…** from menus now opens **Push Preview** before pushing, and **Force Push…** stays enabled in Push Preview even with `0` ahead commits; added ellipsis to **Push…** menu items.
+- Updated the Phasm app icon.
+- Synced README, landing pages, and Cookbook documentation for features added since `v0.4.15`.
+
 ## [0.4.19] - 2026-12-04
 
 ### Changed
