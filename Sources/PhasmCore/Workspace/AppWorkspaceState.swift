@@ -358,6 +358,14 @@ public indirect enum MainPaneNode: Sendable, Equatable {
     }
 
     @discardableResult
+    public mutating func closeGroup(id groupID: UUID) -> Bool {
+        let result = removingGroup(id: groupID)
+        guard result.didClose, let nextNode = result.node else { return false }
+        self = nextNode
+        return true
+    }
+
+    @discardableResult
     public mutating func splitGroup(
         id groupID: UUID,
         axis: TerminalSplitAxis,
@@ -471,6 +479,36 @@ public indirect enum MainPaneNode: Sendable, Equatable {
                 }
             }
             let secondResult = second.removingTab(id: tabID, in: groupID)
+            if secondResult.didClose {
+                switch (first, secondResult.node) {
+                case (let currentFirst, .none):
+                    return (true, currentFirst)
+                case (let currentFirst, .some(let updatedSecond)):
+                    return (true, .split(axis: axis, ratio: ratio, first: currentFirst, second: updatedSecond))
+                }
+            }
+            return (false, self)
+        }
+    }
+
+    private func removingGroup(id groupID: UUID) -> (didClose: Bool, node: MainPaneNode?) {
+        switch self {
+        case .tabs(let group):
+            guard group.id == groupID else {
+                return (false, self)
+            }
+            return (true, nil)
+        case .split(let axis, let ratio, let first, let second):
+            let firstResult = first.removingGroup(id: groupID)
+            if firstResult.didClose {
+                switch (firstResult.node, second) {
+                case (.none, let remaining):
+                    return (true, remaining)
+                case (.some(let updatedFirst), let currentSecond):
+                    return (true, .split(axis: axis, ratio: ratio, first: updatedFirst, second: currentSecond))
+                }
+            }
+            let secondResult = second.removingGroup(id: groupID)
             if secondResult.didClose {
                 switch (first, secondResult.node) {
                 case (let currentFirst, .none):
@@ -801,6 +839,29 @@ public struct WorkspaceContext: Identifiable, Sendable {
                 activeGroupID = mainPaneRoot.allTabGroups.first?.id ?? activeGroupID
             }
             if lastFocusedTerminalTabID == tabID {
+                lastFocusedTerminalTabID = nil
+            }
+        }
+        return closed
+    }
+
+    @discardableResult
+    public mutating func closeGroup(id groupID: UUID? = nil) -> Bool {
+        let targetGroupID = resolvedGroupID(groupID)
+        let terminalTabIDs = Set(
+            (mainPaneRoot.group(for: targetGroupID)?.tabs ?? []).compactMap { tab -> UUID? in
+                if case .terminal = tab.kind {
+                    return tab.id
+                }
+                return nil
+            }
+        )
+        let closed = mainPaneRoot.closeGroup(id: targetGroupID)
+        if closed {
+            if mainPaneRoot.group(for: activeGroupID) == nil {
+                activeGroupID = mainPaneRoot.allTabGroups.first?.id ?? activeGroupID
+            }
+            if let lastTerminalID = lastFocusedTerminalTabID, terminalTabIDs.contains(lastTerminalID) {
                 lastFocusedTerminalTabID = nil
             }
         }

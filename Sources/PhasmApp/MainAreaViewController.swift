@@ -12,6 +12,7 @@ final class MainAreaViewController: NSViewController {
     var onCloseUnmodifiedTabs: ((UUID) -> Void)?
     var onMoveTab: ((UUID, UUID, UUID, Int?) -> Void)?
     var onSplitGroup: ((UUID, TerminalSplitAxis) -> Void)?
+    var onCloseGroup: ((UUID) -> Void)?
     var onSplitAndMoveTab: ((UUID, UUID, TerminalSplitAxis) -> Void)?
     var onOpenTabInWorkspace: ((UUID, UUID) -> Void)?
     var onShowFileHistory: ((URL) -> Void)?
@@ -457,6 +458,7 @@ final class MainAreaViewController: NSViewController {
                 workspaceRootURL: workspace.rootURL,
                 isActiveGroup: group.id == workspace.activeGroupID,
                 showActiveGroupBorder: totalGroups > 1,
+                canCloseGroup: totalGroups > 1,
                 needsTrafficLightsClearance: !appState.isSidebarVisible && group.id == topLeftGroupID,
                 agentTouchedPaths: touchedSet,
                 agents: agents,
@@ -758,6 +760,9 @@ final class MainAreaViewController: NSViewController {
         controller.onSplitGroup = { [weak self] gID, axis in
             self?.onSplitGroup?(gID, axis)
         }
+        controller.onCloseGroup = { [weak self] gID in
+            self?.onCloseGroup?(gID)
+        }
         controller.onSplitAndMoveTab = { [weak self] gID, tID, axis in
             self?.onSplitAndMoveTab?(gID, tID, axis)
         }
@@ -1013,6 +1018,7 @@ final class MainTabGroupViewController: NSViewController {
     var onCloseUnmodifiedTabs: ((UUID) -> Void)?
     var onMoveTab: ((UUID, UUID, UUID, Int?) -> Void)?
     var onSplitGroup: ((UUID, TerminalSplitAxis) -> Void)?
+    var onCloseGroup: ((UUID) -> Void)?
     var onSplitAndMoveTab: ((UUID, UUID, TerminalSplitAxis) -> Void)?
     var onOpenTabInWorkspace: ((UUID, UUID) -> Void)?
     var onShowFileHistory: ((URL) -> Void)?
@@ -1067,6 +1073,15 @@ final class MainTabGroupViewController: NSViewController {
         cornerRadius: PhasmRadius.s,
         toolTip: "Split Down (Cmd+Shift+\\)"
     )
+    private let closePaneButton = PhasmHoverButton(
+        symbolName: "xmark",
+        lucideName: "x",
+        iconSize: 13,
+        pointSize: 12,
+        weight: .regular,
+        cornerRadius: PhasmRadius.s,
+        toolTip: "Close Split (Cmd+W)"
+    )
     private let headerSeparator = PhasmHairlineView(orientation: .horizontal)
     private let contentContainer = NSView()
     private let emptyStateView = MainEmptyStateView()
@@ -1074,6 +1089,8 @@ final class MainTabGroupViewController: NSViewController {
     private var tabsLeadingExpandedConstraint: NSLayoutConstraint?
     private var tabsLeadingCollapsedConstraint: NSLayoutConstraint?
     private var tabsScrollPreferredWidthConstraint: NSLayoutConstraint?
+    private var splitDownTrailingToHeaderConstraint: NSLayoutConstraint?
+    private var splitDownTrailingToClosePaneConstraint: NSLayoutConstraint?
 
     private var hostedTabViews: [UUID: NSView] = [:]
     private var pillViewsByTabID: [UUID: MainTabPillView] = [:]
@@ -1173,6 +1190,7 @@ final class MainTabGroupViewController: NSViewController {
         workspaceRootURL: URL?,
         isActiveGroup: Bool,
         showActiveGroupBorder: Bool,
+        canCloseGroup: Bool,
         needsTrafficLightsClearance: Bool,
         agentTouchedPaths: Set<String>,
         agents: [AgentPreset],
@@ -1192,6 +1210,16 @@ final class MainTabGroupViewController: NSViewController {
         sidebarToggleButton.isHidden = !needsTrafficLightsClearance
         tabsLeadingExpandedConstraint?.isActive = !needsTrafficLightsClearance
         tabsLeadingCollapsedConstraint?.isActive = needsTrafficLightsClearance
+
+        let showClosePane = canCloseGroup && group.tabs.isEmpty
+        closePaneButton.isHidden = !showClosePane
+        if showClosePane {
+            splitDownTrailingToHeaderConstraint?.isActive = false
+            splitDownTrailingToClosePaneConstraint?.isActive = true
+        } else {
+            splitDownTrailingToClosePaneConstraint?.isActive = false
+            splitDownTrailingToHeaderConstraint?.isActive = true
+        }
 
         rebuildTabs(tabs: group.tabs, activeTabID: group.activeTabID, agentTouchedPaths: agentTouchedPaths)
 
@@ -1301,17 +1329,34 @@ final class MainTabGroupViewController: NSViewController {
         splitDownButton.action = #selector(splitDownTapped)
         splitDownButton.setContentCompressionResistancePriority(.required, for: .horizontal)
 
+        closePaneButton.target = self
+        closePaneButton.action = #selector(closePaneTapped)
+        closePaneButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+        closePaneButton.isHidden = true
+
         headerBar.addSubview(sidebarToggleButton)
         headerBar.addSubview(tabsScrollView)
         headerBar.addSubview(addTabButton)
         headerBar.addSubview(splitRightButton)
         headerBar.addSubview(splitDownButton)
+        headerBar.addSubview(closePaneButton)
         headerBar.addSubview(dropIndicatorView)
 
         let expandedLeading = tabsScrollView.leadingAnchor.constraint(equalTo: headerBar.leadingAnchor, constant: PhasmSpacing.sm)
         let collapsedLeading = tabsScrollView.leadingAnchor.constraint(equalTo: sidebarToggleButton.trailingAnchor, constant: PhasmSpacing.xs)
         tabsLeadingExpandedConstraint = expandedLeading
         tabsLeadingCollapsedConstraint = collapsedLeading
+
+        let splitDownToHeader = splitDownButton.trailingAnchor.constraint(
+            equalTo: headerBar.trailingAnchor,
+            constant: -PhasmSpacing.s
+        )
+        let splitDownToClosePane = splitDownButton.trailingAnchor.constraint(
+            equalTo: closePaneButton.leadingAnchor,
+            constant: -2
+        )
+        splitDownTrailingToHeaderConstraint = splitDownToHeader
+        splitDownTrailingToClosePaneConstraint = splitDownToClosePane
 
         let scrollPreferredWidth = tabsScrollView.widthAnchor.constraint(equalToConstant: 0)
         scrollPreferredWidth.priority = .defaultLow
@@ -1356,7 +1401,12 @@ final class MainTabGroupViewController: NSViewController {
             splitDownButton.centerYAnchor.constraint(equalTo: headerBar.centerYAnchor),
             splitDownButton.widthAnchor.constraint(equalToConstant: 26),
             splitDownButton.heightAnchor.constraint(equalToConstant: 26),
-            splitDownButton.trailingAnchor.constraint(equalTo: headerBar.trailingAnchor, constant: -PhasmSpacing.s),
+            splitDownToHeader,
+
+            closePaneButton.centerYAnchor.constraint(equalTo: headerBar.centerYAnchor),
+            closePaneButton.widthAnchor.constraint(equalToConstant: 26),
+            closePaneButton.heightAnchor.constraint(equalToConstant: 26),
+            closePaneButton.trailingAnchor.constraint(equalTo: headerBar.trailingAnchor, constant: -PhasmSpacing.s),
         ])
     }
 
@@ -1674,6 +1724,10 @@ final class MainTabGroupViewController: NSViewController {
     @objc private func splitDownTapped() {
         onActivateGroup?(groupID)
         onSplitGroup?(groupID, .horizontal)
+    }
+
+    @objc private func closePaneTapped() {
+        onCloseGroup?(groupID)
     }
 
     @objc private func sidebarToggleTapped() {

@@ -1183,6 +1183,53 @@ struct PhasmCoreTests {
         #expect(root.allTabGroups[0].activeTabID == nil)
     }
 
+    @Test("MainPaneNode and WorkspaceContext closeGroup collapses empty splits and preserves last group")
+    func mainPaneNodeAndWorkspaceCloseEmptyGroup() {
+        let fileA = MainTabItem(fileURL: URL(fileURLWithPath: "/tmp/A.swift"), kind: .file())
+        let rootGroup = MainTabGroup(tabs: [fileA])
+        var root = MainPaneNode.tabs(rootGroup)
+
+        let closedSole = root.closeGroup(id: rootGroup.id)
+        #expect(!closedSole)
+        #expect(root.allTabGroups.count == 1)
+        #expect(root.group(for: rootGroup.id)?.tabs.map(\.id) == [fileA.id])
+
+        let emptyRightID = root.splitGroup(id: rootGroup.id, axis: .vertical)
+        #expect(root.allTabGroups.count == 2)
+        #expect(root.group(for: emptyRightID)?.tabs.isEmpty == true)
+
+        let closedEmptyRight = root.closeGroup(id: emptyRightID)
+        #expect(closedEmptyRight)
+        #expect(root.allTabGroups.count == 1)
+        #expect(root.group(for: rootGroup.id)?.tabs.map(\.id) == [fileA.id])
+
+        let secondID = root.splitGroup(id: rootGroup.id, axis: .vertical)
+        let thirdID = root.splitGroup(id: secondID, axis: .horizontal)
+        #expect(root.allTabGroups.count == 3)
+
+        let closedNested = root.closeGroup(id: secondID)
+        #expect(closedNested)
+        #expect(root.allTabGroups.count == 2)
+        #expect(root.group(for: rootGroup.id) != nil)
+        #expect(root.group(for: secondID) == nil)
+        #expect(root.group(for: thirdID) != nil)
+
+        var workspace = WorkspaceContext(rootURL: URL(fileURLWithPath: "/tmp/close-group-ws"))
+        let initialGroupID = workspace.activeGroupID
+        workspace.openFile(URL(fileURLWithPath: "/tmp/close-group-ws/Main.swift"))
+        let splitGroupID = workspace.splitGroup(axis: .vertical)
+        #expect(workspace.activeGroupID == splitGroupID)
+        #expect(workspace.mainPaneRoot.allTabGroups.count == 2)
+
+        let closedActiveSplit = workspace.closeGroup()
+        #expect(closedActiveSplit)
+        #expect(workspace.mainPaneRoot.allTabGroups.count == 1)
+        #expect(workspace.activeGroupID == initialGroupID)
+        let closedRemaining = workspace.closeGroup()
+        #expect(!closedRemaining)
+        #expect(workspace.mainPaneRoot.allTabGroups.count == 1)
+    }
+
     @Test("AppWorkspaceState manages multi-workspace switching, terminal works, project tree, and per-workspace agent tracking")
     func appWorkspaceStateMultiWorkspaceAndTerminalWorks() {
         let repoA = URL(fileURLWithPath: "/tmp/repo-a")

@@ -1655,6 +1655,10 @@ final class PhasmAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidat
         activeWindowController?.splitActiveMainGroup(axis: .horizontal)
     }
 
+    @objc private func closeMainPane(_ sender: Any?) {
+        activeWindowController?.closeActiveMainGroup()
+    }
+
     private func makeMainMenu() -> NSMenu {
         let mainMenu = NSMenu()
 
@@ -1812,6 +1816,7 @@ final class PhasmAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidat
         viewMenu.addItem(withTitle: "Split Pane Right", action: #selector(splitMainPaneRight(_:)), keyEquivalent: "\\")
         let splitDownItem = viewMenu.addItem(withTitle: "Split Pane Down", action: #selector(splitMainPaneDown(_:)), keyEquivalent: "\\")
         splitDownItem.keyEquivalentModifierMask = [.command, .shift]
+        viewMenu.addItem(withTitle: "Close Pane", action: #selector(closeMainPane(_:)), keyEquivalent: "")
         viewMenuItem.submenu = viewMenu
         mainMenu.addItem(viewMenuItem)
 
@@ -1954,6 +1959,9 @@ final class PhasmAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidat
         }
         if menuItem.action == #selector(gitHistoryForActiveFile(_:)) {
             return activeWindowController?.canShowGitHistoryForActiveFile ?? false
+        }
+        if menuItem.action == #selector(closeMainPane(_:)) {
+            return activeWindowController?.canCloseActiveMainGroup ?? false
         }
         return true
     }
@@ -3276,10 +3284,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             closeTerminalLeaf(tabID: pair.tabID, leafID: pair.leafID, requireConfirmation: true)
             return
         }
-        guard let activeGroup = workspace.activeGroup,
-              let activeTab = activeGroup.activeTab
-        else { return }
-        closeTab(groupID: activeGroup.id, tabID: activeTab.id)
+        guard let activeGroup = workspace.activeGroup else { return }
+        if let activeTab = activeGroup.activeTab {
+            closeTab(groupID: activeGroup.id, tabID: activeTab.id)
+        } else if workspace.mainPaneRoot.allTabGroups.count > 1 {
+            closeGroup(groupID: activeGroup.id)
+        }
     }
 
     func commitFromShortcut() {
@@ -4011,12 +4021,22 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         }
     }
 
+    var canCloseActiveMainGroup: Bool {
+        guard let workspace = appState.activeWorkspace else { return false }
+        return workspace.mainPaneRoot.allTabGroups.count > 1
+    }
+
     func splitActiveMainGroup(axis: TerminalSplitAxis) {
         guard let workspace = appState.activeWorkspace else { return }
         appState.updateActiveWorkspace { context in
             _ = context.splitGroup(id: workspace.activeGroupID, axis: axis)
         }
         syncUI()
+    }
+
+    func closeActiveMainGroup() {
+        guard let workspace = appState.activeWorkspace else { return }
+        closeGroup(groupID: workspace.activeGroupID)
     }
 
     private func openOrSelectWorkspace(_ url: URL, openDefaultTreeIfEmpty: Bool) -> WorkspaceContext {
@@ -5023,6 +5043,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             }
             self?.syncUI()
         }
+        mainAreaController.onCloseGroup = { [weak self] groupID in
+            self?.closeGroup(groupID: groupID)
+        }
         mainAreaController.onSplitAndMoveTab = { [weak self] groupID, tabID, axis in
             guard let self else { return }
             self.appState.updateActiveWorkspace { context in
@@ -5413,6 +5436,22 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             return
         }
         closeTabs(inGroup: groupID, tabs: group.tabs)
+    }
+
+    private func closeGroup(groupID: UUID) {
+        guard let workspace = appState.activeWorkspace,
+              let group = workspace.mainPaneRoot.group(for: groupID) else {
+            return
+        }
+        if !group.tabs.isEmpty {
+            closeAllTabs(groupID: groupID)
+            return
+        }
+        guard workspace.mainPaneRoot.allTabGroups.count > 1 else { return }
+        appState.updateActiveWorkspace { context in
+            _ = context.closeGroup(id: groupID)
+        }
+        syncUI()
     }
 
     private func closeUnmodifiedTabs(groupID: UUID) {
