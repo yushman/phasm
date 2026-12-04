@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.4.22] - 2026-12-05
+
+### Fixed
+- Empty split panes can now be closed via the header close button, `Cmd+W`, or **View → Close Pane**.
+
 ## [0.4.21] - 2026-12-05
 
 ### Added
