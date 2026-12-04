@@ -9,6 +9,7 @@ public struct GitCommitSummary: Identifiable, Sendable, Equatable, Hashable {
     public let date: Date
     public let relativeDate: String
     public let subject: String
+    public let fullMessage: String
     public let refs: [String]
     public let parentHashes: [String]
 
@@ -22,6 +23,7 @@ public struct GitCommitSummary: Identifiable, Sendable, Equatable, Hashable {
         date: Date,
         relativeDate: String,
         subject: String,
+        fullMessage: String? = nil,
         refs: [String] = [],
         parentHashes: [String] = []
     ) {
@@ -32,6 +34,7 @@ public struct GitCommitSummary: Identifiable, Sendable, Equatable, Hashable {
         self.date = date
         self.relativeDate = relativeDate
         self.subject = subject
+        self.fullMessage = fullMessage ?? subject
         self.refs = refs
         self.parentHashes = parentHashes
     }
@@ -120,7 +123,7 @@ public struct GitBlameLine: Sendable, Equatable, Hashable {
 }
 
 public enum GitHistoryParser {
-    public static let logFormat = "%H%x1f%h%x1f%an%x1f%ae%x1f%at%x1f%ar%x1f%s%x1f%D%x1f%P%x1e"
+    public static let logFormat = "%H%x1f%h%x1f%an%x1f%ae%x1f%at%x1f%ar%x1f%s%x1f%D%x1f%P%x1f%B%x1e"
 
     public static func parseLog(_ output: String) -> [GitCommitSummary] {
         guard !output.isEmpty else { return [] }
@@ -155,6 +158,11 @@ public enum GitHistoryParser {
                 .map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) }
                 .filter { !$0.isEmpty }
 
+            let fullMessageRaw = fields.count > 9
+                ? fields[9...].joined(separator: "\u{1f}").trimmingCharacters(in: .whitespacesAndNewlines)
+                : ""
+            let fullMessage = fullMessageRaw.isEmpty ? subject : fullMessageRaw
+
             results.append(
                 GitCommitSummary(
                     hash: hash,
@@ -164,6 +172,7 @@ public enum GitHistoryParser {
                     date: Date(timeIntervalSince1970: timestamp),
                     relativeDate: relativeDate,
                     subject: subject,
+                    fullMessage: fullMessage,
                     refs: refs,
                     parentHashes: parentHashes
                 )

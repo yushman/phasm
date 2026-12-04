@@ -457,6 +457,78 @@ public actor GitService {
         _ = try await runGit(["branch", "-d", validated], in: repoURL, logOutput: true)
     }
 
+    public func remoteBranches(in repoURL: URL) async throws -> [String] {
+        let result = try await runGit(
+            ["for-each-ref", "--sort=refname", "--format=%(refname)%09%(symref)", "refs/remotes"],
+            in: repoURL
+        )
+        let prefix = "refs/remotes/"
+        var branches: [String] = []
+        for rawLine in result.stdout.split(whereSeparator: \.isNewline) {
+            let line = String(rawLine)
+            let parts = line.split(separator: "\t", maxSplits: 1, omittingEmptySubsequences: false)
+            guard let refPart = parts.first else { continue }
+            let symref = parts.count > 1 ? String(parts[1]).trimmingCharacters(in: .whitespaces) : ""
+            guard symref.isEmpty else { continue }
+            let fullRef = String(refPart).trimmingCharacters(in: .whitespaces)
+            guard fullRef.hasPrefix(prefix) else { continue }
+            let shortName = String(fullRef.dropFirst(prefix.count))
+            guard !shortName.isEmpty, shortName.contains("/"), !shortName.hasSuffix("/HEAD") else { continue }
+            branches.append(shortName)
+        }
+        return branches
+    }
+
+    public func recentBranches(in repoURL: URL, limit: Int = 5) async throws -> [String] {
+        guard limit > 0 else { return [] }
+        let result = try await runGit(
+            ["for-each-ref", "--sort=-committerdate", "--count=\(limit)", "--format=%(refname:short)", "refs/heads"],
+            in: repoURL
+        )
+        return result.stdout
+            .split(whereSeparator: \.isNewline)
+            .map { String($0).trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+    }
+
+    public func checkoutRemoteBranch(in repoURL: URL, remoteBranch: String) async throws {
+        let validated = try validateBranchName(remoteBranch)
+        guard let slashIndex = validated.firstIndex(of: "/") else {
+            throw GitServiceError.invalidOutput("Invalid remote branch name: \(validated)")
+        }
+        let remoteName = String(validated[..<slashIndex])
+        let localBranch = String(validated[validated.index(after: slashIndex)...])
+        guard !remoteName.isEmpty, !localBranch.isEmpty, !localBranch.hasPrefix("-"), localBranch != "HEAD" else {
+            throw GitServiceError.invalidOutput("Invalid remote branch name: \(validated)")
+        }
+        let localExists = (try? await runGit(["show-ref", "--verify", "--quiet", "refs/heads/\(localBranch)"], in: repoURL)) != nil
+        if localExists {
+            _ = try await runGit(["switch", localBranch], in: repoURL, logOutput: true)
+        } else {
+            _ = try await runGit(["switch", "--track", validated], in: repoURL, logOutput: true)
+        }
+    }
+
+    public func mergeBranch(in repoURL: URL, name: String) async throws {
+        let validated = try validateBranchName(name)
+        _ = try await runGit(["merge", "--no-edit", validated], in: repoURL, logOutput: true)
+    }
+
+    public func checkoutCommit(in repoURL: URL, hash: String) async throws {
+        let validated = try validateCommitHash(hash)
+        _ = try await runGit(["switch", "--detach", validated], in: repoURL, logOutput: true)
+    }
+
+    public func cherryPick(in repoURL: URL, hash: String) async throws {
+        let validated = try validateCommitHash(hash)
+        _ = try await runGit(["cherry-pick", validated], in: repoURL, logOutput: true)
+    }
+
+    public func revertCommit(in repoURL: URL, hash: String) async throws {
+        let validated = try validateCommitHash(hash)
+        _ = try await runGit(["revert", "--no-edit", validated], in: repoURL, logOutput: true)
+    }
+
     public func stashList(in repoURL: URL) async throws -> [GitStashEntry] {
         let result = try await runGit(["stash", "list", "--format=%gd%x1f%gs"], in: repoURL)
         return GitStashParser.parse(result.stdout)

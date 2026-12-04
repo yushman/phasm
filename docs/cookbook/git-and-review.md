@@ -4,15 +4,13 @@ Phasm includes a native Git client in the sidebar (`⌘9`) and a syntax-highligh
 
 ## Git Sidebar (`⌘9`)
 
-Open the Git sidebar with `⌘9` to inspect and manage the active workspace repository:
+Open the unified Git sidebar with `⌘9` or switch directly between **Branches**, **Changes** (with changed-file count badge), and **History** using the three Git icons in the left ToolRail:
 
-- **Changes & Staged Changes** — View modified, added, deleted, renamed, and untracked files in either a flat list or a collapsible **directory tree view**, narrow results with the live **file filter**, and stage or unstage individual files (or use **Git → Stage All** / **Unstage All**).
-- **Discard Changes** — Restore tracked files from the worktree or remove untracked files inside the repository.
-- **Commit & Amend** — Press `⌘K` to focus/submit a commit, or use **Git → Amend Last Commit** to update the previous commit (leaving the message blank runs `git commit --amend --no-edit`).
-- **Branches** — Switch local branches, create a new branch (**Git → New Branch...**), or run branch actions directly from the Git sidebar.
-- **Remotes** — **Fetch** (`git fetch --prune`), **Pull**, **Push** (opens **Push Preview**, automatically sets upstream `-u` on first push), and **Force Push...** (`git push --force-with-lease`).
-- **Stashes** — **Stash Changes...** (includes untracked files with `-u`), **Pop Latest Stash**, apply, or drop individual stash entries.
-- **Git Console** — Open **Git → Git Console...** to inspect the exact `git` commands Phasm executed along with exit codes, `stdout`/`stderr`, and diagnostic hints when a command fails.
+- **Single-Row Repository Header** — Click the branch pill (shows the active branch and non-zero `↑ahead` / `↓behind` counters) to jump to **Branches**, or open the `⋯` menu for **Pull**, **Push** (shows unpushed `↑N` count), **Fetch** (`git fetch --prune`), **Force Push…** (`git push --force-with-lease`), **Stage All**, **Unstage All**, **Stash Changes…** (includes untracked files with `-u`), **Pop Latest Stash**, and **Git Console…**.
+- **Branches** — Browse collapsible **Recent**, **Local**, and **Remote** branch sections grouped by `/` folders with branch counts, or search across local and remote branches with instant `+ Create … from …` creation when no branch matches. Click a branch to check it out, hover for `⋯` (**Checkout**, **Merge into …**, **New Branch from…**, **Update**, **Rename…**, **Delete…**), or use the **New Branch…** footer button.
+- **Changes** — Filter files live (`Filter files…`), toggle between flat list and collapsible directory tree, stage/unstage files or folders via unified `Changes (staged/total)` checkboxes (or switch to classic staged/unstaged sections via `git_staging_mode`), discard worktree changes or delete untracked files, hover any tracked file to jump straight to its **Git History**, manage collapsible **Stashes** (apply/pop/drop), and commit or amend (`⌘K` to focus/submit; leave the message blank when amending to run `git commit --amend --no-edit`).
+- **History** — Search commits by message, author, or hash (`Search: message, author, hash`), narrow by branch or active-file scope chips (or jump from **View → Git History**, **Git History for File**, editor/tab context menus, or blame), browse date-grouped commits (`Today`, `Yesterday`, formatted dates), and click any commit row to expand inline details: full commit message, copy-SHA button, changed files (click a file to open its commit diff, or click the hover history icon to filter History to that file), and **Checkout** (detached HEAD), **Cherry-pick**, and **Revert** actions.
+- **Git Console** — Open **Git → Git Console...** (or `⋯ → Git Console…`) to inspect the exact `git` commands Phasm executed along with exit codes, `stdout`/`stderr`, and diagnostic hints when a command fails.
 
 Git status badges also appear directly on files in the **Project Files** tree (`⌘1`).
 

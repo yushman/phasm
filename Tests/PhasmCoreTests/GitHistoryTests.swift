@@ -92,6 +92,95 @@ struct GitHistoryTests {
         #expect(commits[1].refs.isEmpty)
         #expect(commits[1].parentHashes.isEmpty)
         #expect(commits[1].isMerge == false)
+        #expect(commits[1].fullMessage == "Initial commit")
+    }
+
+    @Test("parses multi-line fullMessage (%B) while staying compatible with legacy 7-9 field records")
+    func parseLogFullMessageAndLegacyRecords() {
+        #expect(GitHistoryParser.logFormat.contains("%x1f%B"))
+
+        let sep = "\u{1f}"
+        let rec = "\u{1e}"
+        let body = "Add unified Git panel\n\nIncludes Branches, Changes, and History tabs.\n  - preserves indentation\n"
+        let raw = [
+            // 10-field record with multi-line %B
+            [
+                "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "aaaaaaa",
+                "Alice",
+                "alice@example.com",
+                "1700000000",
+                "1 hour ago",
+                "Add unified Git panel",
+                "HEAD -> main",
+                "1111111111111111111111111111111111111111",
+                body
+            ].joined(separator: sep) + rec,
+            // Legacy 7-field record (no refs, no parents, no fullMessage)
+            [
+                "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                "bbbbbbb",
+                "Bob",
+                "bob@example.com",
+                "1699990000",
+                "2 hours ago",
+                "Legacy seven fields"
+            ].joined(separator: sep) + rec,
+            // Legacy 8-field record (refs only)
+            [
+                "cccccccccccccccccccccccccccccccccccccccc",
+                "ccccccc",
+                "Carol",
+                "carol@example.com",
+                "1699980000",
+                "3 hours ago",
+                "Legacy eight fields",
+                "tag: v0.1"
+            ].joined(separator: sep) + rec,
+            // Legacy 9-field record (refs + parents, no fullMessage)
+            [
+                "dddddddddddddddddddddddddddddddddddddddd",
+                "ddddddd",
+                "Dave",
+                "dave@example.com",
+                "1699970000",
+                "4 hours ago",
+                "Legacy nine fields",
+                "",
+                "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+            ].joined(separator: sep) + rec
+        ].joined(separator: "\n")
+
+        let commits = GitHistoryParser.parseLog(raw)
+        #expect(commits.count == 4)
+        #expect(commits[0].subject == "Add unified Git panel")
+        #expect(commits[0].fullMessage == "Add unified Git panel\n\nIncludes Branches, Changes, and History tabs.\n  - preserves indentation")
+        #expect(commits[1].fullMessage == "Legacy seven fields")
+        #expect(commits[2].fullMessage == "Legacy eight fields")
+        #expect(commits[2].refs == ["tag: v0.1"])
+        #expect(commits[3].fullMessage == "Legacy nine fields")
+        #expect(commits[3].parentHashes == ["eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"])
+    }
+
+    @Test("loads multi-line fullMessage from real git repo via commitLog")
+    func gitServiceCommitLogParsesMultiLineFullMessage() async throws {
+        let repo = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: repo) }
+        try initRepo(at: repo)
+
+        let fileA = repo.appendingPathComponent("a.txt")
+        try "hello\n".write(to: fileA, atomically: true, encoding: .utf8)
+        try runGit(["add", "a.txt"], in: repo)
+        try runGit([
+            "commit",
+            "-m", "Multi-line subject",
+            "-m", "First paragraph.\n\n- item one\n- item two"
+        ], in: repo)
+
+        let log = try await service.commitLog(in: repo, limit: 5, skip: 0)
+        #expect(log.count == 1)
+        #expect(log[0].subject == "Multi-line subject")
+        #expect(log[0].fullMessage == "Multi-line subject\n\nFirst paragraph.\n\n- item one\n- item two")
     }
 
     @Test("parses commit file changes including renames and copies")
@@ -328,5 +417,188 @@ struct GitHistoryTests {
         #expect(SavedTabItem(tab: first) == nil)
         let snapshot = SavedWorkspaceSnapshot(workspace: workspace)
         #expect(snapshot.mainPaneRoot.toMainPaneNode(workspaceRoot: root).allTabGroups.first?.tabs.isEmpty == true)
+    }
+
+    @Test("groups commits into Today, Yesterday, and formatted date buckets")
+    func groupsCommitsByDateBuckets() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try #require(TimeZone(secondsFromGMT: 0))
+        let locale = Locale(identifier: "en_US_POSIX")
+
+        func makeDate(year: Int, month: Int, day: Int, hour: Int) throws -> Date {
+            try #require(calendar.date(from: DateComponents(
+                timeZone: calendar.timeZone,
+                year: year,
+                month: month,
+                day: day,
+                hour: hour
+            )))
+        }
+
+        let now = try makeDate(year: 2026, month: 4, day: 24, hour: 15)
+        let todayMorning = try makeDate(year: 2026, month: 4, day: 24, hour: 9)
+        let yesterdayEvening = try makeDate(year: 2026, month: 4, day: 23, hour: 21)
+        let earlierThisYear = try makeDate(year: 2026, month: 3, day: 10, hour: 12)
+        let previousYear = try makeDate(year: 2025, month: 12, day: 31, hour: 18)
+
+        #expect(GitHistoryGrouping.dateGroupTitle(for: todayMorning, now: now, calendar: calendar, locale: locale) == "Today")
+        #expect(GitHistoryGrouping.dateGroupTitle(for: yesterdayEvening, now: now, calendar: calendar, locale: locale) == "Yesterday")
+        #expect(GitHistoryGrouping.dateGroupTitle(for: earlierThisYear, now: now, calendar: calendar, locale: locale) == "Mar 10")
+        #expect(GitHistoryGrouping.dateGroupTitle(for: previousYear, now: now, calendar: calendar, locale: locale) == "Dec 31, 2025")
+
+        let commits = [
+            GitCommitSummary(hash: "1111111", shortHash: "1111111", authorName: "A", authorEmail: "a@x", date: now, relativeDate: "now", subject: "Latest"),
+            GitCommitSummary(hash: "2222222", shortHash: "2222222", authorName: "A", authorEmail: "a@x", date: todayMorning, relativeDate: "6h ago", subject: "Morning"),
+            GitCommitSummary(hash: "3333333", shortHash: "3333333", authorName: "B", authorEmail: "b@x", date: yesterdayEvening, relativeDate: "1d ago", subject: "Yesterday work"),
+            GitCommitSummary(hash: "4444444", shortHash: "4444444", authorName: "C", authorEmail: "c@x", date: earlierThisYear, relativeDate: "1m ago", subject: "March work"),
+            GitCommitSummary(hash: "5555555", shortHash: "5555555", authorName: "D", authorEmail: "d@x", date: previousYear, relativeDate: "4m ago", subject: "Last year")
+        ]
+
+        let groups = GitHistoryGrouping.groupCommitsByDate(commits, now: now, calendar: calendar, locale: locale)
+        #expect(groups.map(\.title) == ["Today", "Yesterday", "Mar 10", "Dec 31, 2025"])
+        #expect(groups[0].commits.map(\.hash) == ["1111111", "2222222"])
+        #expect(groups[1].commits.map(\.hash) == ["3333333"])
+        #expect(groups[2].commits.map(\.hash) == ["4444444"])
+        #expect(groups[3].commits.map(\.hash) == ["5555555"])
+    }
+
+    @Test("filters commits across subject, fullMessage, author, hash, refs, and files")
+    func filtersCommitsAcrossAllFields() {
+        let c1 = GitCommitSummary(
+            hash: "aaaa1111bbbb2222cccc3333dddd4444eeee5555",
+            shortHash: "aaaa111",
+            authorName: "Alice Dev",
+            authorEmail: "alice@phasm.dev",
+            date: Date(timeIntervalSince1970: 1_700_000_000),
+            relativeDate: "1h ago",
+            subject: "Refactor sidebar",
+            fullMessage: "Refactor sidebar\n\nAdds Variant C rail switcher",
+            refs: ["HEAD -> feat/git-panel", "tag: v2.0"],
+            parentHashes: ["0000000"]
+        )
+        let c2 = GitCommitSummary(
+            hash: "9999888877776666555544443333222211110000",
+            shortHash: "9999888",
+            authorName: "Bob Ops",
+            authorEmail: "bob@phasm.dev",
+            date: Date(timeIntervalSince1970: 1_699_990_000),
+            relativeDate: "2h ago",
+            subject: "Fix build script",
+            fullMessage: "Fix build script",
+            refs: ["origin/main"],
+            parentHashes: ["1111111", "2222222"]
+        )
+        let filesByCommit: [String: [GitCommitFileChange]] = [
+            c1.hash: [GitCommitFileChange(path: "Sources/PhasmApp/ToolRailView.swift", status: .modified)],
+            c2.hash: [GitCommitFileChange(path: "Scripts/release.sh", previousPath: "Scripts/old-release.sh", status: .renamed)]
+        ]
+
+        // Empty / whitespace query returns all
+        #expect(GitHistoryGrouping.filterCommits([c1, c2], query: "   ", filesByCommit: filesByCommit).map(\.hash) == [c1.hash, c2.hash])
+        // Subject
+        #expect(GitHistoryGrouping.filterCommits([c1, c2], query: "SIDEBAR", filesByCommit: filesByCommit).map(\.hash) == [c1.hash])
+        // Full message body
+        #expect(GitHistoryGrouping.filterCommits([c1, c2], query: "variant c", filesByCommit: filesByCommit).map(\.hash) == [c1.hash])
+        // Author name & email
+        #expect(GitHistoryGrouping.filterCommits([c1, c2], query: "bob ops", filesByCommit: filesByCommit).map(\.hash) == [c2.hash])
+        #expect(GitHistoryGrouping.filterCommits([c1, c2], query: "alice@phasm", filesByCommit: filesByCommit).map(\.hash) == [c1.hash])
+        // Short & full hash
+        #expect(GitHistoryGrouping.filterCommits([c1, c2], query: "9999888", filesByCommit: filesByCommit).map(\.hash) == [c2.hash])
+        #expect(GitHistoryGrouping.filterCommits([c1, c2], query: "dddd4444", filesByCommit: filesByCommit).map(\.hash) == [c1.hash])
+        // Refs
+        #expect(GitHistoryGrouping.filterCommits([c1, c2], query: "v2.0", filesByCommit: filesByCommit).map(\.hash) == [c1.hash])
+        // Changed file path and previousPath
+        #expect(GitHistoryGrouping.filterCommits([c1, c2], query: "ToolRailView", filesByCommit: filesByCommit).map(\.hash) == [c1.hash])
+        #expect(GitHistoryGrouping.filterCommits([c1, c2], query: "old-release.sh", filesByCommit: filesByCommit).map(\.hash) == [c2.hash])
+        // No match
+        #expect(GitHistoryGrouping.filterCommits([c1, c2], query: "nonexistent", filesByCommit: filesByCommit).isEmpty)
+    }
+
+    @Test("computes HEAD/merge commit badges and formats rail badge and branch pill summary")
+    func commitBadgesAndPanelFormatting() {
+        let headMerge = GitCommitSummary(
+            hash: "aaaa",
+            shortHash: "aaaa",
+            authorName: "Alice",
+            authorEmail: "a@x",
+            date: Date(),
+            relativeDate: "now",
+            subject: "Merge branch",
+            refs: ["HEAD -> main", "origin/main"],
+            parentHashes: ["1111", "2222"]
+        )
+        let detachedHead = GitCommitSummary(
+            hash: "bbbb",
+            shortHash: "bbbb",
+            authorName: "Alice",
+            authorEmail: "a@x",
+            date: Date(),
+            relativeDate: "now",
+            subject: "Detached",
+            refs: ["HEAD"],
+            parentHashes: ["1111"]
+        )
+        let plain = GitCommitSummary(
+            hash: "cccc",
+            shortHash: "cccc",
+            authorName: "Alice",
+            authorEmail: "a@x",
+            date: Date(),
+            relativeDate: "now",
+            subject: "Plain",
+            refs: ["origin/main"],
+            parentHashes: ["1111"]
+        )
+
+        #expect(GitHistoryGrouping.commitBadges(for: headMerge) == [
+            GitCommitBadge(kind: .head, label: "HEAD"),
+            GitCommitBadge(kind: .merge, label: "merge")
+        ])
+        #expect(GitHistoryGrouping.commitBadges(for: detachedHead) == [
+            GitCommitBadge(kind: .head, label: "HEAD")
+        ])
+        #expect(GitHistoryGrouping.commitBadges(for: plain).isEmpty)
+
+        // Rail badge text
+        #expect(GitPanelFormatting.badgeText(for: 0) == nil)
+        #expect(GitPanelFormatting.badgeText(for: -3) == nil)
+        #expect(GitPanelFormatting.badgeText(for: 7) == "7")
+        #expect(GitPanelFormatting.badgeText(for: 99) == "99")
+        #expect(GitPanelFormatting.badgeText(for: 100) == "99+")
+
+        // Branch pill summary
+        let shortBranch = GitPanelFormatting.branchPillSummary(branch: "main", ahead: 2, behind: 0)
+        #expect(shortBranch.fullName == "main")
+        #expect(shortBranch.displayName == "main")
+        #expect(shortBranch.aheadText == "↑2")
+        #expect(shortBranch.behindText == nil)
+        #expect(shortBranch.counterText == "↑2")
+
+        let longSlashed = GitPanelFormatting.branchPillSummary(
+            branch: "feature/team/very-long-prefix/git-panel",
+            ahead: 3,
+            behind: 1,
+            maxLength: 20
+        )
+        #expect(longSlashed.fullName == "feature/team/very-long-prefix/git-panel")
+        #expect(longSlashed.displayName == "…/git-panel")
+        #expect(longSlashed.aheadText == "↑3")
+        #expect(longSlashed.behindText == "↓1")
+        #expect(longSlashed.counterText == "↑3 ↓1")
+
+        let longFlat = GitPanelFormatting.branchPillSummary(
+            branch: "superlongbranchnamewithoutslashes",
+            ahead: 0,
+            behind: 0,
+            maxLength: 12
+        )
+        #expect(longFlat.displayName == "…houtslashes")
+        #expect(longFlat.counterText == nil)
+
+        let detached = GitPanelFormatting.branchPillSummary(branch: nil, ahead: 0, behind: 4)
+        #expect(detached.fullName == "HEAD")
+        #expect(detached.displayName == "HEAD")
+        #expect(detached.behindText == "↓4")
+        #expect(detached.counterText == "↓4")
     }
 }

@@ -7,8 +7,7 @@ final class ToolRailView: NSView {
     var onProject: (() -> Void)?
     var onWorkspaces: (() -> Void)?
     var onTerminals: (() -> Void)?
-    var onGit: (() -> Void)?
-    var onGitHistory: (() -> Void)?
+    var onSelectGitTab: ((GitPanelTab) -> Void)?
     var onSearch: (() -> Void)?
 
     var onNewTerminal: (() -> Void)?
@@ -53,18 +52,29 @@ final class ToolRailView: NSView {
         cornerRadius: PhasmRadius.s,
         toolTip: "Terminals (Cmd+2 / Opt+F12)"
     )
-    private let gitButton = PhasmHoverButton(
+    private let gitSectionDivider = PhasmHairlineView(orientation: .horizontal)
+    private let gitBranchesButton = PhasmHoverButton(
         symbolName: "arrow.triangle.branch",
         lucideName: "git-branch",
         iconSize: 15,
         pointSize: 14,
         weight: .regular,
         cornerRadius: PhasmRadius.s,
+        toolTip: "Git Branches"
+    )
+    private let gitChangesButton = PhasmHoverButton(
+        symbolName: "plus.forwardslash.minus",
+        lucideName: "file-diff",
+        iconSize: 15,
+        pointSize: 14,
+        weight: .regular,
+        cornerRadius: PhasmRadius.s,
         toolTip: "Git Changes (Cmd+9)"
     )
+    private let gitChangesBadge = RailBadgeView()
     private let gitHistoryButton = PhasmHoverButton(
         symbolName: "clock.arrow.circlepath",
-        lucideName: "git-commit-horizontal",
+        lucideName: "history",
         iconSize: 15,
         pointSize: 14,
         weight: .regular,
@@ -121,8 +131,10 @@ final class ToolRailView: NSView {
         workspacesButton.action = #selector(workspacesTapped)
         terminalsButton.target = self
         terminalsButton.action = #selector(terminalsTapped)
-        gitButton.target = self
-        gitButton.action = #selector(gitTapped)
+        gitBranchesButton.target = self
+        gitBranchesButton.action = #selector(gitBranchesTapped)
+        gitChangesButton.target = self
+        gitChangesButton.action = #selector(gitChangesTapped)
         gitHistoryButton.target = self
         gitHistoryButton.action = #selector(gitHistoryTapped)
         addButton.target = self
@@ -132,10 +144,12 @@ final class ToolRailView: NSView {
         searchButton.target = self
         searchButton.action = #selector(searchTapped)
 
-        let sidebarButtons = [sidebarToggleButton, workspacesButton, terminalsButton, gitButton, gitHistoryButton]
+        let topSidebarButtons = [sidebarToggleButton, workspacesButton, terminalsButton]
+        let gitButtons = [gitBranchesButton, gitChangesButton, gitHistoryButton]
         let toolButtons = [addButton, projectButton, searchButton]
 
-        for button in sidebarButtons {
+        for button in topSidebarButtons {
+            button.showsLeftAccentBar = true
             button.setContentHuggingPriority(.required, for: .horizontal)
             button.setContentHuggingPriority(.required, for: .vertical)
             button.setContentCompressionResistancePriority(.required, for: .horizontal)
@@ -147,10 +161,30 @@ final class ToolRailView: NSView {
             ])
         }
 
+        stack.addArrangedSubview(gitSectionDivider)
+        stack.setCustomSpacing(6, after: terminalsButton)
+        stack.setCustomSpacing(6, after: gitSectionDivider)
+
+        for button in gitButtons {
+            button.showsLeftAccentBar = true
+            button.setContentHuggingPriority(.required, for: .horizontal)
+            button.setContentHuggingPriority(.required, for: .vertical)
+            button.setContentCompressionResistancePriority(.required, for: .horizontal)
+            button.setContentCompressionResistancePriority(.required, for: .vertical)
+            stack.addArrangedSubview(button)
+            NSLayoutConstraint.activate([
+                button.widthAnchor.constraint(equalToConstant: 30),
+                button.heightAnchor.constraint(equalToConstant: 30),
+            ])
+        }
+
+        gitChangesButton.addSubview(gitChangesBadge)
+
         stack.addArrangedSubview(sectionDivider)
         stack.setCustomSpacing(6, after: gitHistoryButton)
         stack.setCustomSpacing(6, after: sectionDivider)
 
+        projectButton.showsLeftAccentBar = true
         for button in toolButtons {
             stack.addArrangedSubview(button)
             NSLayoutConstraint.activate([
@@ -187,7 +221,11 @@ final class ToolRailView: NSView {
             topDivider.leadingAnchor.constraint(equalTo: leadingAnchor),
             topDivider.trailingAnchor.constraint(equalTo: trailingAnchor),
 
+            gitSectionDivider.widthAnchor.constraint(equalToConstant: 20),
             sectionDivider.widthAnchor.constraint(equalToConstant: 20),
+
+            gitChangesBadge.topAnchor.constraint(equalTo: gitChangesButton.topAnchor, constant: -2),
+            gitChangesBadge.trailingAnchor.constraint(equalTo: gitChangesButton.trailingAnchor, constant: 3),
 
             stack.topAnchor.constraint(equalTo: topAnchor, constant: PhasmDesign.titlebarHeight + 6),
             stack.centerXAnchor.constraint(equalTo: centerXAnchor),
@@ -209,6 +247,8 @@ final class ToolRailView: NSView {
         visibleSections: Set<SidebarSection>,
         focusedSection: SidebarSection?,
         isProjectTreeActive: Bool,
+        activeGitTab: GitPanelTab,
+        gitChangesCount: Int,
         agents: [AgentPreset] = PhasmConfig.defaultAgents
     ) {
         self.agents = agents.isEmpty ? PhasmConfig.defaultAgents : agents
@@ -229,13 +269,17 @@ final class ToolRailView: NSView {
         let sectionAlpha: CGFloat = isSidebarVisible ? 1.0 : 0.45
         workspacesButton.alphaValue = sectionAlpha
         terminalsButton.alphaValue = sectionAlpha
-        gitButton.alphaValue = sectionAlpha
+        gitBranchesButton.alphaValue = sectionAlpha
+        gitChangesButton.alphaValue = sectionAlpha
         gitHistoryButton.alphaValue = sectionAlpha
 
+        let isGitVisible = isSidebarVisible && visibleSections.contains(.git)
         workspacesButton.isActiveState = isSidebarVisible && visibleSections.contains(.workspaces)
         terminalsButton.isActiveState = isSidebarVisible && visibleSections.contains(.terminals)
-        gitButton.isActiveState = isSidebarVisible && visibleSections.contains(.git)
-        gitHistoryButton.isActiveState = isSidebarVisible && visibleSections.contains(.gitHistory)
+        gitBranchesButton.isActiveState = isGitVisible && activeGitTab == .branches
+        gitChangesButton.isActiveState = isGitVisible && activeGitTab == .changes
+        gitHistoryButton.isActiveState = isGitVisible && activeGitTab == .history
+        gitChangesBadge.update(text: GitPanelFormatting.badgeText(for: gitChangesCount))
 
         projectButton.isActiveState = isProjectTreeActive
         searchButton.isActiveState = false
@@ -323,16 +367,81 @@ final class ToolRailView: NSView {
         onTerminals?()
     }
 
-    @objc private func gitTapped() {
-        onGit?()
+    @objc private func gitBranchesTapped() {
+        onSelectGitTab?(.branches)
+    }
+
+    @objc private func gitChangesTapped() {
+        onSelectGitTab?(.changes)
     }
 
     @objc private func gitHistoryTapped() {
-        onGitHistory?()
+        onSelectGitTab?(.history)
     }
 
     @objc private func searchTapped() {
         onSearch?()
+    }
+}
+
+@MainActor
+private final class RailBadgeView: NSView {
+    private let label = NSTextField(labelWithString: "")
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layer?.cornerRadius = 6.5
+        translatesAutoresizingMaskIntoConstraints = false
+        isHidden = true
+
+        label.font = .monospacedDigitSystemFont(ofSize: 9, weight: .semibold)
+        label.textColor = .white
+        label.alignment = .center
+        label.lineBreakMode = .byClipping
+        label.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(label)
+
+        NSLayoutConstraint.activate([
+            heightAnchor.constraint(equalToConstant: 13),
+            widthAnchor.constraint(greaterThanOrEqualToConstant: 13),
+            label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 3.5),
+            label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -3.5),
+            label.centerYAnchor.constraint(equalTo: centerYAnchor),
+        ])
+
+        applyAppearance()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        applyAppearance()
+    }
+
+    func update(text: String?) {
+        if let text, !text.isEmpty {
+            label.stringValue = text
+            isHidden = false
+        } else {
+            label.stringValue = ""
+            isHidden = true
+        }
+    }
+
+    func refreshTheme() {
+        applyAppearance()
+    }
+
+    private func applyAppearance() {
+        layer?.backgroundColor = PhasmColors.accentBlue.resolvedCGColor(in: self)
+        label.textColor = .white
     }
 }
 
@@ -341,13 +450,16 @@ extension ToolRailView: PhasmThemeRefreshable {
         frostedBackground.refreshTheme()
         topDragView.refreshTheme()
         topDivider.refreshTheme()
+        gitSectionDivider.refreshTheme()
         sectionDivider.refreshTheme()
         separator.refreshTheme()
+        gitChangesBadge.refreshTheme()
         for button in [
             sidebarToggleButton,
             workspacesButton,
             terminalsButton,
-            gitButton,
+            gitBranchesButton,
+            gitChangesButton,
             gitHistoryButton,
             addButton,
             projectButton,

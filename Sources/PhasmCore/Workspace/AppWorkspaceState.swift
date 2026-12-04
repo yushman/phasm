@@ -4,9 +4,14 @@ public enum SidebarSection: String, Sendable, Equatable, Codable, CaseIterable {
     case workspaces
     case terminals
     case git
-    case gitHistory
 
     public static let defaultVisibleSections: Set<SidebarSection> = [.workspaces, .terminals, .git]
+}
+
+public enum GitPanelTab: String, Sendable, Equatable, Codable, CaseIterable {
+    case branches
+    case changes
+    case history
 }
 
 public enum MainTabKind: Sendable, Equatable {

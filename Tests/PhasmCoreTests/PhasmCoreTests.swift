@@ -2391,6 +2391,54 @@ struct PhasmCoreTests {
         #expect(status.diffFileNeighbors(for: urlB, rootURL: root, staged: false).previous == nil)
         #expect(status.diffFileNeighbors(for: urlB, rootURL: root, staged: false).next == nil)
     }
+
+    @Test("GitPanelTab exposes branches, changes, history and AppWorkspaceState toggles git section cleanly")
+    func testGitPanelTabAndAppWorkspaceStateGitToggle() throws {
+        #expect(GitPanelTab.allCases == [.branches, .changes, .history])
+        #expect(GitPanelTab.branches.rawValue == "branches")
+        #expect(GitPanelTab.changes.rawValue == "changes")
+        #expect(GitPanelTab.history.rawValue == "history")
+
+        let encoded = try JSONEncoder().encode(GitPanelTab.allCases)
+        let decoded = try JSONDecoder().decode([GitPanelTab].self, from: encoded)
+        #expect(decoded == [.branches, .changes, .history])
+
+        var state = AppWorkspaceState(
+            isSidebarVisible: true,
+            visibleSections: [.workspaces, .terminals, .git],
+            focusedSection: .git
+        )
+
+        state.toggleSection(.git)
+        #expect(state.isSidebarVisible)
+        #expect(!state.visibleSections.contains(.git))
+        #expect(state.focusedSection == .workspaces)
+
+        state.toggleSection(.git)
+        #expect(state.isSidebarVisible)
+        #expect(state.visibleSections.contains(.git))
+        #expect(state.focusedSection == .git)
+
+        state.openOnlySection(.git)
+        #expect(state.isSidebarVisible)
+        #expect(state.visibleSections == [.git])
+        #expect(state.focusedSection == .git)
+
+        state.toggleSection(.git)
+        #expect(!state.isSidebarVisible)
+
+        state.toggleSection(.git)
+        #expect(state.isSidebarVisible)
+        #expect(state.visibleSections == [.git])
+        #expect(state.focusedSection == .git)
+    }
+
+    @Test("SidebarSection excludes gitHistory")
+    func testSidebarSectionExcludesGitHistory() {
+        #expect(SidebarSection.allCases == [.workspaces, .terminals, .git])
+        #expect(SidebarSection(rawValue: "gitHistory") == nil)
+        #expect(SidebarSection.defaultVisibleSections == [.workspaces, .terminals, .git])
+    }
 }
 
 private func runShellGit(_ arguments: [String], in repoURL: URL) throws {

@@ -732,4 +732,193 @@ struct GitOperationsTests {
         )
         #expect(stagedRows.contains(.file(entry: entries[0], displayName: "LeftSidebarViewController.swift", depth: 2)))
     }
+
+    @Test("remoteBranches and recentBranches handle remotes, symbolic HEAD, unborn, detached, and missing-remote repos")
+    func remoteAndRecentBranches() async throws {
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        // 1. Unborn repo with no remotes
+        let unbornRepo = root.appendingPathComponent("unborn", isDirectory: true)
+        try FileManager.default.createDirectory(at: unbornRepo, withIntermediateDirectories: true)
+        try initRepo(at: unbornRepo, withInitialCommit: false)
+
+        #expect(try await service.remoteBranches(in: unbornRepo).isEmpty)
+        #expect(try await service.recentBranches(in: unbornRepo).isEmpty)
+
+        // 2. Repo with commits, bare remote, multiple branches, and symbolic origin/HEAD
+        let bareRemote = root.appendingPathComponent("remote.git", isDirectory: true)
+        let repoA = root.appendingPathComponent("repo-a", isDirectory: true)
+        let repoB = root.appendingPathComponent("repo-b", isDirectory: true)
+        try FileManager.default.createDirectory(at: bareRemote, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: repoA, withIntermediateDirectories: true)
+
+        try runGit(["init", "--bare", "-b", "main"], in: bareRemote)
+        try initRepo(at: repoA, withInitialCommit: true)
+        try runGit(["remote", "add", "origin", bareRemote.path], in: repoA)
+        try await service.push(in: repoA)
+
+        // Create and push a remote-only feature branch from repoA
+        try await service.createBranch(in: repoA, name: "feature/remote-only")
+        try "remote-feature\n".write(to: repoA.appendingPathComponent("rf.txt"), atomically: true, encoding: .utf8)
+        try await service.stageAll(in: repoA)
+        try await service.commit(in: repoA, message: "remote feature commit")
+        try await service.push(in: repoA)
+
+        // Clone into repoB so refs/remotes/origin/HEAD symbolic ref exists
+        try runGit(["clone", bareRemote.path, repoB.path], in: root)
+        try runGit(["config", "user.name", "Phasm Test"], in: repoB)
+        try runGit(["config", "user.email", "test@phasm.local"], in: repoB)
+
+        let remotes = try await service.remoteBranches(in: repoB)
+        #expect(remotes.contains("origin/main"))
+        #expect(remotes.contains("origin/feature/remote-only"))
+        #expect(!remotes.contains("origin/HEAD"))
+        #expect(!remotes.contains("origin"))
+
+        // Create extra local branches to verify recentBranches limit & ordering
+        for i in 1...6 {
+            try await service.createBranch(in: repoB, name: "local/b\(i)", from: "main")
+            try "content \(i)\n".write(to: repoB.appendingPathComponent("b\(i).txt"), atomically: true, encoding: .utf8)
+            try await service.stageAll(in: repoB)
+            try await service.commit(in: repoB, message: "commit b\(i)")
+        }
+
+        let recentDefault = try await service.recentBranches(in: repoB)
+        #expect(recentDefault.count == 5)
+        let recentTop2 = try await service.recentBranches(in: repoB, limit: 2)
+        #expect(recentTop2.count == 2)
+        #expect(try await service.recentBranches(in: repoB, limit: 0).isEmpty)
+
+        // Works in detached HEAD state as well
+        let headSHA = try runGit(["rev-parse", "HEAD"], in: repoB).trimmingCharacters(in: .whitespacesAndNewlines)
+        try runGit(["switch", "--detach", headSHA], in: repoB)
+        #expect(try await service.recentBranches(in: repoB, limit: 3).count == 3)
+        #expect(try await service.remoteBranches(in: repoB).contains("origin/feature/remote-only"))
+    }
+
+    @Test("checkoutRemoteBranch, mergeBranch, checkoutCommit, cherryPick, and revertCommit execute, validate refs, and log mutations")
+    func branchAndCommitMutationOperations() async throws {
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        final class LogBox: @unchecked Sendable {
+            private let lock = NSLock()
+            private var entries: [GitCommandLogEntry] = []
+
+            func append(_ entry: GitCommandLogEntry) {
+                lock.lock()
+                entries.append(entry)
+                lock.unlock()
+            }
+
+            func snapshot() -> [GitCommandLogEntry] {
+                lock.lock()
+                defer { lock.unlock() }
+                return entries
+            }
+        }
+
+        let logBox = LogBox()
+        let loggedService = GitService { entry in
+            logBox.append(entry)
+        }
+
+        let bareRemote = root.appendingPathComponent("remote.git", isDirectory: true)
+        let repoA = root.appendingPathComponent("repo-a", isDirectory: true)
+        let repoB = root.appendingPathComponent("repo-b", isDirectory: true)
+        try FileManager.default.createDirectory(at: bareRemote, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: repoA, withIntermediateDirectories: true)
+
+        try runGit(["init", "--bare", "-b", "main"], in: bareRemote)
+        try initRepo(at: repoA, withInitialCommit: true)
+        try runGit(["remote", "add", "origin", bareRemote.path], in: repoA)
+        try await service.push(in: repoA)
+
+        // Create a remote branch on repoA
+        try await service.createBranch(in: repoA, name: "feature/track-me")
+        try "tracked\n".write(to: repoA.appendingPathComponent("tracked.txt"), atomically: true, encoding: .utf8)
+        try await service.stageAll(in: repoA)
+        try await service.commit(in: repoA, message: "tracked commit")
+        try await service.push(in: repoA)
+
+        // Clone into repoB
+        try runGit(["clone", bareRemote.path, repoB.path], in: root)
+        try runGit(["config", "user.name", "Phasm Test"], in: repoB)
+        try runGit(["config", "user.email", "test@phasm.local"], in: repoB)
+
+        // Validation: reject leading-dash inputs before invoking git
+        await #expect(throws: GitServiceError.invalidOutput("Invalid branch name: --bad")) {
+            try await loggedService.checkoutRemoteBranch(in: repoB, remoteBranch: "--bad")
+        }
+        await #expect(throws: GitServiceError.invalidOutput("Invalid remote branch name: main")) {
+            try await loggedService.checkoutRemoteBranch(in: repoB, remoteBranch: "main")
+        }
+        await #expect(throws: GitServiceError.invalidOutput("Invalid branch name: --abort")) {
+            try await loggedService.mergeBranch(in: repoB, name: "--abort")
+        }
+        await #expect(throws: GitServiceError.invalidOutput("Invalid commit hash: --detach")) {
+            try await loggedService.checkoutCommit(in: repoB, hash: "--detach")
+        }
+        await #expect(throws: GitServiceError.invalidOutput("Invalid commit hash: --abort")) {
+            try await loggedService.cherryPick(in: repoB, hash: "--abort")
+        }
+        await #expect(throws: GitServiceError.invalidOutput("Invalid commit hash: --no-commit")) {
+            try await loggedService.revertCommit(in: repoB, hash: "--no-commit")
+        }
+        #expect(logBox.snapshot().isEmpty)
+
+        // 1. checkoutRemoteBranch creates tracking local branch
+        try await loggedService.checkoutRemoteBranch(in: repoB, remoteBranch: "origin/feature/track-me")
+        let trackedStatus = try await loggedService.status(in: repoB)
+        #expect(trackedStatus.branch.head == "feature/track-me")
+        #expect(trackedStatus.branch.upstream == "origin/feature/track-me")
+
+        // Checking out a remote branch whose local branch already exists switches cleanly
+        try await loggedService.checkoutRemoteBranch(in: repoB, remoteBranch: "origin/main")
+        #expect((try await loggedService.status(in: repoB)).branch.head == "main")
+
+        // 2. mergeBranch merges feature branch into main (non-ff merge with --no-edit)
+        try "main-change\n".write(to: repoB.appendingPathComponent("main-only.txt"), atomically: true, encoding: .utf8)
+        try await service.stageAll(in: repoB)
+        try await service.commit(in: repoB, message: "main commit")
+
+        try await loggedService.mergeBranch(in: repoB, name: "feature/track-me")
+        #expect(FileManager.default.fileExists(atPath: repoB.appendingPathComponent("tracked.txt").path))
+
+        // 3. cherryPick applies a commit from another branch onto main
+        try await service.createBranch(in: repoB, name: "side-branch")
+        try "cherry\n".write(to: repoB.appendingPathComponent("cherry.txt"), atomically: true, encoding: .utf8)
+        try await service.stageAll(in: repoB)
+        try await service.commit(in: repoB, message: "cherry commit")
+        let cherryHash = try runGit(["rev-parse", "HEAD"], in: repoB).trimmingCharacters(in: .whitespacesAndNewlines)
+
+        try await service.switchBranch(in: repoB, name: "main")
+        #expect(!FileManager.default.fileExists(atPath: repoB.appendingPathComponent("cherry.txt").path))
+        try await loggedService.cherryPick(in: repoB, hash: cherryHash)
+        #expect(FileManager.default.fileExists(atPath: repoB.appendingPathComponent("cherry.txt").path))
+        let cherryPickedHead = try runGit(["rev-parse", "HEAD"], in: repoB).trimmingCharacters(in: .whitespacesAndNewlines)
+
+        // 4. revertCommit reverts using --no-edit and removes the file
+        try await loggedService.revertCommit(in: repoB, hash: cherryPickedHead)
+        #expect(!FileManager.default.fileExists(atPath: repoB.appendingPathComponent("cherry.txt").path))
+        let revertSubject = try runGit(["log", "-1", "--format=%s"], in: repoB).trimmingCharacters(in: .whitespacesAndNewlines)
+        #expect(revertSubject.contains("Revert"))
+
+        // 5. checkoutCommit detaches HEAD at the target commit
+        let initialHash = try runGit(["rev-list", "--max-parents=0", "HEAD"], in: repoB).trimmingCharacters(in: .whitespacesAndNewlines)
+        try await loggedService.checkoutCommit(in: repoB, hash: initialHash)
+        let detachedStatus = try await loggedService.status(in: repoB)
+        #expect(detachedStatus.branch.isDetached)
+        let currentSHA = try runGit(["rev-parse", "HEAD"], in: repoB).trimmingCharacters(in: .whitespacesAndNewlines)
+        #expect(currentSHA == initialHash)
+
+        // Verify all 5 mutation operations logged via onCommandExecuted
+        let loggedCommands = logBox.snapshot().map(\.commandLine)
+        #expect(loggedCommands.contains { $0.contains("switch --track origin/feature/track-me") })
+        #expect(loggedCommands.contains { $0.contains("merge") && $0.contains("feature/track-me") })
+        #expect(loggedCommands.contains { $0.contains("cherry-pick \(cherryHash)") })
+        #expect(loggedCommands.contains { $0.contains("revert --no-edit \(cherryPickedHead)") })
+        #expect(loggedCommands.contains { $0.contains("switch --detach \(initialHash)") })
+    }
 }

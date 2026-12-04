@@ -509,4 +509,126 @@ struct ProjectStoreTests {
         #expect(legacySession.externalSessionID == nil)
         #expect(legacySession.externalAgentKind == nil)
     }
+
+    @Test("PhasmProject decodes unknown raw section names in visibleSections without throwing")
+    func decodesUnknownRawSectionNamesInVisibleSections() throws {
+        let projectID = UUID()
+        let workspaceID = UUID()
+        let groupID = UUID()
+
+        let json = """
+        {
+          "activeWorkspaceID" : "\(workspaceID.uuidString)",
+          "id" : "\(projectID.uuidString)",
+          "isSidebarVisible" : true,
+          "name" : "Unknown Sections Project",
+          "sectionHeightRatios" : {
+            "git" : 0.46,
+            "unknownLegacySection" : 0.30,
+            "workspaces" : 0.27
+          },
+          "sidebarWidth" : 280,
+          "updatedAt" : "2025-01-01T00:00:00Z",
+          "visibleSections" : [
+            "workspaces",
+            "unknownLegacySection",
+            "git",
+            "anotherRemovedSection"
+          ],
+          "workspaces" : [
+            {
+              "activeGroupID" : "\(groupID.uuidString)",
+              "id" : "\(workspaceID.uuidString)",
+              "mainPaneRoot" : {
+                "tabs" : {
+                  "_0" : {
+                    "id" : "\(groupID.uuidString)",
+                    "tabs" : []
+                  }
+                }
+              },
+              "name" : "Repo",
+              "recentFilePaths" : [],
+              "rootPath" : "/tmp/repo"
+            }
+          ]
+        }
+        """
+
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let project = try decoder.decode(PhasmProject.self, from: Data(json.utf8))
+        #expect(project.id == projectID)
+        #expect(project.visibleSections == [.workspaces, .git])
+
+        let restored = project.restoreAppState()
+        #expect(restored.appState.visibleSections == [.workspaces, .git])
+
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        let reencoded = try encoder.encode(project)
+        let roundTripped = try decoder.decode(PhasmProject.self, from: reencoded)
+        #expect(roundTripped == project)
+    }
+
+    @Test("Legacy PhasmProject JSON with gitHistory decodes cleanly dropping gitHistory")
+    func decodesLegacyProjectJSONWithGitHistory() throws {
+        #expect(PhasmProject.defaultSectionHeightRatios["gitHistory"] == nil)
+        #expect(Set(PhasmProject.defaultSectionHeightRatios.keys) == Set(["workspaces", "terminals", "git"]))
+
+        let projectID = UUID()
+        let workspaceID = UUID()
+        let groupID = UUID()
+
+        let legacyJSON = """
+        {
+          "activeWorkspaceID" : "\(workspaceID.uuidString)",
+          "id" : "\(projectID.uuidString)",
+          "isSidebarVisible" : true,
+          "name" : "Legacy GitHistory Project",
+          "sectionHeightRatios" : {
+            "git" : 0.46,
+            "gitHistory" : 0.30,
+            "terminals" : 0.27,
+            "workspaces" : 0.27
+          },
+          "sidebarWidth" : 280,
+          "updatedAt" : "2025-01-01T00:00:00Z",
+          "visibleSections" : [
+            "workspaces",
+            "terminals",
+            "git",
+            "gitHistory"
+          ],
+          "workspaces" : [
+            {
+              "activeGroupID" : "\(groupID.uuidString)",
+              "id" : "\(workspaceID.uuidString)",
+              "mainPaneRoot" : {
+                "tabs" : {
+                  "_0" : {
+                    "id" : "\(groupID.uuidString)",
+                    "tabs" : []
+                  }
+                }
+              },
+              "name" : "Repo",
+              "recentFilePaths" : [],
+              "rootPath" : "/tmp/repo"
+            }
+          ]
+        }
+        """
+
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let project = try decoder.decode(PhasmProject.self, from: Data(legacyJSON.utf8))
+        #expect(project.id == projectID)
+        #expect(project.visibleSections == [.workspaces, .terminals, .git])
+
+        let restored = project.restoreAppState()
+        #expect(restored.appState.visibleSections == [.workspaces, .terminals, .git])
+        #expect(Set(restored.sectionHeightRatios.keys) == Set(SidebarSection.allCases))
+        #expect(restored.sectionHeightRatios[.git] == 0.46)
+    }
 }

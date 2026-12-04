@@ -7,7 +7,7 @@ Phasm replaces the traditional fixed editor-plus-bottom-terminal layout with a s
 Open multiple repositories in the same window via **File → Open...** (`⌘O`) or the workspace switcher in the sidebar. Each workspace maintains its own:
 
 - **Project Files tree** (`⌘1`) with live filesystem watching and Git status badges
-- **Git state** (`⌘9`) for staging, diffs, branches, and stashes
+- **Git sidebar** (`⌘9`) with ToolRail switching across **Branches**, **Changes**, and **History** for branch tree/merge, staging, diffs, stashes, and commit history
 - **Per-project configuration** (`.phasm.toml` and `.phasm/plugins/`)
 
 Meanwhile, the **Terminals** sidebar (`⌘2`) gives you a single live overview of all running terminals and AI agent sessions across every open workspace, and `⌘J` jumps to the next terminal needing attention regardless of which workspace owns it.
@@ -76,7 +76,7 @@ tab_limit = 12
 | **Command Palette** | `⌘⇧P` | Run built-in commands, Git actions, theme switches, and custom plugin actions. |
 | **Project Files** | `⌘1` | Toggle or focus the Project Files sidebar. |
 | **Terminals Sidebar** | `⌘2` | Toggle or focus the live Terminals & Agents sidebar. |
-| **Git Sidebar** | `⌘9` | Toggle or focus the Git sidebar. |
+| **Git Sidebar** | `⌘9` | Toggle or focus the unified Git sidebar (`Branches`, `Changes`, `History`). |
 
 ## Per-Project Overrides (`.phasm.toml`)
 

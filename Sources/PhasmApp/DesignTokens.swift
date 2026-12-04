@@ -597,8 +597,20 @@ final class PhasmHoverButton: NSButton {
         didSet { applyAppearance() }
     }
 
+    var showsLeftAccentBar = false {
+        didSet {
+            guard showsLeftAccentBar != oldValue else { return }
+            applyAppearance()
+        }
+    }
+
+    var accentBarColor: NSColor? {
+        didSet { applyAppearance() }
+    }
+
     private var isHovered = false
     private var hoverTrackingArea: NSTrackingArea?
+    private let leftAccentBarLayer = CALayer()
 
     init(
         symbolName: String? = nil,
@@ -633,6 +645,9 @@ final class PhasmHoverButton: NSButton {
             imagePosition = .noImage
         }
 
+        leftAccentBarLayer.isHidden = true
+        layer?.addSublayer(leftAccentBarLayer)
+
         applyAppearance()
     }
 
@@ -647,6 +662,22 @@ final class PhasmHoverButton: NSButton {
 
     override var isEnabled: Bool {
         didSet { applyAppearance() }
+    }
+
+    override func layout() {
+        super.layout()
+        let barWidth: CGFloat = 2
+        let barHeight = min(16, max(10, bounds.height - 12))
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        leftAccentBarLayer.frame = CGRect(
+            x: 0,
+            y: round((bounds.height - barHeight) / 2),
+            width: barWidth,
+            height: barHeight
+        )
+        leftAccentBarLayer.cornerRadius = barWidth / 2
+        CATransaction.commit()
     }
 
     override func updateTrackingAreas() {
@@ -711,6 +742,18 @@ final class PhasmHoverButton: NSButton {
             bg = .clear
         }
         layer?.backgroundColor = bg.resolvedCGColor(in: self)
+
+        let showBar = showsLeftAccentBar && isActiveState
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        if showBar && leftAccentBarLayer.superlayer == nil {
+            layer?.addSublayer(leftAccentBarLayer)
+        }
+        leftAccentBarLayer.isHidden = !showBar
+        if showBar {
+            leftAccentBarLayer.backgroundColor = (accentBarColor ?? PhasmColors.accentBlue).resolvedCGColor(in: self)
+        }
+        CATransaction.commit()
     }
 }
 

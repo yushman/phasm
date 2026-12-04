@@ -5,7 +5,6 @@ public struct PhasmProject: Codable, Identifiable, Equatable, Sendable {
         SidebarSection.workspaces.rawValue: 0.27,
         SidebarSection.terminals.rawValue: 0.27,
         SidebarSection.git.rawValue: 0.46,
-        SidebarSection.gitHistory.rawValue: 0.30,
     ]
 
     public let id: UUID
@@ -17,6 +16,32 @@ public struct PhasmProject: Codable, Identifiable, Equatable, Sendable {
     public var visibleSections: [SidebarSection]
     public var sidebarWidth: Double
     public var sectionHeightRatios: [String: Double]
+
+    private enum CodingKeys: String, CodingKey {
+        case id
+        case name
+        case updatedAt
+        case workspaces
+        case activeWorkspaceID
+        case isSidebarVisible
+        case visibleSections
+        case sidebarWidth
+        case sectionHeightRatios
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try container.decode(UUID.self, forKey: .id)
+        self.name = try container.decode(String.self, forKey: .name)
+        self.updatedAt = try container.decode(Date.self, forKey: .updatedAt)
+        self.workspaces = try container.decode([SavedWorkspaceSnapshot].self, forKey: .workspaces)
+        self.activeWorkspaceID = try container.decodeIfPresent(UUID.self, forKey: .activeWorkspaceID)
+        self.isSidebarVisible = try container.decode(Bool.self, forKey: .isSidebarVisible)
+        let rawSections = try container.decode([String].self, forKey: .visibleSections)
+        self.visibleSections = rawSections.compactMap(SidebarSection.init(rawValue:))
+        self.sidebarWidth = try container.decode(Double.self, forKey: .sidebarWidth)
+        self.sectionHeightRatios = try container.decode([String: Double].self, forKey: .sectionHeightRatios)
+    }
 
     public init(
         id: UUID = UUID(),
