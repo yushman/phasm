@@ -114,8 +114,10 @@ public struct AppUpdateRelease: Sendable, Equatable {
     public let htmlURL: URL
     public let zipAssetName: String
     public let zipDownloadURL: URL
+    public let zipAPIURL: URL?
     public let zipSizeBytes: Int64?
     public let sha256DownloadURL: URL?
+    public let sha256APIURL: URL?
     public let publishedAt: Date?
 
     public init(
@@ -125,8 +127,10 @@ public struct AppUpdateRelease: Sendable, Equatable {
         htmlURL: URL,
         zipAssetName: String,
         zipDownloadURL: URL,
+        zipAPIURL: URL? = nil,
         zipSizeBytes: Int64? = nil,
         sha256DownloadURL: URL? = nil,
+        sha256APIURL: URL? = nil,
         publishedAt: Date? = nil
     ) {
         self.version = version
@@ -135,8 +139,10 @@ public struct AppUpdateRelease: Sendable, Equatable {
         self.htmlURL = htmlURL
         self.zipAssetName = zipAssetName
         self.zipDownloadURL = zipDownloadURL
+        self.zipAPIURL = zipAPIURL
         self.zipSizeBytes = zipSizeBytes
         self.sha256DownloadURL = sha256DownloadURL
+        self.sha256APIURL = sha256APIURL
         self.publishedAt = publishedAt
     }
 }
@@ -248,11 +254,13 @@ public enum AppUpdateService: Sendable {
     private struct GitHubReleasePayload: Decodable {
         struct Asset: Decodable {
             let name: String
+            let url: String?
             let browserDownloadURL: String
             let size: Int64?
 
             enum CodingKeys: String, CodingKey {
                 case name
+                case url
                 case browserDownloadURL = "browser_download_url"
                 case size
             }
@@ -311,12 +319,14 @@ public enum AppUpdateService: Sendable {
         guard let zipAsset, let zipURL = URL(string: zipAsset.browserDownloadURL) else {
             throw AppUpdateError.noMatchingAsset
         }
+        let zipAPIURL = zipAsset.url.flatMap(URL.init(string:))
 
         let expectedSHAName = "\(zipAsset.name).sha256".lowercased()
         let shaAsset = payload.assets.first(where: { $0.name.lowercased() == expectedSHAName })
             ?? payload.assets.first(where: { $0.name.lowercased().hasSuffix("-arm64.zip.sha256") })
             ?? payload.assets.first(where: { $0.name.lowercased().hasSuffix(".sha256") })
         let shaURL = shaAsset.flatMap { URL(string: $0.browserDownloadURL) }
+        let shaAPIURL = shaAsset?.url.flatMap(URL.init(string:))
 
         let publishedDate: Date?
         if let rawDate = payload.publishedAt {
@@ -333,8 +343,10 @@ public enum AppUpdateService: Sendable {
             htmlURL: htmlURL,
             zipAssetName: zipAsset.name,
             zipDownloadURL: zipURL,
+            zipAPIURL: zipAPIURL,
             zipSizeBytes: zipAsset.size,
             sha256DownloadURL: shaURL,
+            sha256APIURL: shaAPIURL,
             publishedAt: publishedDate
         )
     }
@@ -778,6 +790,14 @@ public enum AppUpdateService: Sendable {
         from url: URL,
         session: URLSession? = nil
     ) async throws -> String {
+        try await fetchExpectedSHA256(apiURL: nil, browserURL: url, session: session)
+    }
+
+    public static func fetchExpectedSHA256(
+        apiURL: URL?,
+        browserURL: URL,
+        session: URLSession? = nil
+    ) async throws -> String {
         let activeSession = session ?? makeURLSession()
         let ownsSession = (session == nil)
         defer {
@@ -786,13 +806,44 @@ public enum AppUpdateService: Sendable {
             }
         }
 
+        if let apiURL {
+            do {
+                return try await performSHA256Request(
+                    url: apiURL,
+                    acceptHeader: "application/octet-stream",
+                    session: activeSession
+                )
+            } catch AppUpdateError.httpError, AppUpdateError.rateLimited {
+            }
+        }
+
+        return try await performSHA256Request(
+            url: browserURL,
+            acceptHeader: nil,
+            session: activeSession
+        )
+    }
+
+    private static func performSHA256Request(
+        url: URL,
+        acceptHeader: String?,
+        session: URLSession
+    ) async throws -> String {
         var request = URLRequest(url: url)
+        if let acceptHeader {
+            request.setValue(acceptHeader, forHTTPHeaderField: "Accept")
+        }
         request.setValue("Phasm/\(currentAppVersion())", forHTTPHeaderField: "User-Agent")
         request.timeoutInterval = 20
 
-        let (data, response) = try await activeSession.data(for: request)
+        let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse else {
             throw AppUpdateError.invalidResponse
+        }
+        if http.statusCode == 403 || http.statusCode == 429 {
+            if http.value(forHTTPHeaderField: "X-RateLimit-Remaining") == "0" || http.statusCode == 429 {
+                throw AppUpdateError.rateLimited
+            }
         }
         guard (200...299).contains(http.statusCode) else {
             throw AppUpdateError.httpError(http.statusCode)

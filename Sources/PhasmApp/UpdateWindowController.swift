@@ -484,32 +484,59 @@ final class UpdateWindowController: NSWindowController, NSWindowDelegate, PhasmT
                 }
 
                 // 1. Download archive with live progress
-                let coordinator = UpdateDownloadCoordinator()
-                await MainActor.run { [weak self] in
-                    self?.activeDownloadCoordinator = coordinator
-                }
+                let performZipDownload: (URL, String?) async throws -> Void = { [weak self] url, acceptHeader in
+                    let coordinator = UpdateDownloadCoordinator()
+                    await MainActor.run { [weak self] in
+                        self?.activeDownloadCoordinator = coordinator
+                    }
 
-                try await coordinator.download(
-                    from: release.zipDownloadURL,
-                    to: downloadedZipURL,
-                    onProgress: { [weak self] written, expected in
-                        Task { @MainActor [weak self] in
-                            guard let self, self.isInstalling else { return }
-                            let writtenStr = ByteCountFormatter.string(fromByteCount: written, countStyle: .file)
-                            if expected > 0 {
-                                let fraction = min(1.0, max(0.0, Double(written) / Double(expected)))
-                                self.progressBar.isIndeterminate = false
-                                self.progressBar.doubleValue = fraction
-                                let totalStr = ByteCountFormatter.string(fromByteCount: expected, countStyle: .file)
-                                self.statusLabel.stringValue = "Downloading \(release.zipAssetName)… \(writtenStr) / \(totalStr)"
-                            } else {
-                                self.progressBar.isIndeterminate = true
-                                self.progressBar.startAnimation(nil)
-                                self.statusLabel.stringValue = "Downloading \(release.zipAssetName)… \(writtenStr)"
+                    try await coordinator.download(
+                        from: url,
+                        to: downloadedZipURL,
+                        acceptHeader: acceptHeader,
+                        onProgress: { [weak self, weak coordinator] written, expected in
+                            Task { @MainActor [weak self, weak coordinator] in
+                                guard let self,
+                                      self.isInstalling,
+                                      let coordinator,
+                                      self.activeDownloadCoordinator === coordinator else {
+                                    return
+                                }
+                                let writtenStr = ByteCountFormatter.string(fromByteCount: written, countStyle: .file)
+                                if expected > 0 {
+                                    let fraction = min(1.0, max(0.0, Double(written) / Double(expected)))
+                                    self.progressBar.isIndeterminate = false
+                                    self.progressBar.doubleValue = fraction
+                                    let totalStr = ByteCountFormatter.string(fromByteCount: expected, countStyle: .file)
+                                    self.statusLabel.stringValue = "Downloading \(release.zipAssetName)… \(writtenStr) / \(totalStr)"
+                                } else {
+                                    self.progressBar.isIndeterminate = true
+                                    self.progressBar.startAnimation(nil)
+                                    self.statusLabel.stringValue = "Downloading \(release.zipAssetName)… \(writtenStr)"
+                                }
                             }
                         }
+                    )
+                }
+
+                if let zipAPIURL = release.zipAPIURL, zipAPIURL != release.zipDownloadURL {
+                    do {
+                        try await performZipDownload(zipAPIURL, "application/octet-stream")
+                    } catch AppUpdateError.httpError, AppUpdateError.rateLimited {
+                        try Task.checkCancellation()
+                        await MainActor.run { [weak self] in
+                            guard let self else { return }
+                            self.activeDownloadCoordinator = nil
+                            self.progressBar.stopAnimation(nil)
+                            self.progressBar.isIndeterminate = false
+                            self.progressBar.doubleValue = 0
+                            self.statusLabel.stringValue = "Downloading \(release.zipAssetName)…"
+                        }
+                        try await performZipDownload(release.zipDownloadURL, nil)
                     }
-                )
+                } else {
+                    try await performZipDownload(release.zipDownloadURL, nil)
+                }
 
                 try Task.checkCancellation()
 
@@ -522,7 +549,10 @@ final class UpdateWindowController: NSWindowController, NSWindowDelegate, PhasmT
                     self.statusLabel.stringValue = "Verifying SHA-256 checksum…"
                 }
 
-                let expectedSHA = try await AppUpdateService.fetchExpectedSHA256(from: shaURL)
+                let expectedSHA = try await AppUpdateService.fetchExpectedSHA256(
+                    apiURL: release.sha256APIURL,
+                    browserURL: shaURL
+                )
                 try Task.checkCancellation()
 
                 let actualSHA = try await Task.detached(priority: .userInitiated) {
@@ -601,6 +631,7 @@ private final class UpdateDownloadCoordinator: NSObject, URLSessionDownloadDeleg
     func download(
         from url: URL,
         to destinationURL: URL,
+        acceptHeader: String? = nil,
         onProgress: @escaping @Sendable (Int64, Int64) -> Void
     ) async throws {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
@@ -621,6 +652,9 @@ private final class UpdateDownloadCoordinator: NSObject, URLSessionDownloadDeleg
             self.session = session
 
             var request = URLRequest(url: url)
+            if let acceptHeader {
+                request.setValue(acceptHeader, forHTTPHeaderField: "Accept")
+            }
             request.setValue("Phasm/\(AppUpdateService.currentAppVersion())", forHTTPHeaderField: "User-Agent")
             let downloadTask = session.downloadTask(with: request)
             self.task = downloadTask
@@ -684,7 +718,11 @@ private final class UpdateDownloadCoordinator: NSObject, URLSessionDownloadDeleg
         didFinishDownloadingTo location: URL
     ) {
         if let http = downloadTask.response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
-            finish(with: .failure(AppUpdateError.httpError(http.statusCode)))
+            if http.statusCode == 429 || (http.statusCode == 403 && http.value(forHTTPHeaderField: "X-RateLimit-Remaining") == "0") {
+                finish(with: .failure(AppUpdateError.rateLimited))
+            } else {
+                finish(with: .failure(AppUpdateError.httpError(http.statusCode)))
+            }
             return
         }
 

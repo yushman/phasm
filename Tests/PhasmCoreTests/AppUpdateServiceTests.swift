@@ -56,8 +56,10 @@ struct AppUpdateServiceTests {
         #expect(release.releaseNotes.contains("Native in-app updater"))
         #expect(release.zipAssetName == "Phasm-0.15.0-arm64.zip")
         #expect(release.zipDownloadURL.absoluteString == "https://github.com/yushman/phasm/releases/download/v0.15.0/Phasm-0.15.0-arm64.zip")
+        #expect(release.zipAPIURL == nil)
         #expect(release.zipSizeBytes == 12345678)
         #expect(release.sha256DownloadURL?.absoluteString == "https://github.com/yushman/phasm/releases/download/v0.15.0/Phasm-0.15.0-arm64.zip.sha256")
+        #expect(release.sha256APIURL == nil)
 
         let shaText = "A1B2C3D4E5F60718293A4B5C6D7E8F90A1B2C3D4E5F60718293A4B5C6D7E8F90  Phasm-0.15.0-arm64.zip\n"
         #expect(AppUpdateService.parseSHA256Text(shaText) == "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90")
@@ -219,4 +221,189 @@ struct AppUpdateServiceTests {
         #expect(precedenceDict[kCFNetworkProxiesHTTPPort as String] as? Int == 8080)
         #expect(precedenceDict[kCFNetworkProxiesExceptionsList as String] as? [String] == ["localhost", "127.0.0.1", ".corp.local"])
     }
+
+    @Test("parses zipAPIURL and sha256APIURL from release JSON when present")
+    func parsesAssetAPIURLsWhenPresent() throws {
+        let json = """
+        {
+          "tag_name": "v0.16.0",
+          "body": "Release notes",
+          "html_url": "https://github.com/yushman/phasm/releases/tag/v0.16.0",
+          "draft": false,
+          "prerelease": false,
+          "published_at": "2026-05-01T10:00:00Z",
+          "assets": [
+            {
+              "name": "Phasm-0.16.0-arm64.zip",
+              "url": "https://api.github.com/repos/yushman/phasm/releases/assets/1001",
+              "browser_download_url": "https://github.com/yushman/phasm/releases/download/v0.16.0/Phasm-0.16.0-arm64.zip",
+              "size": 9876543
+            },
+            {
+              "name": "Phasm-0.16.0-arm64.zip.sha256",
+              "url": "https://api.github.com/repos/yushman/phasm/releases/assets/1002",
+              "browser_download_url": "https://github.com/yushman/phasm/releases/download/v0.16.0/Phasm-0.16.0-arm64.zip.sha256",
+              "size": 92
+            }
+          ]
+        }
+        """
+
+        let release = try AppUpdateService.parseRelease(from: Data(json.utf8))
+        #expect(release.zipAPIURL?.absoluteString == "https://api.github.com/repos/yushman/phasm/releases/assets/1001")
+        #expect(release.sha256APIURL?.absoluteString == "https://api.github.com/repos/yushman/phasm/releases/assets/1002")
+        #expect(release.zipDownloadURL.absoluteString == "https://github.com/yushman/phasm/releases/download/v0.16.0/Phasm-0.16.0-arm64.zip")
+        #expect(release.sha256DownloadURL?.absoluteString == "https://github.com/yushman/phasm/releases/download/v0.16.0/Phasm-0.16.0-arm64.zip.sha256")
+    }
+
+    @Test("fetchExpectedSHA256 prefers apiURL with octet-stream Accept and falls back to browserURL on 403 or 429")
+    func fetchExpectedSHA256PrefersAPIURLAndFallsBack() async throws {
+        let expectedHex = "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90"
+        let shaBody = Data("\(expectedHex)  Phasm-0.16.0-arm64.zip\n".utf8)
+
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [MockSHAURLProtocol.self]
+        let session = URLSession(configuration: config)
+        defer { session.finishTasksAndInvalidate() }
+
+        // 1. apiURL succeeds -> browserURL is never called
+        do {
+            let token = UUID().uuidString
+            let apiURL = URL(string: "https://api.github.com/repos/yushman/phasm/releases/assets/\(token)")!
+            let browserURL = URL(string: "https://github.com/yushman/phasm/releases/download/\(token)/Phasm.zip.sha256")!
+            let recorded = RecordedRequests()
+
+            MockSHAURLProtocol.register(url: apiURL) { request in
+                recorded.append(request)
+                let response = HTTPURLResponse(url: apiURL, statusCode: 200, httpVersion: nil, headerFields: nil)!
+                return (response, shaBody)
+            }
+            MockSHAURLProtocol.register(url: browserURL) { request in
+                recorded.append(request)
+                let response = HTTPURLResponse(url: browserURL, statusCode: 500, httpVersion: nil, headerFields: nil)!
+                return (response, Data())
+            }
+            defer {
+                MockSHAURLProtocol.unregister(url: apiURL)
+                MockSHAURLProtocol.unregister(url: browserURL)
+            }
+
+            let hex = try await AppUpdateService.fetchExpectedSHA256(apiURL: apiURL, browserURL: browserURL, session: session)
+            #expect(hex == expectedHex)
+            let requests = recorded.all()
+            #expect(requests.count == 1)
+            #expect(requests[0].url == apiURL)
+            #expect(requests[0].value(forHTTPHeaderField: "Accept") == "application/octet-stream")
+            #expect(requests[0].value(forHTTPHeaderField: "User-Agent")?.hasPrefix("Phasm/") == true)
+        }
+
+        // 2. apiURL returns 403 -> falls back to browserURL without Accept: application/octet-stream
+        for fallbackStatus in [403, 429] {
+            let token = UUID().uuidString
+            let apiURL = URL(string: "https://api.github.com/repos/yushman/phasm/releases/assets/\(token)")!
+            let browserURL = URL(string: "https://github.com/yushman/phasm/releases/download/\(token)/Phasm.zip.sha256")!
+            let recorded = RecordedRequests()
+
+            MockSHAURLProtocol.register(url: apiURL) { request in
+                recorded.append(request)
+                let response = HTTPURLResponse(url: apiURL, statusCode: fallbackStatus, httpVersion: nil, headerFields: nil)!
+                return (response, Data())
+            }
+            MockSHAURLProtocol.register(url: browserURL) { request in
+                recorded.append(request)
+                let response = HTTPURLResponse(url: browserURL, statusCode: 200, httpVersion: nil, headerFields: nil)!
+                return (response, shaBody)
+            }
+            defer {
+                MockSHAURLProtocol.unregister(url: apiURL)
+                MockSHAURLProtocol.unregister(url: browserURL)
+            }
+
+            let hex = try await AppUpdateService.fetchExpectedSHA256(apiURL: apiURL, browserURL: browserURL, session: session)
+            #expect(hex == expectedHex)
+            let requests = recorded.all()
+            #expect(requests.count == 2)
+            #expect(requests[0].url == apiURL)
+            #expect(requests[0].value(forHTTPHeaderField: "Accept") == "application/octet-stream")
+            #expect(requests[1].url == browserURL)
+            #expect(requests[1].value(forHTTPHeaderField: "Accept") == nil)
+        }
+    }
+}
+
+private final class RecordedRequests: @unchecked Sendable {
+    private let lock = NSLock()
+    private var items: [URLRequest] = []
+
+    func append(_ request: URLRequest) {
+        lock.lock()
+        items.append(request)
+        lock.unlock()
+    }
+
+    func all() -> [URLRequest] {
+        lock.lock()
+        defer { lock.unlock() }
+        return items
+    }
+}
+
+private final class MockSHAURLProtocol: URLProtocol {
+    typealias Handler = @Sendable (URLRequest) -> (HTTPURLResponse, Data)
+
+    private final class HandlerStore: @unchecked Sendable {
+        private let lock = NSLock()
+        private var handlers: [String: Handler] = [:]
+
+        func register(_ handler: @escaping Handler, for key: String) {
+            lock.lock()
+            handlers[key] = handler
+            lock.unlock()
+        }
+
+        func unregister(for key: String) {
+            lock.lock()
+            handlers.removeValue(forKey: key)
+            lock.unlock()
+        }
+
+        func handler(for key: String) -> Handler? {
+            lock.lock()
+            defer { lock.unlock() }
+            return handlers[key]
+        }
+    }
+
+    private static let store = HandlerStore()
+
+    static func register(url: URL, handler: @escaping Handler) {
+        store.register(handler, for: url.absoluteString)
+    }
+
+    static func unregister(url: URL) {
+        store.unregister(for: url.absoluteString)
+    }
+
+    override class func canInit(with request: URLRequest) -> Bool {
+        true
+    }
+
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest {
+        request
+    }
+
+    override func startLoading() {
+        guard let url = request.url,
+              let handler = Self.store.handler(for: url.absoluteString) else {
+            client?.urlProtocol(self, didFailWithError: URLError(.badURL))
+            return
+        }
+
+        let (response, data) = handler(request)
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: data)
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
 }
