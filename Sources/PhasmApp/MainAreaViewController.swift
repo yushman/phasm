@@ -577,6 +577,41 @@ final class MainAreaViewController: NSViewController {
         editorControllers[tabID]?.moveLines(direction)
     }
 
+    func isEditorFirstResponder(in workspace: WorkspaceContext) -> Bool {
+        guard let tabID = activeEditorTabID(in: workspace) else { return false }
+        return editorControllers[tabID]?.isEditorTextViewFirstResponder == true
+    }
+
+    func showFindBar(replace: Bool, in workspace: WorkspaceContext) {
+        guard let tabID = activeEditorTabID(in: workspace) else { return }
+        editorControllers[tabID]?.showFindBar(replace: replace)
+    }
+
+    func findNextMatch(in workspace: WorkspaceContext) {
+        guard let tabID = activeEditorTabID(in: workspace) else { return }
+        editorControllers[tabID]?.findNextMatch()
+    }
+
+    func findPreviousMatch(in workspace: WorkspaceContext) {
+        guard let tabID = activeEditorTabID(in: workspace) else { return }
+        editorControllers[tabID]?.findPreviousMatch()
+    }
+
+    func showGoToLineBar(in workspace: WorkspaceContext) {
+        guard let tabID = activeEditorTabID(in: workspace) else { return }
+        editorControllers[tabID]?.showGoToLineBar()
+    }
+
+    func addNextOccurrence(in workspace: WorkspaceContext) {
+        guard let tabID = activeEditorTabID(in: workspace) else { return }
+        editorControllers[tabID]?.addNextOccurrence()
+    }
+
+    func addCursorVertically(_ direction: LineMoveDirection, in workspace: WorkspaceContext) {
+        guard let tabID = activeEditorTabID(in: workspace) else { return }
+        editorControllers[tabID]?.addCursorVertically(direction)
+    }
+
     func activeEditorSelectionReference(in workspace: WorkspaceContext) -> String? {
         if isViewLoaded, let responder = view.window?.firstResponder as? NSView {
             for (tabID, editor) in editorControllers where responder.isDescendant(of: editor.view) {

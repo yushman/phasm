@@ -80,6 +80,8 @@ final class EditorDocumentViewController: NSViewController {
     private let binaryFallbackView = EditorBinaryFallbackView()
     private let workspacePillView = PhasmWorkspaceStatusPillView()
     private let cursorPillView = EditorCursorPillView()
+    private let findBarView = EditorFindBarView()
+    private let goToLineBarView = EditorGoToLineBarView()
     private var workspacePillBottomConstraint: NSLayoutConstraint?
 
     private var fileURL: URL?
@@ -118,6 +120,20 @@ final class EditorDocumentViewController: NSViewController {
     var isShowingMarkdownPreview: Bool {
         isMarkdownPreviewActive && isMarkdownDocument
     }
+
+    var isEditorTextViewFirstResponder: Bool {
+        guard isEditableTextDocument, !isShowingMarkdownPreview, isViewLoaded else { return false }
+        return view.window?.firstResponder === textView
+    }
+
+    var isFindBarOpen: Bool {
+        isViewLoaded && !findBarView.isHidden
+    }
+
+    var isGoToLineBarOpen: Bool {
+        isViewLoaded && !goToLineBarView.isHidden
+    }
+
     private var isProgrammaticEdit = false
     private var editorFont: NSFont = .monospacedSystemFont(ofSize: 13, weight: .regular)
     private var editorFontName: String = "SFMono-Regular"
@@ -137,6 +153,16 @@ final class EditorDocumentViewController: NSViewController {
     private var lastAppliedNavigation: (line: Int?, column: Int?) = (nil, nil)
     private var gitGutterMarkers: [Int: GitGutterLineKind] = [:]
     private var highlightedBracketRanges: [NSTextRange] = []
+    private var highlightedFindMatchRanges: [NSTextRange] = []
+    private var highlightedFindSlice: Range<Int>?
+    private var highlightedActiveFindMatchIndex: Int?
+    private var findMatches: [NSRange] = []
+    private var activeFindMatchIndex: Int?
+    private var findRegexError: String?
+    nonisolated(unsafe) private var findSearchTask: Task<Void, Never>?
+    private var findSearchGeneration: UInt64 = 0
+    private var preferredVerticalCursorColumn: Int?
+    private var isAdjustingVerticalCursors = false
 
     private struct ThemeSignature: Equatable {
         let isDark: Bool
@@ -159,6 +185,11 @@ final class EditorDocumentViewController: NSViewController {
         fatalError("init(coder:) has not been implemented")
     }
 
+    deinit {
+        findSearchTask?.cancel()
+        NotificationCenter.default.removeObserver(self)
+    }
+
     override func loadView() {
         let rootView = EditorContainerView()
         rootView.wantsLayer = true
@@ -178,6 +209,14 @@ final class EditorDocumentViewController: NSViewController {
         markdownPreviewView.isHidden = true
         imagePreviewView.isHidden = true
         binaryFallbackView.isHidden = true
+        findBarView.isHidden = true
+        goToLineBarView.isHidden = true
+
+        setupOverlayBars()
+        cursorPillView.onClick = { [weak self] in
+            self?.onActivate?()
+            self?.showGoToLineBar()
+        }
 
         view.addSubview(pathBar)
         view.addSubview(pathSeparator)
@@ -186,6 +225,8 @@ final class EditorDocumentViewController: NSViewController {
         view.addSubview(markdownPreviewView)
         view.addSubview(imagePreviewView)
         view.addSubview(binaryFallbackView)
+        view.addSubview(findBarView)
+        view.addSubview(goToLineBarView)
         view.addSubview(workspacePillView)
         view.addSubview(cursorPillView)
 
@@ -235,6 +276,12 @@ final class EditorDocumentViewController: NSViewController {
 
             cursorPillView.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -12),
             cursorPillView.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -10),
+
+            findBarView.topAnchor.constraint(equalTo: bannerView.bottomAnchor, constant: 8),
+            findBarView.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -12),
+
+            goToLineBarView.topAnchor.constraint(equalTo: bannerView.bottomAnchor, constant: 8),
+            goToLineBarView.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -12),
         ])
 
         updatePathBar()
@@ -263,6 +310,8 @@ final class EditorDocumentViewController: NSViewController {
             pathSeparator.refreshTheme()
             cursorPillView.refreshTheme()
             workspacePillView.refreshTheme()
+            findBarView.refreshTheme()
+            goToLineBarView.refreshTheme()
             markdownPreviewView.refreshTheme()
             imagePreviewView.refreshTheme()
             binaryFallbackView.refreshTheme()
@@ -276,6 +325,10 @@ final class EditorDocumentViewController: NSViewController {
                 let isLarge = byteCount > largeFileThresholdBytes
                 syncSyntaxHighlighting(isLarge: isLarge, forceReattach: false)
                 updateMatchingBracketHighlight()
+                if isFindBarOpen {
+                    clearFindMatchHighlights()
+                    updateFindMatchHighlights()
+                }
                 if isShowingMarkdownPreview {
                     refreshMarkdownPreview()
                 }
@@ -523,6 +576,8 @@ final class EditorDocumentViewController: NSViewController {
         markdownModeSwitcher.isPreviewActive = showPreview
 
         if showPreview {
+            closeFindBar(restoreFocus: false)
+            closeGoToLineBar(restoreFocus: false)
             refreshMarkdownPreview()
         } else if isEditableTextDocument {
             view.window?.makeFirstResponder(textView)
@@ -672,6 +727,10 @@ final class EditorDocumentViewController: NSViewController {
         contentLoadGeneration &+= 1
         let generation = contentLoadGeneration
 
+        findSearchTask?.cancel()
+        findSearchTask = nil
+        findSearchGeneration &+= 1
+
         guard let url = fileURL else {
             isLoadingContent = false
             applyDisplayMode(.text)
@@ -818,6 +877,8 @@ final class EditorDocumentViewController: NSViewController {
         languageButton.isHidden = (kind != .text)
         workspacePillBottomConstraint?.constant = (kind == .image) ? -(EditorImagePreviewView.toolbarHeight + 10) : -10
         if kind != .text {
+            closeFindBar(restoreFocus: false)
+            closeGoToLineBar(restoreFocus: false)
             setBannerVisible(false)
             removeSyntaxHighlightingPlugin()
         }
@@ -869,11 +930,18 @@ final class EditorDocumentViewController: NSViewController {
         editorScrollView.backgroundColor = PhasmColors.mainBackground
         editorScrollView.translatesAutoresizingMaskIntoConstraints = false
         editorScrollView.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        editorScrollView.contentView.postsBoundsChangedNotifications = true
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(editorScrollViewBoundsDidChange(_:)),
+            name: NSView.boundsDidChangeNotification,
+            object: editorScrollView.contentView
+        )
 
         textView.isEditable = true
         textView.isSelectable = true
         textView.allowsUndo = true
-        textView.isIncrementalSearchingEnabled = true
+        textView.isIncrementalSearchingEnabled = false
         textView.isAutomaticQuoteSubstitutionEnabled = false
         textView.isAutomaticTextReplacementEnabled = false
         textView.isAutomaticSpellingCorrectionEnabled = false
@@ -897,6 +965,12 @@ final class EditorDocumentViewController: NSViewController {
             guard let self else { return nil }
             let text = self.textView.text ?? ""
             return EditorEditing.handleNewline(in: text, selection: self.textView.selectedRange(), tabWidth: self.tabWidth)
+        }
+        textView.onHandleEscape = { [weak self] in
+            self?.handleEscapeKey() ?? false
+        }
+        textView.onTextFinderAction = { [weak self] action in
+            self?.handleTextFinderAction(action)
         }
         textView.onPopulateContextMenu = { [weak self] menu in
             self?.populateContextMenu(menu)
@@ -996,6 +1070,8 @@ final class EditorDocumentViewController: NSViewController {
         pathSeparator.refreshTheme()
         cursorPillView.refreshTheme()
         workspacePillView.refreshTheme()
+        findBarView.refreshTheme()
+        goToLineBarView.refreshTheme()
         markdownPreviewView.refreshTheme()
         imagePreviewView.refreshTheme()
         binaryFallbackView.refreshTheme()
@@ -1008,6 +1084,10 @@ final class EditorDocumentViewController: NSViewController {
         let isLarge = byteCount > largeFileThresholdBytes
         syncSyntaxHighlighting(isLarge: isLarge, forceReattach: false)
         updateMatchingBracketHighlight()
+        if isFindBarOpen {
+            clearFindMatchHighlights()
+            updateFindMatchHighlights()
+        }
         if isShowingMarkdownPreview {
             refreshMarkdownPreview()
         }
@@ -1113,32 +1193,7 @@ final class EditorDocumentViewController: NSViewController {
     }
 
     private func utf16Location(forLine line: Int, column: Int, in text: NSString) -> Int {
-        guard text.length > 0 else { return 0 }
-
-        var currentLine = 1
-        var index = 0
-        while currentLine < line && index < text.length {
-            let lineRange = text.lineRange(for: NSRange(location: index, length: 0))
-            index = NSMaxRange(lineRange)
-            currentLine += 1
-        }
-
-        if currentLine < line {
-            return text.length
-        }
-
-        let targetLineRange = text.lineRange(for: NSRange(location: min(index, text.length), length: 0))
-        var lineEnd = NSMaxRange(targetLineRange)
-        while lineEnd > targetLineRange.location {
-            let ch = text.character(at: lineEnd - 1)
-            if ch == 0x0A || ch == 0x0D {
-                lineEnd -= 1
-            } else {
-                break
-            }
-        }
-        let colOffset = max(0, column - 1)
-        return min(targetLineRange.location + colOffset, lineEnd)
+        EditorSearch.utf16Location(forLine: line, column: column, in: text as String)
     }
 
     private func updateCursorPosition() {
@@ -1162,13 +1217,584 @@ final class EditorDocumentViewController: NSViewController {
         }
         let columnNumber = location - lastNewlineOffset
         cursorPosition = (lineNumber, columnNumber)
-        cursorPillView.update(line: lineNumber, column: columnNumber)
+        let cursorCount = textView.textLayoutManager.textSelections.count
+        cursorPillView.update(line: lineNumber, column: columnNumber, cursorCount: cursorCount)
+    }
+
+    // MARK: - Find & Replace, Go to Line, Multi-Cursor
+
+    func showFindBar(replace: Bool) {
+        guard isEditableTextDocument, !isShowingMarkdownPreview else { return }
+        loadViewIfNeeded()
+        closeGoToLineBar(restoreFocus: false)
+
+        let selected = textView.selectedRange()
+        if selected.location != NSNotFound, selected.length > 0 {
+            let nsText = (textView.text ?? "") as NSString
+            if NSMaxRange(selected) <= nsText.length {
+                let selectedText = nsText.substring(with: selected)
+                if !selectedText.contains("\n") && !selectedText.contains("\r") {
+                    findBarView.query = selectedText
+                }
+            }
+        }
+
+        findBarView.setReplaceExpanded(replace)
+        findBarView.isHidden = false
+        findBarView.refreshTheme()
+        performFindSearch(
+            anchorOffset: textView.selectedRange().location,
+            selectActiveMatch: false,
+            debounceNanoseconds: 0
+        )
+        findBarView.focusFindField(selectAll: true)
+    }
+
+    func findNextMatch() {
+        guard isEditableTextDocument, !isShowingMarkdownPreview else { return }
+        loadViewIfNeeded()
+        if findBarView.isHidden {
+            if findBarView.query.isEmpty {
+                showFindBar(replace: false)
+                return
+            }
+            findBarView.isHidden = false
+            findBarView.refreshTheme()
+            performFindSearch(
+                anchorOffset: NSMaxRange(textView.selectedRange()),
+                selectActiveMatch: true,
+                debounceNanoseconds: 0
+            )
+            return
+        }
+        guard !findMatches.isEmpty else { return }
+        if let current = activeFindMatchIndex {
+            activeFindMatchIndex = (current + 1) % findMatches.count
+        } else {
+            let offset = textView.selectedRange().location == NSNotFound ? 0 : NSMaxRange(textView.selectedRange())
+            activeFindMatchIndex = EditorSearch.nextMatchIndex(in: findMatches, fromOffset: offset)
+        }
+        revealActiveFindMatch()
+    }
+
+    func findPreviousMatch() {
+        guard isEditableTextDocument, !isShowingMarkdownPreview else { return }
+        loadViewIfNeeded()
+        if findBarView.isHidden {
+            if findBarView.query.isEmpty {
+                showFindBar(replace: false)
+                return
+            }
+            findBarView.isHidden = false
+            findBarView.refreshTheme()
+            let offset = textView.selectedRange().location == NSNotFound ? 0 : textView.selectedRange().location
+            performFindSearch(
+                anchorOffset: offset,
+                selectActiveMatch: true,
+                preferPreviousMatch: true,
+                debounceNanoseconds: 0
+            )
+            return
+        }
+        guard !findMatches.isEmpty else { return }
+        if let current = activeFindMatchIndex {
+            activeFindMatchIndex = (current - 1 + findMatches.count) % findMatches.count
+        } else {
+            let offset = textView.selectedRange().location == NSNotFound ? 0 : textView.selectedRange().location
+            activeFindMatchIndex = EditorSearch.previousMatchIndex(in: findMatches, beforeOffset: offset)
+        }
+        revealActiveFindMatch()
+    }
+
+    func closeFindBar(restoreFocus: Bool = true) {
+        guard isViewLoaded else { return }
+        findSearchTask?.cancel()
+        findSearchTask = nil
+        findSearchGeneration &+= 1
+        let wasVisible = !findBarView.isHidden
+        findBarView.isHidden = true
+        findMatches = []
+        activeFindMatchIndex = nil
+        findRegexError = nil
+        clearFindMatchHighlights()
+        updateMatchingBracketHighlight()
+        if wasVisible && restoreFocus && isEditableTextDocument && !isShowingMarkdownPreview {
+            view.window?.makeFirstResponder(textView)
+        }
+    }
+
+    func showGoToLineBar() {
+        guard isEditableTextDocument, !isShowingMarkdownPreview else { return }
+        loadViewIfNeeded()
+        closeFindBar(restoreFocus: false)
+        goToLineBarView.isHidden = false
+        goToLineBarView.refreshTheme()
+        goToLineBarView.prepareAndFocus(currentLine: cursorPosition.line, currentColumn: cursorPosition.column)
+    }
+
+    func closeGoToLineBar(restoreFocus: Bool = true) {
+        guard isViewLoaded else { return }
+        let wasVisible = !goToLineBarView.isHidden
+        goToLineBarView.isHidden = true
+        if wasVisible && restoreFocus && isEditableTextDocument && !isShowingMarkdownPreview {
+            view.window?.makeFirstResponder(textView)
+        }
+    }
+
+    func addNextOccurrence() {
+        guard isEditableTextDocument, !isShowingMarkdownPreview, isViewLoaded else { return }
+        let text = textView.text ?? ""
+        let nsText = text as NSString
+        guard nsText.length > 0 else { return }
+
+        let selections = textView.textLayoutManager.textSelections
+        let existingRanges = selections.flatMap(\.textRanges).map {
+            NSRange($0, in: textView.textContentManager)
+        }.filter { $0.location != NSNotFound }
+
+        let primaryRange = existingRanges.first ?? textView.selectedRange()
+        guard primaryRange.location != NSNotFound else { return }
+
+        if primaryRange.length == 0 {
+            guard let wordRange = EditorMultiCursor.wordRange(at: primaryRange.location, in: text) else {
+                return
+            }
+            textView.textSelection = wordRange
+            textView.scrollRangeToVisible(wordRange)
+            return
+        }
+
+        guard NSMaxRange(primaryRange) <= nsText.length else { return }
+        let query = nsText.substring(with: primaryRange)
+        let anchorEnd = existingRanges.last.map { NSMaxRange($0) } ?? NSMaxRange(primaryRange)
+        guard let nextRange = EditorMultiCursor.nextOccurrenceRange(
+            of: query,
+            in: text,
+            existingRanges: existingRanges,
+            after: anchorEnd
+        ),
+              let nextTextRange = textRange(for: nextRange)
+        else {
+            return
+        }
+
+        let newSelection = NSTextSelection(range: nextTextRange, affinity: .downstream, granularity: .character)
+        textView.textLayoutManager.textSelections = selections + [newSelection]
+        textView.scrollRangeToVisible(nextRange)
+        textView.needsLayout = true
+        textView.needsDisplay = true
+    }
+
+    func addCursorVertically(_ direction: LineMoveDirection) {
+        guard isEditableTextDocument, !isShowingMarkdownPreview, isViewLoaded else { return }
+        let text = textView.text ?? ""
+        let nsText = text as NSString
+
+        let selections = textView.textLayoutManager.textSelections
+        let offsets: [Int] = selections.compactMap { selection in
+            guard let firstRange = selection.textRanges.first else { return nil }
+            let range = NSRange(firstRange, in: textView.textContentManager)
+            return range.location == NSNotFound ? nil : range.location
+        }
+        guard !offsets.isEmpty else { return }
+
+        let anchorOffset = (direction == .up) ? offsets.min()! : offsets.max()!
+        let preferredCol: Int
+        if let existingPreferred = preferredVerticalCursorColumn {
+            preferredCol = existingPreferred
+        } else {
+            let clamped = min(max(0, anchorOffset), nsText.length)
+            let lineStart: Int
+            if nsText.length == 0 {
+                lineStart = 0
+            } else if clamped >= nsText.length, nsText.character(at: nsText.length - 1) == 0x0A {
+                lineStart = nsText.length
+            } else {
+                lineStart = nsText.lineRange(for: NSRange(location: min(clamped, nsText.length - 1), length: 0)).location
+            }
+            preferredCol = clamped - lineStart
+            preferredVerticalCursorColumn = preferredCol
+        }
+
+        guard let targetOffset = EditorMultiCursor.verticalCursorOffset(
+            from: anchorOffset,
+            direction: direction,
+            in: text,
+            preferredColumn: preferredCol
+        ),
+              !offsets.contains(targetOffset),
+              let targetLoc = textView.textContentManager.location(
+                  textView.textContentManager.documentRange.location,
+                  offsetBy: targetOffset
+              )
+        else {
+            return
+        }
+
+        let newSelection = NSTextSelection(targetLoc, affinity: .downstream)
+        isAdjustingVerticalCursors = true
+        textView.textLayoutManager.textSelections = selections + [newSelection]
+        isAdjustingVerticalCursors = false
+        textView.scrollRangeToVisible(NSRange(location: targetOffset, length: 0))
+        textView.needsLayout = true
+        textView.needsDisplay = true
+    }
+
+    @discardableResult
+    func collapseMultipleCursors() -> Bool {
+        guard isViewLoaded else { return false }
+        let selections = textView.textLayoutManager.textSelections
+        guard selections.count > 1, let first = selections.first else { return false }
+        textView.textLayoutManager.textSelections = [first]
+        textView.needsLayout = true
+        textView.needsDisplay = true
+        return true
+    }
+
+    private func setupOverlayBars() {
+        findBarView.onQueryChanged = { [weak self] in
+            guard let self else { return }
+            let anchor = self.textView.selectedRange().location
+            self.performFindSearch(
+                anchorOffset: anchor == NSNotFound ? 0 : anchor,
+                selectActiveMatch: false,
+                debounceNanoseconds: 60_000_000
+            )
+        }
+        findBarView.onOptionsChanged = { [weak self] in
+            guard let self else { return }
+            let anchor = self.textView.selectedRange().location
+            self.performFindSearch(
+                anchorOffset: anchor == NSNotFound ? 0 : anchor,
+                selectActiveMatch: false,
+                debounceNanoseconds: 0
+            )
+        }
+        findBarView.onFindNext = { [weak self] in
+            self?.findNextMatch()
+        }
+        findBarView.onFindPrevious = { [weak self] in
+            self?.findPreviousMatch()
+        }
+        findBarView.onReplaceCurrent = { [weak self] in
+            self?.replaceCurrentMatch()
+        }
+        findBarView.onReplaceAll = { [weak self] in
+            self?.replaceAllMatches()
+        }
+        findBarView.onClose = { [weak self] in
+            self?.closeFindBar(restoreFocus: true)
+        }
+
+        goToLineBarView.onSubmit = { [weak self] target in
+            guard let self else { return }
+            self.closeGoToLineBar(restoreFocus: true)
+            self.scrollTo(line: target.line, column: target.column)
+            self.updateCursorPosition()
+        }
+        goToLineBarView.onClose = { [weak self] in
+            self?.closeGoToLineBar(restoreFocus: true)
+        }
+    }
+
+    private func handleEscapeKey() -> Bool {
+        if isGoToLineBarOpen {
+            closeGoToLineBar(restoreFocus: true)
+            return true
+        }
+        if isFindBarOpen {
+            closeFindBar(restoreFocus: true)
+            return true
+        }
+        return collapseMultipleCursors()
+    }
+
+    private func handleTextFinderAction(_ action: NSTextFinder.Action) {
+        switch action {
+        case .showFindInterface:
+            showFindBar(replace: false)
+        case .showReplaceInterface:
+            showFindBar(replace: true)
+        case .nextMatch:
+            findNextMatch()
+        case .previousMatch:
+            findPreviousMatch()
+        case .hideFindInterface, .hideReplaceInterface:
+            closeFindBar(restoreFocus: true)
+        default:
+            break
+        }
+    }
+
+    private func performFindSearch(
+        anchorOffset: Int,
+        selectActiveMatch: Bool,
+        preferPreviousMatch: Bool = false,
+        debounceNanoseconds: UInt64
+    ) {
+        findSearchTask?.cancel()
+        findSearchTask = nil
+        findSearchGeneration &+= 1
+        let generation = findSearchGeneration
+
+        let query = findBarView.query
+        if query.isEmpty {
+            findMatches = []
+            activeFindMatchIndex = nil
+            findRegexError = nil
+            findBarView.updateMatchStatus(
+                currentIndex: nil,
+                totalCount: 0,
+                regexError: nil
+            )
+            clearFindMatchHighlights()
+            updateMatchingBracketHighlight()
+            return
+        }
+
+        let options = findBarView.options
+        let text = textView.text ?? ""
+        let safeAnchor = anchorOffset == NSNotFound ? 0 : max(0, anchorOffset)
+
+        findSearchTask = Task { [weak self] in
+            if debounceNanoseconds > 0 {
+                try? await Task.sleep(nanoseconds: debounceNanoseconds)
+            }
+            guard !Task.isCancelled else { return }
+            let result = await Task.detached(priority: .userInitiated) {
+                EditorSearch.findMatches(query: query, in: text, options: options)
+            }.value
+            guard !Task.isCancelled,
+                  let self,
+                  self.findSearchGeneration == generation,
+                  self.isFindBarOpen
+            else { return }
+            self.findSearchTask = nil
+
+            self.clearFindMatchHighlights()
+            self.findMatches = result.matches
+            self.findRegexError = result.regexError
+
+            if preferPreviousMatch {
+                self.activeFindMatchIndex = EditorSearch.previousMatchIndex(in: self.findMatches, beforeOffset: safeAnchor)
+            } else {
+                self.activeFindMatchIndex = EditorSearch.nextMatchIndex(in: self.findMatches, fromOffset: safeAnchor)
+            }
+
+            self.findBarView.updateMatchStatus(
+                currentIndex: self.activeFindMatchIndex,
+                totalCount: self.findMatches.count,
+                regexError: self.findRegexError
+            )
+
+            if let index = self.activeFindMatchIndex, self.findMatches.indices.contains(index) {
+                let matchRange = self.findMatches[index]
+                if selectActiveMatch {
+                    self.textView.textSelection = matchRange
+                }
+                self.textView.scrollRangeToVisible(matchRange)
+            }
+            self.updateFindMatchHighlights()
+        }
+    }
+
+    private func revealActiveFindMatch() {
+        findBarView.updateMatchStatus(
+            currentIndex: activeFindMatchIndex,
+            totalCount: findMatches.count,
+            regexError: findRegexError
+        )
+        if let index = activeFindMatchIndex, findMatches.indices.contains(index) {
+            let matchRange = findMatches[index]
+            textView.textSelection = matchRange
+            textView.scrollRangeToVisible(matchRange)
+        }
+        updateFindMatchHighlights()
+    }
+
+    private func replaceCurrentMatch() {
+        guard isEditableTextDocument, textView.isEditable,
+              let index = activeFindMatchIndex,
+              findMatches.indices.contains(index)
+        else { return }
+
+        let text = textView.text ?? ""
+        let matchRange = findMatches[index]
+        guard let edit = EditorSearch.replaceMatch(
+            at: matchRange,
+            with: findBarView.replacementText,
+            in: text,
+            query: findBarView.query,
+            options: findBarView.options
+        ) else { return }
+
+        textView.breakUndoCoalescing()
+        textView.applyUndoableEdit(edit)
+        textView.breakUndoCoalescing()
+        activeFindMatchIndex = nil
+        performFindSearch(
+            anchorOffset: NSMaxRange(edit.selectedRange),
+            selectActiveMatch: true,
+            debounceNanoseconds: 0
+        )
+    }
+
+    private func replaceAllMatches() {
+        guard isEditableTextDocument, textView.isEditable else { return }
+        let text = textView.text ?? ""
+        guard let result = EditorSearch.replaceAll(
+            query: findBarView.query,
+            with: findBarView.replacementText,
+            in: text,
+            options: findBarView.options
+        ) else { return }
+
+        textView.breakUndoCoalescing()
+        textView.applyUndoableEdit(result.edit)
+        textView.breakUndoCoalescing()
+        activeFindMatchIndex = nil
+        performFindSearch(
+            anchorOffset: result.edit.selectedRange.location,
+            selectActiveMatch: false,
+            debounceNanoseconds: 0
+        )
+    }
+
+    @objc private func editorScrollViewBoundsDidChange(_ notification: Notification) {
+        guard isFindBarOpen, !findMatches.isEmpty else { return }
+        updateFindMatchHighlights()
+    }
+
+    private func visibleSearchHighlightRange() -> NSRange {
+        let contentManager = textView.textContentManager
+        let docRange = contentManager.documentRange
+        let docStart = docRange.location
+        let docLength = max(0, contentManager.offset(from: docStart, to: docRange.endLocation))
+        let buffer = 4000
+
+        if let viewport = textView.textLayoutManager.textViewportLayoutController.viewportRange,
+           let clamped = viewport.intersection(docRange),
+           !clamped.isEmpty {
+            let rawStart = max(0, contentManager.offset(from: docStart, to: clamped.location))
+            let rawEnd = max(rawStart, contentManager.offset(from: docStart, to: clamped.endLocation))
+            let start = max(0, rawStart - buffer)
+            let end = min(docLength, rawEnd + buffer)
+            return NSRange(location: start, length: max(0, end - start))
+        }
+
+        let center: Int
+        if let active = activeFindMatchIndex, findMatches.indices.contains(active) {
+            center = findMatches[active].location
+        } else {
+            let sel = textView.selectedRange().location
+            center = sel == NSNotFound ? 0 : min(max(0, sel), docLength)
+        }
+        let start = max(0, center - buffer)
+        let end = min(docLength, center + buffer)
+        return NSRange(location: start, length: max(0, end - start))
+    }
+
+    private func updateFindMatchHighlights() {
+        guard isViewLoaded, isFindBarOpen, !findMatches.isEmpty else {
+            clearFindMatchHighlights()
+            updateMatchingBracketHighlight()
+            return
+        }
+
+        let visibleRange = visibleSearchHighlightRange()
+        let rawSlice = EditorSearch.matchIndexRange(in: findMatches, intersecting: visibleRange)
+        let maxHighlighted = 500
+        let targetSlice: Range<Int>
+        if rawSlice.count <= maxHighlighted {
+            targetSlice = rawSlice
+        } else if let active = activeFindMatchIndex, rawSlice.contains(active) {
+            let half = maxHighlighted / 2
+            let start = max(rawSlice.lowerBound, min(active - half, rawSlice.upperBound - maxHighlighted))
+            targetSlice = start..<(start + maxHighlighted)
+        } else {
+            targetSlice = rawSlice.lowerBound..<(rawSlice.lowerBound + maxHighlighted)
+        }
+
+        if highlightedFindSlice == targetSlice && highlightedActiveFindMatchIndex == activeFindMatchIndex {
+            return
+        }
+
+        let normalColor = PhasmColors.findMatchHighlight
+        let activeColor = PhasmColors.findActiveMatchHighlight
+
+        if highlightedFindSlice == targetSlice {
+            let docRange = textView.textContentManager.documentRange
+            var didUpdate = false
+            for (idx, color) in [(highlightedActiveFindMatchIndex, normalColor), (activeFindMatchIndex, activeColor)] {
+                guard let idx,
+                      targetSlice.contains(idx),
+                      findMatches.indices.contains(idx),
+                      let tr = textRange(for: findMatches[idx])
+                else { continue }
+                if let clamped = tr.intersection(docRange), !clamped.isEmpty {
+                    textView.textLayoutManager.removeRenderingAttribute(.backgroundColor, for: clamped)
+                }
+                textView.textLayoutManager.addRenderingAttribute(.backgroundColor, value: color, for: tr)
+                didUpdate = true
+            }
+            highlightedActiveFindMatchIndex = activeFindMatchIndex
+            if didUpdate {
+                textView.needsLayout = true
+                textView.needsDisplay = true
+            }
+            return
+        }
+
+        clearFindMatchHighlights()
+
+        var ranges: [NSTextRange] = []
+        ranges.reserveCapacity(targetSlice.count)
+
+        for idx in targetSlice {
+            guard let tr = textRange(for: findMatches[idx]) else { continue }
+            let color = (idx == activeFindMatchIndex) ? activeColor : normalColor
+            textView.textLayoutManager.addRenderingAttribute(.backgroundColor, value: color, for: tr)
+            ranges.append(tr)
+        }
+
+        highlightedFindMatchRanges = ranges
+        highlightedFindSlice = targetSlice
+        highlightedActiveFindMatchIndex = activeFindMatchIndex
+        if !ranges.isEmpty {
+            textView.needsLayout = true
+            textView.needsDisplay = true
+        }
+    }
+
+    private func clearFindMatchHighlights() {
+        highlightedFindSlice = nil
+        highlightedActiveFindMatchIndex = nil
+        guard !highlightedFindMatchRanges.isEmpty else { return }
+        let docRange = textView.textContentManager.documentRange
+        for textRange in highlightedFindMatchRanges {
+            if let clamped = textRange.intersection(docRange), !clamped.isEmpty {
+                textView.textLayoutManager.removeRenderingAttribute(.backgroundColor, for: clamped)
+            }
+        }
+        highlightedFindMatchRanges.removeAll()
+        textView.needsLayout = true
+        textView.needsDisplay = true
+    }
+
+    private func textRange(for range: NSRange) -> NSTextRange? {
+        guard range.location != NSNotFound else { return nil }
+        let docStart = textView.textContentManager.documentRange.location
+        guard let start = textView.textContentManager.location(docStart, offsetBy: range.location),
+              let end = textView.textContentManager.location(start, offsetBy: range.length)
+        else { return nil }
+        return NSTextRange(location: start, end: end)
     }
 
     private func updateMatchingBracketHighlight() {
         clearMatchingBracketHighlight()
 
         guard isViewLoaded,
+              !isFindBarOpen,
               byteCount <= largeFileThresholdBytes,
               textView.textLayoutManager.textSelections.count <= 1 else {
             return
@@ -1424,12 +2050,24 @@ final class EditorDocumentViewController: NSViewController {
 
 extension EditorDocumentViewController: @preconcurrency STTextViewDelegate {
     func textViewDidChangeText(_ notification: Notification) {
-        updateMatchingBracketHighlight()
+        if isFindBarOpen {
+            let anchor = textView.selectedRange().location
+            performFindSearch(
+                anchorOffset: anchor == NSNotFound ? 0 : anchor,
+                selectActiveMatch: false,
+                debounceNanoseconds: 60_000_000
+            )
+        } else {
+            updateMatchingBracketHighlight()
+        }
         guard !isProgrammaticEdit else { return }
         onMarkDirty?(true)
     }
 
     func textViewDidChangeSelection(_ notification: Notification) {
+        if !isAdjustingVerticalCursors {
+            preferredVerticalCursorColumn = nil
+        }
         updateCursorPosition()
         updateMatchingBracketHighlight()
     }
@@ -1440,8 +2078,12 @@ private final class PhasmTextView: STTextView {
     var onHandleTypedCharacter: ((String) -> EditorEdit?)?
     var onHandleBackspace: (() -> EditorEdit?)?
     var onHandleNewline: (() -> EditorEdit?)?
+    var onHandleEscape: (() -> Bool)?
+    var onTextFinderAction: ((NSTextFinder.Action) -> Void)?
     var onPopulateContextMenu: ((NSMenu) -> Void)?
     private var isRelayingOutViewport = false
+    private var pendingOptionClickEvent: NSEvent?
+    private var optionDidDrag = false
 
     override func layout() {
         super.layout()
@@ -1535,8 +2177,148 @@ private final class PhasmTextView: STTextView {
         }
     }
 
+    override func cancelOperation(_ sender: Any?) {
+        if onHandleEscape?() == true {
+            return
+        }
+        super.cancelOperation(sender)
+    }
+
+    override func moveToBeginningOfLine(_ sender: Any?) {
+        applySmartHome(extending: false)
+    }
+
+    override func moveToLeftEndOfLine(_ sender: Any?) {
+        applySmartHome(extending: false)
+    }
+
+    override func moveToBeginningOfLineAndModifySelection(_ sender: Any?) {
+        applySmartHome(extending: true)
+    }
+
+    override func moveToLeftEndOfLineAndModifySelection(_ sender: Any?) {
+        applySmartHome(extending: true)
+    }
+
+    override func keyDown(with event: NSEvent) {
+        if isSelectable, !hasMarkedText() {
+            let cleanModifiers = event.modifierFlags
+                .intersection(.deviceIndependentFlagsMask)
+                .subtracting([.numericPad, .function, .capsLock])
+
+            if let homeScalar = UnicodeScalar(NSHomeFunctionKey),
+               event.charactersIgnoringModifiers == String(homeScalar) {
+                if cleanModifiers.isEmpty {
+                    moveToBeginningOfLine(nil)
+                    return
+                }
+                if cleanModifiers == .shift {
+                    moveToBeginningOfLineAndModifySelection(nil)
+                    return
+                }
+            }
+
+            if let endScalar = UnicodeScalar(NSEndFunctionKey),
+               event.charactersIgnoringModifiers == String(endScalar) {
+                if cleanModifiers.isEmpty {
+                    moveToEndOfLine(nil)
+                    return
+                }
+                if cleanModifiers == .shift {
+                    moveToEndOfLineAndModifySelection(nil)
+                    return
+                }
+            }
+        }
+
+        super.keyDown(with: event)
+    }
+
+    private func applySmartHome(extending: Bool) {
+        guard isSelectable else { return }
+        let currentSelections = textLayoutManager.textSelections
+        guard !currentSelections.isEmpty else { return }
+
+        let contentText = text ?? ""
+        let docStart = textContentManager.documentRange.location
+        var updatedSelections: [NSTextSelection] = []
+        updatedSelections.reserveCapacity(currentSelections.count)
+        var primaryScrollLocation: NSTextLocation?
+
+        for selection in currentSelections {
+            guard let firstRange = selection.textRanges.first,
+                  let lastRange = selection.textRanges.last
+            else {
+                updatedSelections.append(selection)
+                continue
+            }
+
+            let spanRange = NSTextRange(location: firstRange.location, end: lastRange.endLocation) ?? firstRange
+            let nsSpan = NSRange(spanRange, in: textContentManager)
+            guard nsSpan.location != NSNotFound else {
+                updatedSelections.append(selection)
+                continue
+            }
+
+            let isBackward = nsSpan.length > 0 && selection.affinity == .upstream
+            let anchorOffset = isBackward ? NSMaxRange(nsSpan) : nsSpan.location
+            let activeOffset = (nsSpan.length == 0 || isBackward) ? nsSpan.location : NSMaxRange(nsSpan)
+
+            let targetOffset = EditorMultiCursor.smartLineStartOffset(for: activeOffset, in: contentText)
+            guard let targetLoc = textContentManager.location(docStart, offsetBy: targetOffset) else {
+                updatedSelections.append(selection)
+                continue
+            }
+
+            primaryScrollLocation = targetLoc
+
+            if !extending {
+                updatedSelections.append(NSTextSelection(targetLoc, affinity: .downstream))
+            } else if targetOffset == anchorOffset {
+                updatedSelections.append(NSTextSelection(targetLoc, affinity: .downstream))
+            } else if let anchorLoc = textContentManager.location(docStart, offsetBy: anchorOffset) {
+                if targetOffset < anchorOffset,
+                   let newRange = NSTextRange(location: targetLoc, end: anchorLoc) {
+                    updatedSelections.append(NSTextSelection(range: newRange, affinity: .upstream, granularity: .character))
+                } else if targetOffset > anchorOffset,
+                          let newRange = NSTextRange(location: anchorLoc, end: targetLoc) {
+                    updatedSelections.append(NSTextSelection(range: newRange, affinity: .downstream, granularity: .character))
+                } else {
+                    updatedSelections.append(NSTextSelection(targetLoc, affinity: .downstream))
+                }
+            } else {
+                updatedSelections.append(selection)
+            }
+        }
+
+        textLayoutManager.textSelections = updatedSelections
+        if let primaryScrollLocation {
+            scrollRangeToVisible(NSTextRange(location: primaryScrollLocation))
+        }
+        needsLayout = true
+        needsDisplay = true
+    }
+
+    override func performTextFinderAction(_ sender: Any?) {
+        if let menuItem = sender as? NSMenuItem,
+           let action = NSTextFinder.Action(rawValue: menuItem.tag),
+           let onTextFinderAction {
+            onTextFinderAction(action)
+            return
+        }
+        super.performTextFinderAction(sender)
+    }
+
     override func mouseDown(with event: NSEvent) {
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        if event.type == .leftMouseDown,
+           event.clickCount == 1,
+           flags == [.option] {
+            pendingOptionClickEvent = event
+            optionDidDrag = false
+            return
+        }
+
         if event.type == .leftMouseDown,
            event.clickCount == 1,
            flags == [.command] || flags == [.option, .shift],
@@ -1556,6 +2338,70 @@ private final class PhasmTextView: STTextView {
         }
 
         super.mouseDown(with: event)
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        if let pending = pendingOptionClickEvent {
+            if !optionDidDrag {
+                optionDidDrag = true
+                super.mouseDown(with: pending)
+            }
+            super.mouseDragged(with: event)
+            return
+        }
+        super.mouseDragged(with: event)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        if let pending = pendingOptionClickEvent {
+            pendingOptionClickEvent = nil
+            if optionDidDrag {
+                optionDidDrag = false
+                super.mouseUp(with: event)
+            } else {
+                if window?.firstResponder !== self {
+                    window?.makeFirstResponder(self)
+                }
+                let localPoint = convert(pending.locationInWindow, from: nil)
+                let contentPoint = NSPoint(x: localPoint.x - (gutterView?.frame.width ?? 0), y: localPoint.y)
+                toggleInsertionPoint(at: contentPoint)
+            }
+            return
+        }
+        super.mouseUp(with: event)
+    }
+
+    private func toggleInsertionPoint(at point: NSPoint) {
+        guard isSelectable,
+              let location = textLayoutManager.textSelectionNavigation.textSelections(
+                  interactingAt: point,
+                  inContainerAt: textLayoutManager.documentRange.location,
+                  anchors: [],
+                  modifiers: [],
+                  selecting: false,
+                  bounds: textLayoutManager.usageBoundsForTextContainer
+              ).first?.textRanges.first?.location
+        else { return }
+
+        var selections = textLayoutManager.textSelections
+        if let existingIndex = selections.firstIndex(where: { sel in
+            sel.textRanges.count == 1
+                && sel.textRanges[0].isEmpty
+                && sel.textRanges[0].location.compare(location) == .orderedSame
+        }) {
+            if selections.count > 1 {
+                selections.remove(at: existingIndex)
+                textLayoutManager.textSelections = selections
+                needsLayout = true
+                needsDisplay = true
+            }
+            return
+        }
+
+        selections.append(NSTextSelection(location, affinity: .downstream))
+        textLayoutManager.textSelections = selections
+        needsLayout = true
+        needsDisplay = true
     }
 }
 
@@ -1706,7 +2552,13 @@ extension EditorLanguageButton: PhasmThemeRefreshable {
 
 @MainActor
 private final class EditorCursorPillView: NSView {
+    var onClick: (() -> Void)?
+
     private let label = NSTextField(labelWithString: "Ln 1, Col 1 · UTF-8")
+    private var isHovered = false
+    private var hoverTrackingArea: NSTrackingArea?
+
+    override var mouseDownCanMoveWindow: Bool { false }
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -1714,6 +2566,7 @@ private final class EditorCursorPillView: NSView {
         layer?.cornerRadius = PhasmRadius.s
         layer?.borderWidth = 1
         translatesAutoresizingMaskIntoConstraints = false
+        toolTip = "Go to Line (⌘L)"
 
         label.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
         label.textColor = PhasmColors.textSecondary
@@ -1735,21 +2588,53 @@ private final class EditorCursorPillView: NSView {
         fatalError("init(coder:) has not been implemented")
     }
 
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let hoverTrackingArea {
+            removeTrackingArea(hoverTrackingArea)
+        }
+        let area = NSTrackingArea(
+            rect: bounds,
+            options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        hoverTrackingArea = area
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        isHovered = true
+        applyAppearance()
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        isHovered = false
+        applyAppearance()
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        onClick?()
+    }
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         applyAppearance()
     }
 
-    func update(line: Int, column: Int) {
-        label.stringValue = "Ln \(line), Col \(column) · UTF-8"
+    func update(line: Int, column: Int, cursorCount: Int = 1) {
+        if cursorCount > 1 {
+            label.stringValue = "Ln \(line), Col \(column) (\(cursorCount) cursors) · UTF-8"
+        } else {
+            label.stringValue = "Ln \(line), Col \(column) · UTF-8"
+        }
     }
 
     private func applyAppearance() {
-        layer?.backgroundColor = PhasmColors.elevatedSurface.resolvedCGColor(in: self)
-        layer?.borderColor = PhasmColors.panelBorder.resolvedCGColor(in: self)
-        label.textColor = PhasmColors.textSecondary
+        let bg: NSColor = isHovered ? PhasmColors.pillHover : PhasmColors.elevatedSurface
+        layer?.backgroundColor = bg.resolvedCGColor(in: self)
+        layer?.borderColor = (isHovered ? PhasmColors.focusBorder : PhasmColors.panelBorder).resolvedCGColor(in: self)
+        label.textColor = isHovered ? PhasmColors.textPrimary : PhasmColors.textSecondary
     }
 }
 

@@ -1223,6 +1223,54 @@ final class PhasmAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidat
         activeWindowController?.moveLinesInActiveEditor(.down)
     }
 
+    @objc private func showEditorFind(_ sender: Any?) {
+        if let wc = activeWindowController, wc.canEditActiveDocument {
+            wc.showFindBarInActiveEditor(replace: false)
+        } else {
+            NSApp.sendAction(#selector(NSResponder.performTextFinderAction(_:)), to: nil, from: sender)
+        }
+    }
+
+    @objc private func showEditorFindAndReplace(_ sender: Any?) {
+        if let wc = activeWindowController, wc.canEditActiveDocument {
+            wc.showFindBarInActiveEditor(replace: true)
+        } else {
+            NSApp.sendAction(#selector(NSResponder.performTextFinderAction(_:)), to: nil, from: sender)
+        }
+    }
+
+    @objc private func findNextInEditor(_ sender: Any?) {
+        if let wc = activeWindowController, wc.canEditActiveDocument {
+            wc.findNextInActiveEditor()
+        } else {
+            NSApp.sendAction(#selector(NSResponder.performTextFinderAction(_:)), to: nil, from: sender)
+        }
+    }
+
+    @objc private func findPreviousInEditor(_ sender: Any?) {
+        if let wc = activeWindowController, wc.canEditActiveDocument {
+            wc.findPreviousInActiveEditor()
+        } else {
+            NSApp.sendAction(#selector(NSResponder.performTextFinderAction(_:)), to: nil, from: sender)
+        }
+    }
+
+    @objc private func showGoToLine(_ sender: Any?) {
+        activeWindowController?.showGoToLineInActiveEditor()
+    }
+
+    @objc private func addNextOccurrence(_ sender: Any?) {
+        activeWindowController?.addNextOccurrenceInActiveEditor()
+    }
+
+    @objc private func addCursorAbove(_ sender: Any?) {
+        activeWindowController?.addCursorVerticallyInActiveEditor(.up)
+    }
+
+    @objc private func addCursorBelow(_ sender: Any?) {
+        activeWindowController?.addCursorVerticallyInActiveEditor(.down)
+    }
+
     @objc private func saveActiveFile(_ sender: Any?) {
         activeWindowController?.saveActiveFile()
     }
@@ -1720,26 +1768,26 @@ final class PhasmAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidat
         editMenu.addItem(.separator())
         let findItem = editMenu.addItem(
             withTitle: "Find...",
-            action: #selector(NSResponder.performTextFinderAction(_:)),
+            action: #selector(showEditorFind(_:)),
             keyEquivalent: "f"
         )
         findItem.tag = NSTextFinder.Action.showFindInterface.rawValue
         let replaceItem = editMenu.addItem(
             withTitle: "Find and Replace...",
-            action: #selector(NSResponder.performTextFinderAction(_:)),
+            action: #selector(showEditorFindAndReplace(_:)),
             keyEquivalent: "f"
         )
         replaceItem.keyEquivalentModifierMask = [.command, .option]
         replaceItem.tag = NSTextFinder.Action.showReplaceInterface.rawValue
         let findNextItem = editMenu.addItem(
             withTitle: "Find Next",
-            action: #selector(NSResponder.performTextFinderAction(_:)),
+            action: #selector(findNextInEditor(_:)),
             keyEquivalent: "g"
         )
         findNextItem.tag = NSTextFinder.Action.nextMatch.rawValue
         let findPrevItem = editMenu.addItem(
             withTitle: "Find Previous",
-            action: #selector(NSResponder.performTextFinderAction(_:)),
+            action: #selector(findPreviousInEditor(_:)),
             keyEquivalent: "g"
         )
         findPrevItem.keyEquivalentModifierMask = [.command, .shift]
@@ -1750,6 +1798,12 @@ final class PhasmAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidat
             keyEquivalent: "f"
         )
         findInFilesItem.keyEquivalentModifierMask = [.command, .shift]
+        let goToLineItem = editMenu.addItem(
+            withTitle: "Go to Line...",
+            action: #selector(showGoToLine(_:)),
+            keyEquivalent: "l"
+        )
+        goToLineItem.keyEquivalentModifierMask = [.command]
         editMenu.addItem(.separator())
         let sendSelectionItem = editMenu.addItem(
             withTitle: "Send Selection to Agent",
@@ -1784,6 +1838,25 @@ final class PhasmAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidat
             keyEquivalent: downArrowKey
         )
         moveLineDownItem.keyEquivalentModifierMask = [.option]
+        editMenu.addItem(.separator())
+        let addNextOccurrenceItem = editMenu.addItem(
+            withTitle: "Add Next Occurrence",
+            action: #selector(addNextOccurrence(_:)),
+            keyEquivalent: "d"
+        )
+        addNextOccurrenceItem.keyEquivalentModifierMask = [.command]
+        let addCursorAboveItem = editMenu.addItem(
+            withTitle: "Add Cursor Above",
+            action: #selector(addCursorAbove(_:)),
+            keyEquivalent: upArrowKey
+        )
+        addCursorAboveItem.keyEquivalentModifierMask = [.option, .command]
+        let addCursorBelowItem = editMenu.addItem(
+            withTitle: "Add Cursor Below",
+            action: #selector(addCursorBelow(_:)),
+            keyEquivalent: downArrowKey
+        )
+        addCursorBelowItem.keyEquivalentModifierMask = [.option, .command]
         editMenuItem.submenu = editMenu
         mainMenu.addItem(editMenuItem)
 
@@ -1923,9 +1996,28 @@ final class PhasmAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidat
             menuItem.state = (enabled && activeWindowController?.isMarkdownPreviewActive == true) ? .on : .off
             return enabled
         }
+        if menuItem.action == #selector(showEditorFind(_:))
+            || menuItem.action == #selector(showEditorFindAndReplace(_:))
+            || menuItem.action == #selector(findNextInEditor(_:))
+            || menuItem.action == #selector(findPreviousInEditor(_:)) {
+            if activeWindowController?.canEditActiveDocument == true {
+                return true
+            }
+            return NSApp.target(
+                forAction: #selector(NSResponder.performTextFinderAction(_:)),
+                to: nil,
+                from: menuItem
+            ) != nil
+        }
+        if menuItem.action == #selector(addNextOccurrence(_:)) {
+            return activeWindowController?.isEditorFirstResponder ?? false
+        }
         if menuItem.action == #selector(toggleLineComment(_:))
             || menuItem.action == #selector(moveLinesUp(_:))
-            || menuItem.action == #selector(moveLinesDown(_:)) {
+            || menuItem.action == #selector(moveLinesDown(_:))
+            || menuItem.action == #selector(showGoToLine(_:))
+            || menuItem.action == #selector(addCursorAbove(_:))
+            || menuItem.action == #selector(addCursorBelow(_:)) {
             return activeWindowController?.canEditActiveDocument ?? false
         }
         if menuItem.action == #selector(nextDiffChange(_:))
@@ -3352,6 +3444,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         canFormatActiveDocument
     }
 
+    var isEditorFirstResponder: Bool {
+        guard let workspace = appState.activeWorkspace else { return false }
+        return !mainAreaController.isTerminalFirstResponder && mainAreaController.isEditorFirstResponder(in: workspace)
+    }
+
     var canToggleMarkdownPreview: Bool {
         guard let workspace = appState.activeWorkspace else { return false }
         return !mainAreaController.isTerminalFirstResponder
@@ -3502,6 +3599,36 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     func moveLinesInActiveEditor(_ direction: LineMoveDirection) {
         guard let workspace = appState.activeWorkspace, !mainAreaController.isTerminalFirstResponder else { return }
         mainAreaController.moveLines(direction, in: workspace)
+    }
+
+    func showFindBarInActiveEditor(replace: Bool) {
+        guard let workspace = appState.activeWorkspace, !mainAreaController.isTerminalFirstResponder else { return }
+        mainAreaController.showFindBar(replace: replace, in: workspace)
+    }
+
+    func findNextInActiveEditor() {
+        guard let workspace = appState.activeWorkspace, !mainAreaController.isTerminalFirstResponder else { return }
+        mainAreaController.findNextMatch(in: workspace)
+    }
+
+    func findPreviousInActiveEditor() {
+        guard let workspace = appState.activeWorkspace, !mainAreaController.isTerminalFirstResponder else { return }
+        mainAreaController.findPreviousMatch(in: workspace)
+    }
+
+    func showGoToLineInActiveEditor() {
+        guard let workspace = appState.activeWorkspace, !mainAreaController.isTerminalFirstResponder else { return }
+        mainAreaController.showGoToLineBar(in: workspace)
+    }
+
+    func addNextOccurrenceInActiveEditor() {
+        guard let workspace = appState.activeWorkspace, !mainAreaController.isTerminalFirstResponder else { return }
+        mainAreaController.addNextOccurrence(in: workspace)
+    }
+
+    func addCursorVerticallyInActiveEditor(_ direction: LineMoveDirection) {
+        guard let workspace = appState.activeWorkspace, !mainAreaController.isTerminalFirstResponder else { return }
+        mainAreaController.addCursorVertically(direction, in: workspace)
     }
 
     func formatActiveDocument() {

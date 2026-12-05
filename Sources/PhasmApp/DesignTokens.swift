@@ -220,6 +220,20 @@ enum PhasmColors {
         )
     }
 
+    static var findMatchHighlight: NSColor {
+        dynamic(
+            dark: NSColor(srgbRed: 0.9843, green: 0.7490, blue: 0.1412, alpha: 0.22),
+            light: NSColor(srgbRed: 0.9451, green: 0.6745, blue: 0.0588, alpha: 0.26)
+        )
+    }
+
+    static var findActiveMatchHighlight: NSColor {
+        dynamic(
+            dark: NSColor(srgbRed: 0.9843, green: 0.5725, blue: 0.0863, alpha: 0.50),
+            light: NSColor(srgbRed: 0.9451, green: 0.5333, blue: 0.0471, alpha: 0.48)
+        )
+    }
+
     static var textPrimary: NSColor {
         if let hex = activePalette?.foreground, let color = NSColor.phasmHex(hex) {
             return color

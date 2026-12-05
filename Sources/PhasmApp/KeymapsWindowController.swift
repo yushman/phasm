@@ -56,12 +56,17 @@ final class KeymapsWindowController: NSWindowController, NSWindowDelegate, NSTex
                 ShortcutItem(action: "Find Next", keys: ["⌘G"]),
                 ShortcutItem(action: "Find Previous", keys: ["⌘⇧G"]),
                 ShortcutItem(action: "Find in Files", keys: ["⌘⇧F"], keywords: "ripgrep search project"),
+                ShortcutItem(action: "Go to Line", keys: ["⌘L"], keywords: "jump line column"),
                 ShortcutItem(action: "Toggle Comment", keys: ["⌘/"], keywords: "line comment"),
                 ShortcutItem(action: "Move Line Up", keys: ["⌥↑"]),
                 ShortcutItem(action: "Move Line Down", keys: ["⌥↓"]),
                 ShortcutItem(action: "Format Document", keys: ["⌥⇧F"], keywords: "prettier swiftformat"),
                 ShortcutItem(action: "Send Selection to Agent", keys: ["⌘⇧L"], keywords: "terminal context"),
-                ShortcutItem(action: "Add Cursor (Multi-cursor)", keys: ["⌘Click", "⌥⇧Click"]),
+                ShortcutItem(action: "Add Next Occurrence", keys: ["⌘D"], keywords: "multi-cursor select next"),
+                ShortcutItem(action: "Add Cursor Above", keys: ["⌥⌘↑"], keywords: "multi-cursor"),
+                ShortcutItem(action: "Add Cursor Below", keys: ["⌥⌘↓"], keywords: "multi-cursor"),
+                ShortcutItem(action: "Add Cursor (Multi-cursor)", keys: ["⌥Click", "⌘Click", "⌥⇧Click"]),
+                ShortcutItem(action: "Collapse Multiple Cursors", keys: ["Esc"], keywords: "multi-cursor single"),
             ]
         ),
         ShortcutCategory(

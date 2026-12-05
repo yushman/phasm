@@ -59,12 +59,16 @@ In **Search Everywhere**, press `Tab` or `⌘1`–`⌘3` to switch between **All
 | Find and Replace | `⌘⌥F` |
 | Find Next | `⌘G` |
 | Find Previous | `⌘⇧G` |
+| Go to Line | `⌘L` |
 | Toggle Comment | `⌘/` |
 | Move Line Up | `⌥↑` |
 | Move Line Down | `⌥↓` |
 | Format Document | `⌥⇧F` |
 | Toggle Markdown Preview | `⌘⇧V` |
-| Add Cursor (Multi-cursor) | `⌘Click` or `⌥⇧Click` |
+| Add Next Occurrence | `⌘D` |
+| Add Cursor Above / Below | `⌥⌘↑` / `⌥⌘↓` |
+| Add Cursor (Multi-cursor) | `⌥Click`, `⌘Click`, or `⌥⇧Click` |
+| Collapse Multiple Cursors | `Esc` |
 
 ## Project Files Tree
 
