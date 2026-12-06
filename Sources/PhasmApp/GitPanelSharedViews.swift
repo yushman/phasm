@@ -292,6 +292,8 @@ final class GitPanelSectionHeaderCellView: NSTableCellView, PhasmThemeRefreshabl
 
 @MainActor
 final class GitPanelInputContainerView: NSView, PhasmThemeRefreshable {
+    var onClickBackground: (() -> Void)?
+
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
@@ -304,6 +306,14 @@ final class GitPanelInputContainerView: NSView, PhasmThemeRefreshable {
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        if let onClickBackground {
+            onClickBackground()
+        } else {
+            super.mouseDown(with: event)
+        }
     }
 
     override func viewDidChangeEffectiveAppearance() {

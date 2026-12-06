@@ -148,6 +148,36 @@ struct EditorSearchAndMultiCursorTests {
         #expect(allRegex?.edit.applying(to: text) == "[1] [2] [3]")
     }
 
+    @Test("EditorSearch replaceMatch and replaceAll support regex lookbehind and lookahead assertions")
+    func regexLookaroundReplace() {
+        let text = "id=10, count=20, id=30"
+        let pattern = "(?<=id=)\\d+(?=,|$)"
+        let options = EditorSearchOptions(isRegex: true)
+
+        let found = EditorSearch.findMatches(query: pattern, in: text, options: options)
+        #expect(found.regexError == nil)
+        #expect(found.matches.count == 2)
+
+        let single = EditorSearch.replaceMatch(
+            at: found.matches[0],
+            with: "99",
+            in: text,
+            query: pattern,
+            options: options
+        )
+        #expect(single != nil)
+        #expect(single?.applying(to: text) == "id=99, count=20, id=30")
+
+        let all = EditorSearch.replaceAll(
+            query: pattern,
+            with: "<$0>",
+            in: text,
+            options: options
+        )
+        #expect(all?.count == 2)
+        #expect(all?.edit.applying(to: text) == "id=<10>, count=20, id=<30>")
+    }
+
     @Test("EditorSearch parseGoToLine and utf16Location handle bounds and formats")
     func goToLineParsingAndLocation() {
         #expect(EditorSearch.parseGoToLine("42") == GoToLineTarget(line: 42, column: 1))

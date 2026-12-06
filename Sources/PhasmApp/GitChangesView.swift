@@ -31,10 +31,19 @@ final class GitChangesView: NSView, PhasmThemeRefreshable {
     private let tableView = GitChangesListTableView()
     private let contextMenu = NSMenu()
 
+    private static let commitInputMinHeight: CGFloat = 26
+    private static let commitInputMaxHeight: CGFloat = 96
+    private static let commitInputFont = NSFont.systemFont(ofSize: 12)
+
     private let commitDivider = PhasmHairlineView()
     private let commitFieldContainer = GitPanelInputContainerView()
-    private let commitField = NSTextField()
+    private let commitScrollView = NSScrollView()
+    private let commitTextView = CommitMessageTextView()
+    private let commitPlaceholderLabel = NSTextField(labelWithString: "Commit message (Cmd+K)")
     private let commitSplitButton = GitPanelSplitCommitButton()
+    private var commitFieldContainerHeightConstraint: NSLayoutConstraint?
+    private var lastCommitInputWidth: CGFloat = 0
+    private var pendingCommitHeightUpdate = false
 
     private var activeWorkspaceRootURL: URL?
     private var lastRepoRootURL: URL?
@@ -106,6 +115,25 @@ final class GitChangesView: NSView, PhasmThemeRefreshable {
         rebuildRowsAndReload()
     }
 
+    override func layout() {
+        super.layout()
+        let currentWidth = commitScrollView.contentSize.width
+        if currentWidth > 0, abs(currentWidth - lastCommitInputWidth) > 0.5 {
+            lastCommitInputWidth = currentWidth
+            scheduleCommitInputHeightUpdate()
+        }
+    }
+
+    private func scheduleCommitInputHeightUpdate() {
+        guard !pendingCommitHeightUpdate else { return }
+        pendingCommitHeightUpdate = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.pendingCommitHeightUpdate = false
+            self.updateCommitInputHeight()
+        }
+    }
+
     func focusFilter() {
         callbacks.onFocusGitSection?()
         searchBar.focus()
@@ -113,7 +141,7 @@ final class GitChangesView: NSView, PhasmThemeRefreshable {
 
     func focusCommitInput() {
         callbacks.onFocusGitSection?()
-        window?.makeFirstResponder(commitField)
+        window?.makeFirstResponder(commitTextView)
     }
 
     func submitCommitFromShortcut() {
@@ -121,7 +149,7 @@ final class GitChangesView: NSView, PhasmThemeRefreshable {
             NSSound.beep()
             return
         }
-        let message = commitField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        let message = commitTextView.string.trimmingCharacters(in: .whitespacesAndNewlines)
         if message.isEmpty {
             focusCommitInput()
             return
@@ -131,7 +159,7 @@ final class GitChangesView: NSView, PhasmThemeRefreshable {
 
     func amendCommitFromMenu() {
         let hasStaged = !(currentGitStatus?.stagedEntries.isEmpty ?? true)
-        let message = commitField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        let message = commitTextView.string.trimmingCharacters(in: .whitespacesAndNewlines)
         if hasStaged || !message.isEmpty {
             callbacks.onCommit?(message, true)
         } else {
@@ -140,7 +168,11 @@ final class GitChangesView: NSView, PhasmThemeRefreshable {
     }
 
     func clearCommitMessage() {
-        commitField.stringValue = ""
+        commitTextView.string = ""
+        commitScrollView.contentView.scroll(to: .zero)
+        commitScrollView.reflectScrolledClipView(commitScrollView.contentView)
+        updateCommitPlaceholderVisibility()
+        updateCommitInputHeight()
         updateCommitControls()
     }
 
@@ -161,7 +193,7 @@ final class GitChangesView: NSView, PhasmThemeRefreshable {
         }
         if modifiers == .command,
            (event.keyCode == 36 || event.keyCode == 76),
-           (firstResponderView === commitField || firstResponderView.isDescendant(of: commitField)) {
+           (firstResponderView === commitTextView || firstResponderView.isDescendant(of: commitFieldContainer)) {
             commitPrimaryTapped()
             return true
         }
@@ -173,7 +205,13 @@ final class GitChangesView: NSView, PhasmThemeRefreshable {
         viewModeButton.refreshTheme()
         commitDivider.refreshTheme()
         commitFieldContainer.refreshTheme()
-        commitField.textColor = PhasmColors.textPrimary
+        commitTextView.textColor = PhasmColors.textPrimary
+        commitTextView.insertionPointColor = PhasmColors.textPrimary
+        commitTextView.typingAttributes = [
+            .font: Self.commitInputFont,
+            .foregroundColor: PhasmColors.textPrimary,
+        ]
+        commitPlaceholderLabel.textColor = PhasmColors.textTertiary
         commitSplitButton.refreshTheme()
         refreshPhasmThemeHierarchy(in: tableView)
     }
@@ -228,18 +266,58 @@ final class GitChangesView: NSView, PhasmThemeRefreshable {
         scrollView.translatesAutoresizingMaskIntoConstraints = false
         scrollView.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
-        commitField.placeholderString = "Commit message (Cmd+K)"
-        commitField.font = .systemFont(ofSize: 12)
-        commitField.textColor = PhasmColors.textPrimary
-        commitField.focusRingType = .none
-        commitField.isBezeled = false
-        commitField.drawsBackground = false
-        commitField.usesSingleLineMode = true
-        commitField.delegate = self
-        commitField.translatesAutoresizingMaskIntoConstraints = false
-        commitField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        commitPlaceholderLabel.font = Self.commitInputFont
+        commitPlaceholderLabel.textColor = PhasmColors.textTertiary
+        commitPlaceholderLabel.lineBreakMode = .byTruncatingTail
+        commitPlaceholderLabel.usesSingleLineMode = true
+        commitPlaceholderLabel.translatesAutoresizingMaskIntoConstraints = false
+        commitPlaceholderLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
-        commitFieldContainer.addSubview(commitField)
+        commitTextView.isEditable = true
+        commitTextView.isSelectable = true
+        commitTextView.isFieldEditor = false
+        commitTextView.isRichText = false
+        commitTextView.importsGraphics = false
+        commitTextView.allowsUndo = true
+        commitTextView.drawsBackground = false
+        commitTextView.isAutomaticQuoteSubstitutionEnabled = false
+        commitTextView.isAutomaticDashSubstitutionEnabled = false
+        commitTextView.isAutomaticTextReplacementEnabled = false
+        commitTextView.font = Self.commitInputFont
+        commitTextView.textColor = PhasmColors.textPrimary
+        commitTextView.insertionPointColor = PhasmColors.textPrimary
+        commitTextView.typingAttributes = [
+            .font: Self.commitInputFont,
+            .foregroundColor: PhasmColors.textPrimary,
+        ]
+        commitTextView.textContainerInset = NSSize(width: PhasmSpacing.s - 1, height: 4)
+        commitTextView.textContainer?.lineFragmentPadding = 0
+        commitTextView.textContainer?.widthTracksTextView = true
+        commitTextView.textContainer?.heightTracksTextView = false
+        commitTextView.isHorizontallyResizable = false
+        commitTextView.isVerticallyResizable = true
+        commitTextView.minSize = NSSize(width: 0, height: 0)
+        commitTextView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+        commitTextView.autoresizingMask = [.width]
+        commitTextView.delegate = self
+        commitTextView.onSubmitShortcut = { [weak self] in
+            self?.commitPrimaryTapped()
+        }
+
+        commitScrollView.documentView = commitTextView
+        commitScrollView.hasVerticalScroller = true
+        commitScrollView.hasHorizontalScroller = false
+        commitScrollView.autohidesScrollers = true
+        commitScrollView.borderType = .noBorder
+        commitScrollView.drawsBackground = false
+        commitScrollView.translatesAutoresizingMaskIntoConstraints = false
+        commitScrollView.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        commitFieldContainer.onClickBackground = { [weak self] in
+            self?.focusCommitInput()
+        }
+        commitFieldContainer.addSubview(commitPlaceholderLabel)
+        commitFieldContainer.addSubview(commitScrollView)
 
         commitSplitButton.onPrimaryClick = { [weak self] in
             self?.commitPrimaryTapped()
@@ -255,6 +333,9 @@ final class GitChangesView: NSView, PhasmThemeRefreshable {
         addSubview(commitDivider)
         addSubview(commitFieldContainer)
         addSubview(commitSplitButton)
+
+        let containerHeightConstraint = commitFieldContainer.heightAnchor.constraint(equalToConstant: Self.commitInputMinHeight)
+        commitFieldContainerHeightConstraint = containerHeightConstraint
 
         NSLayoutConstraint.activate([
             filterRowView.topAnchor.constraint(equalTo: topAnchor, constant: SidebarSearchBarView.topInset),
@@ -284,13 +365,18 @@ final class GitChangesView: NSView, PhasmThemeRefreshable {
             commitFieldContainer.leadingAnchor.constraint(equalTo: leadingAnchor, constant: PhasmSpacing.sm),
             commitFieldContainer.trailingAnchor.constraint(equalTo: commitSplitButton.leadingAnchor, constant: -6),
             commitFieldContainer.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -6),
-            commitFieldContainer.heightAnchor.constraint(equalToConstant: 26),
+            containerHeightConstraint,
 
-            commitField.leadingAnchor.constraint(equalTo: commitFieldContainer.leadingAnchor, constant: PhasmSpacing.s),
-            commitField.trailingAnchor.constraint(equalTo: commitFieldContainer.trailingAnchor, constant: -PhasmSpacing.s),
-            commitField.centerYAnchor.constraint(equalTo: commitFieldContainer.centerYAnchor),
+            commitPlaceholderLabel.leadingAnchor.constraint(equalTo: commitFieldContainer.leadingAnchor, constant: PhasmSpacing.s),
+            commitPlaceholderLabel.trailingAnchor.constraint(equalTo: commitFieldContainer.trailingAnchor, constant: -PhasmSpacing.s),
+            commitPlaceholderLabel.topAnchor.constraint(equalTo: commitFieldContainer.topAnchor, constant: 5),
 
-            commitSplitButton.centerYAnchor.constraint(equalTo: commitFieldContainer.centerYAnchor),
+            commitScrollView.topAnchor.constraint(equalTo: commitFieldContainer.topAnchor, constant: 1),
+            commitScrollView.bottomAnchor.constraint(equalTo: commitFieldContainer.bottomAnchor, constant: -1),
+            commitScrollView.leadingAnchor.constraint(equalTo: commitFieldContainer.leadingAnchor, constant: 1),
+            commitScrollView.trailingAnchor.constraint(equalTo: commitFieldContainer.trailingAnchor, constant: -1),
+
+            commitSplitButton.bottomAnchor.constraint(equalTo: commitFieldContainer.bottomAnchor),
             commitSplitButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -PhasmSpacing.sm),
             commitSplitButton.heightAnchor.constraint(equalToConstant: 26),
         ])
@@ -634,16 +720,45 @@ final class GitChangesView: NSView, PhasmThemeRefreshable {
         }
     }
 
+    private func updateCommitPlaceholderVisibility() {
+        commitPlaceholderLabel.isHidden = !commitTextView.string.isEmpty
+    }
+
+    private func updateCommitInputHeight() {
+        guard let heightConstraint = commitFieldContainerHeightConstraint,
+              let layoutManager = commitTextView.layoutManager,
+              let textContainer = commitTextView.textContainer else { return }
+
+        let availableWidth = commitScrollView.contentSize.width
+        if availableWidth > 0 {
+            let targetContainerWidth = max(1, availableWidth - commitTextView.textContainerInset.width * 2)
+            if abs(textContainer.containerSize.width - targetContainerWidth) > 0.5 {
+                textContainer.containerSize = NSSize(width: targetContainerWidth, height: .greatestFiniteMagnitude)
+            }
+            if abs(commitTextView.frame.width - availableWidth) > 0.5 {
+                commitTextView.setFrameSize(NSSize(width: availableWidth, height: commitTextView.frame.height))
+            }
+        }
+
+        layoutManager.ensureLayout(for: textContainer)
+        let usedRect = layoutManager.usedRect(for: textContainer)
+        let contentHeight = ceil(usedRect.height + commitTextView.textContainerInset.height * 2) + 2
+        let clampedHeight = min(max(contentHeight, Self.commitInputMinHeight), Self.commitInputMaxHeight)
+        if abs(heightConstraint.constant - clampedHeight) > 0.5 {
+            heightConstraint.constant = clampedHeight
+        }
+    }
+
     private func updateCommitControls() {
         let hasStaged = !(currentGitStatus?.stagedEntries.isEmpty ?? true)
-        let hasMessage = !commitField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let hasMessage = !commitTextView.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         commitSplitButton.isPrimaryEnabled = hasStaged && hasMessage
     }
 
     private func commitPrimaryTapped() {
         callbacks.onFocusGitSection?()
         guard let gitStatus = currentGitStatus, !gitStatus.stagedEntries.isEmpty else { return }
-        let message = commitField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        let message = commitTextView.string.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !message.isEmpty else { return }
         callbacks.onCommit?(message, false)
     }
@@ -654,7 +769,7 @@ final class GitChangesView: NSView, PhasmThemeRefreshable {
         menu.autoenablesItems = false
 
         let hasStaged = !(currentGitStatus?.stagedEntries.isEmpty ?? true)
-        let trimmedMessage = commitField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedMessage = commitTextView.string.trimmingCharacters(in: .whitespacesAndNewlines)
         let hasMessage = !trimmedMessage.isEmpty
 
         let commitItem = NSMenuItem(title: "Commit", action: #selector(commitMenuCommitTapped), keyEquivalent: "")
@@ -687,7 +802,7 @@ final class GitChangesView: NSView, PhasmThemeRefreshable {
     @objc private func commitMenuAmendTapped() {
         callbacks.onFocusGitSection?()
         let hasStaged = !(currentGitStatus?.stagedEntries.isEmpty ?? true)
-        let message = commitField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        let message = commitTextView.string.trimmingCharacters(in: .whitespacesAndNewlines)
         guard hasStaged || !message.isEmpty else { return }
         callbacks.onCommit?(message, true)
     }
@@ -695,7 +810,7 @@ final class GitChangesView: NSView, PhasmThemeRefreshable {
     @objc private func commitMenuCommitAndPushTapped() {
         callbacks.onFocusGitSection?()
         guard let gitStatus = currentGitStatus, !gitStatus.stagedEntries.isEmpty, !isRemoteBusy else { return }
-        let message = commitField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        let message = commitTextView.string.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !message.isEmpty else { return }
         callbacks.onCommitAndPush?(message)
     }
@@ -809,9 +924,11 @@ final class GitChangesView: NSView, PhasmThemeRefreshable {
     }
 }
 
-extension GitChangesView: NSTextFieldDelegate {
-    func controlTextDidChange(_ obj: Notification) {
-        guard let field = obj.object as? NSTextField, field === commitField else { return }
+extension GitChangesView: NSTextViewDelegate {
+    func textDidChange(_ notification: Notification) {
+        guard let textView = notification.object as? NSTextView, textView === commitTextView else { return }
+        updateCommitPlaceholderVisibility()
+        updateCommitInputHeight()
         updateCommitControls()
     }
 }
@@ -2035,5 +2152,27 @@ private final class GitChangesStashCellView: NSView, PhasmThemeRefreshable {
 
     @objc private func popTapped() {
         onPop?()
+    }
+}
+
+@MainActor
+private final class CommitMessageTextView: NSTextView {
+    var onSubmitShortcut: (() -> Void)?
+
+    override func keyDown(with event: NSEvent) {
+        let mods = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        if mods == .command && (event.keyCode == 36 || event.keyCode == 76) {
+            onSubmitShortcut?()
+            return
+        }
+        super.keyDown(with: event)
+    }
+
+    override func insertTab(_ sender: Any?) {
+        window?.selectNextKeyView(self)
+    }
+
+    override func insertBacktab(_ sender: Any?) {
+        window?.selectPreviousKeyView(self)
     }
 }

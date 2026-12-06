@@ -1271,6 +1271,22 @@ final class PhasmAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidat
         activeWindowController?.addCursorVerticallyInActiveEditor(.down)
     }
 
+    @objc private func foldCode(_ sender: Any?) {
+        activeWindowController?.foldAtCursorInActiveEditor()
+    }
+
+    @objc private func unfoldCode(_ sender: Any?) {
+        activeWindowController?.unfoldAtCursorInActiveEditor()
+    }
+
+    @objc private func foldAllCode(_ sender: Any?) {
+        activeWindowController?.foldAllInActiveEditor()
+    }
+
+    @objc private func unfoldAllCode(_ sender: Any?) {
+        activeWindowController?.unfoldAllInActiveEditor()
+    }
+
     @objc private func saveActiveFile(_ sender: Any?) {
         activeWindowController?.saveActiveFile()
     }
@@ -1857,6 +1873,36 @@ final class PhasmAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidat
             keyEquivalent: downArrowKey
         )
         addCursorBelowItem.keyEquivalentModifierMask = [.option, .command]
+        editMenu.addItem(.separator())
+        let foldingMenuItem = NSMenuItem(title: "Folding", action: nil, keyEquivalent: "")
+        let foldingMenu = NSMenu(title: "Folding")
+        let foldItem = foldingMenu.addItem(
+            withTitle: "Fold",
+            action: #selector(foldCode(_:)),
+            keyEquivalent: "["
+        )
+        foldItem.keyEquivalentModifierMask = [.command, .option]
+        let unfoldItem = foldingMenu.addItem(
+            withTitle: "Unfold",
+            action: #selector(unfoldCode(_:)),
+            keyEquivalent: "]"
+        )
+        unfoldItem.keyEquivalentModifierMask = [.command, .option]
+        foldingMenu.addItem(.separator())
+        let foldAllItem = foldingMenu.addItem(
+            withTitle: "Fold All",
+            action: #selector(foldAllCode(_:)),
+            keyEquivalent: "["
+        )
+        foldAllItem.keyEquivalentModifierMask = [.command, .option, .shift]
+        let unfoldAllItem = foldingMenu.addItem(
+            withTitle: "Unfold All",
+            action: #selector(unfoldAllCode(_:)),
+            keyEquivalent: "]"
+        )
+        unfoldAllItem.keyEquivalentModifierMask = [.command, .option, .shift]
+        foldingMenuItem.submenu = foldingMenu
+        editMenu.addItem(foldingMenuItem)
         editMenuItem.submenu = editMenu
         mainMenu.addItem(editMenuItem)
 
@@ -2017,7 +2063,11 @@ final class PhasmAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidat
             || menuItem.action == #selector(moveLinesDown(_:))
             || menuItem.action == #selector(showGoToLine(_:))
             || menuItem.action == #selector(addCursorAbove(_:))
-            || menuItem.action == #selector(addCursorBelow(_:)) {
+            || menuItem.action == #selector(addCursorBelow(_:))
+            || menuItem.action == #selector(foldCode(_:))
+            || menuItem.action == #selector(unfoldCode(_:))
+            || menuItem.action == #selector(foldAllCode(_:))
+            || menuItem.action == #selector(unfoldAllCode(_:)) {
             return activeWindowController?.canEditActiveDocument ?? false
         }
         if menuItem.action == #selector(nextDiffChange(_:))
@@ -3629,6 +3679,26 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     func addCursorVerticallyInActiveEditor(_ direction: LineMoveDirection) {
         guard let workspace = appState.activeWorkspace, !mainAreaController.isTerminalFirstResponder else { return }
         mainAreaController.addCursorVertically(direction, in: workspace)
+    }
+
+    func foldAtCursorInActiveEditor() {
+        guard let workspace = appState.activeWorkspace, !mainAreaController.isTerminalFirstResponder else { return }
+        mainAreaController.foldAtCursor(in: workspace)
+    }
+
+    func unfoldAtCursorInActiveEditor() {
+        guard let workspace = appState.activeWorkspace, !mainAreaController.isTerminalFirstResponder else { return }
+        mainAreaController.unfoldAtCursor(in: workspace)
+    }
+
+    func foldAllInActiveEditor() {
+        guard let workspace = appState.activeWorkspace, !mainAreaController.isTerminalFirstResponder else { return }
+        mainAreaController.foldAll(in: workspace)
+    }
+
+    func unfoldAllInActiveEditor() {
+        guard let workspace = appState.activeWorkspace, !mainAreaController.isTerminalFirstResponder else { return }
+        mainAreaController.unfoldAll(in: workspace)
     }
 
     func formatActiveDocument() {

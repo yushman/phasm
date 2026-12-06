@@ -170,7 +170,7 @@ public enum EditorSearch {
                 regexOptions.insert(.caseInsensitive)
             }
             guard let regex = try? NSRegularExpression(pattern: query, options: regexOptions),
-                  let match = regex.firstMatch(in: text, options: [], range: matchRange),
+                  let match = regex.firstMatch(in: text, options: [.withTransparentBounds], range: matchRange),
                   match.range == matchRange
             else {
                 return nil
@@ -201,27 +201,80 @@ public enum EditorSearch {
         in text: String,
         options: EditorSearchOptions = EditorSearchOptions()
     ) -> (edit: EditorEdit, count: Int)? {
+        guard !query.isEmpty else { return nil }
+        let nsText = text as NSString
+
+        if options.isRegex {
+            var regexOptions: NSRegularExpression.Options = [.anchorsMatchLines]
+            if !options.isCaseSensitive {
+                regexOptions.insert(.caseInsensitive)
+            }
+            guard let regex = try? NSRegularExpression(pattern: query, options: regexOptions) else {
+                return nil
+            }
+
+            let rawMatches = regex.matches(in: text, options: [], range: NSRange(location: 0, length: nsText.length))
+            var validMatches: [NSTextCheckingResult] = []
+            validMatches.reserveCapacity(rawMatches.count)
+            for match in rawMatches {
+                let range = match.range
+                guard range.length > 0 else { continue }
+                if options.isWholeWord, !isWholeWordBoundary(range, in: nsText) {
+                    continue
+                }
+                validMatches.append(match)
+            }
+            guard let firstMatch = validMatches.first, let lastMatch = validMatches.last else {
+                return nil
+            }
+
+            let span = NSRange(
+                location: firstMatch.range.location,
+                length: NSMaxRange(lastMatch.range) - firstMatch.range.location
+            )
+            var output = String()
+            output.reserveCapacity(span.length)
+            var cursor = span.location
+
+            for match in validMatches {
+                let matchRange = match.range
+                if matchRange.location > cursor {
+                    output.append(nsText.substring(with: NSRange(location: cursor, length: matchRange.location - cursor)))
+                }
+                output.append(
+                    regex.replacementString(
+                        for: match,
+                        in: text,
+                        offset: 0,
+                        template: replacement
+                    )
+                )
+                cursor = NSMaxRange(matchRange)
+            }
+
+            if cursor < NSMaxRange(span) {
+                output.append(nsText.substring(with: NSRange(location: cursor, length: NSMaxRange(span) - cursor)))
+            }
+
+            let edit = EditorEdit(
+                replacementRange: span,
+                replacementText: output,
+                selectedRange: NSRange(location: span.location, length: 0)
+            )
+            return (edit: edit, count: validMatches.count)
+        }
+
         let result = findMatches(query: query, in: text, options: options)
         guard result.regexError == nil, !result.matches.isEmpty else {
             return nil
         }
 
-        let nsText = text as NSString
         let firstMatch = result.matches[0]
         let lastMatch = result.matches[result.matches.count - 1]
         let span = NSRange(
             location: firstMatch.location,
             length: NSMaxRange(lastMatch) - firstMatch.location
         )
-
-        var regex: NSRegularExpression?
-        if options.isRegex {
-            var regexOptions: NSRegularExpression.Options = [.anchorsMatchLines]
-            if !options.isCaseSensitive {
-                regexOptions.insert(.caseInsensitive)
-            }
-            regex = try? NSRegularExpression(pattern: query, options: regexOptions)
-        }
 
         var output = String()
         output.reserveCapacity(span.length)
@@ -231,20 +284,7 @@ public enum EditorSearch {
             if matchRange.location > cursor {
                 output.append(nsText.substring(with: NSRange(location: cursor, length: matchRange.location - cursor)))
             }
-            if let regex,
-               let checkingResult = regex.firstMatch(in: text, options: [], range: matchRange),
-               checkingResult.range == matchRange {
-                output.append(
-                    regex.replacementString(
-                        for: checkingResult,
-                        in: text,
-                        offset: 0,
-                        template: replacement
-                    )
-                )
-            } else {
-                output.append(replacement)
-            }
+            output.append(replacement)
             cursor = NSMaxRange(matchRange)
         }
 

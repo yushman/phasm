@@ -60,6 +60,7 @@ In **Search Everywhere**, press `Tab` or `⌘1`–`⌘3` to switch between **All
 | Find Next | `⌘G` |
 | Find Previous | `⌘⇧G` |
 | Go to Line | `⌘L` |
+| Smart Home | `Home` / `⌘←` |
 | Toggle Comment | `⌘/` |
 | Move Line Up | `⌥↑` |
 | Move Line Down | `⌥↓` |
@@ -69,6 +70,8 @@ In **Search Everywhere**, press `Tab` or `⌘1`–`⌘3` to switch between **All
 | Add Cursor Above / Below | `⌥⌘↑` / `⌥⌘↓` |
 | Add Cursor (Multi-cursor) | `⌥Click`, `⌘Click`, or `⌥⇧Click` |
 | Collapse Multiple Cursors | `Esc` |
+| Fold / Unfold | `⌘⌥[` / `⌘⌥]` |
+| Fold All / Unfold All | `⌘⌥⇧[` / `⌘⌥⇧]` |
 
 ## Project Files Tree
 

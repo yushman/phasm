@@ -57,6 +57,7 @@ final class KeymapsWindowController: NSWindowController, NSWindowDelegate, NSTex
                 ShortcutItem(action: "Find Previous", keys: ["⌘⇧G"]),
                 ShortcutItem(action: "Find in Files", keys: ["⌘⇧F"], keywords: "ripgrep search project"),
                 ShortcutItem(action: "Go to Line", keys: ["⌘L"], keywords: "jump line column"),
+                ShortcutItem(action: "Smart Home", keys: ["Home", "⌘←"], keywords: "beginning line indent"),
                 ShortcutItem(action: "Toggle Comment", keys: ["⌘/"], keywords: "line comment"),
                 ShortcutItem(action: "Move Line Up", keys: ["⌥↑"]),
                 ShortcutItem(action: "Move Line Down", keys: ["⌥↓"]),
@@ -67,6 +68,10 @@ final class KeymapsWindowController: NSWindowController, NSWindowDelegate, NSTex
                 ShortcutItem(action: "Add Cursor Below", keys: ["⌥⌘↓"], keywords: "multi-cursor"),
                 ShortcutItem(action: "Add Cursor (Multi-cursor)", keys: ["⌥Click", "⌘Click", "⌥⇧Click"]),
                 ShortcutItem(action: "Collapse Multiple Cursors", keys: ["Esc"], keywords: "multi-cursor single"),
+                ShortcutItem(action: "Fold", keys: ["⌘⌥["], keywords: "code folding collapse block"),
+                ShortcutItem(action: "Unfold", keys: ["⌘⌥]"], keywords: "code folding expand block"),
+                ShortcutItem(action: "Fold All", keys: ["⌘⌥⇧["], keywords: "code folding collapse all"),
+                ShortcutItem(action: "Unfold All", keys: ["⌘⌥⇧]"], keywords: "code folding expand all"),
             ]
         ),
         ShortcutCategory(

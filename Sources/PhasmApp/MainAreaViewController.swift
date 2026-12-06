@@ -612,6 +612,26 @@ final class MainAreaViewController: NSViewController {
         editorControllers[tabID]?.addCursorVertically(direction)
     }
 
+    func foldAtCursor(in workspace: WorkspaceContext) {
+        guard let tabID = activeEditorTabID(in: workspace) else { return }
+        editorControllers[tabID]?.foldAtCursor()
+    }
+
+    func unfoldAtCursor(in workspace: WorkspaceContext) {
+        guard let tabID = activeEditorTabID(in: workspace) else { return }
+        editorControllers[tabID]?.unfoldAtCursor()
+    }
+
+    func foldAll(in workspace: WorkspaceContext) {
+        guard let tabID = activeEditorTabID(in: workspace) else { return }
+        editorControllers[tabID]?.foldAll()
+    }
+
+    func unfoldAll(in workspace: WorkspaceContext) {
+        guard let tabID = activeEditorTabID(in: workspace) else { return }
+        editorControllers[tabID]?.unfoldAll()
+    }
+
     func activeEditorSelectionReference(in workspace: WorkspaceContext) -> String? {
         if isViewLoaded, let responder = view.window?.firstResponder as? NSView {
             for (tabID, editor) in editorControllers where responder.isDescendant(of: editor.view) {

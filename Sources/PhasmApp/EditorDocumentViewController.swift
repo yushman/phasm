@@ -73,8 +73,11 @@ final class EditorDocumentViewController: NSViewController {
     )
     private var bannerHeightConstraint: NSLayoutConstraint?
 
+    private let gutterView = EditorGutterView()
+    private var gutterWidthConstraint: NSLayoutConstraint?
     private let editorScrollView: NSScrollView
     private let textView: PhasmTextView
+    private let foldContentManagerDelegate = EditorFoldContentManagerDelegate()
     private let markdownPreviewView = EditorMarkdownPreviewView()
     private let imagePreviewView = EditorImagePreviewView()
     private let binaryFallbackView = EditorBinaryFallbackView()
@@ -90,7 +93,7 @@ final class EditorDocumentViewController: NSViewController {
     private var manualLanguageOverride: EditorLanguageInfo?
     private var hasLoadedInitialContent = false
     private var contentLoadGeneration: UInt64 = 0
-    private var contentLoadTask: Task<Void, Never>?
+    nonisolated(unsafe) private var contentLoadTask: Task<Void, Never>?
     private var isLoadingContent = false
     private var pendingNavigation: (line: Int, column: Int?)?
 
@@ -152,6 +155,14 @@ final class EditorDocumentViewController: NSViewController {
     private var isSyntaxHighlightingActive = false
     private var lastAppliedNavigation: (line: Int?, column: Int?) = (nil, nil)
     private var gitGutterMarkers: [Int: GitGutterLineKind] = [:]
+    private var lineIndex: EditorLineIndex = EditorLineIndex(text: "")
+    private var foldState: EditorFoldState = EditorFoldState()
+    nonisolated(unsafe) private var foldingTask: Task<Void, Never>?
+    private var foldingGeneration: UInt64 = 0
+    private var foldBadgeViews: [Int: EditorFoldBadgeButton] = [:]
+    private var pendingFoldBadgeUpdate = false
+    private var pendingFoldLayoutRefreshAfterEdit = false
+    private var documentEditGeneration: UInt64 = 0
     private var highlightedBracketRanges: [NSTextRange] = []
     private var highlightedFindMatchRanges: [NSTextRange] = []
     private var highlightedFindSlice: Range<Int>?
@@ -161,6 +172,8 @@ final class EditorDocumentViewController: NSViewController {
     private var findRegexError: String?
     nonisolated(unsafe) private var findSearchTask: Task<Void, Never>?
     private var findSearchGeneration: UInt64 = 0
+    nonisolated(unsafe) private var replaceAllTask: Task<Void, Never>?
+    private var replaceAllGeneration: UInt64 = 0
     private var preferredVerticalCursorColumn: Int?
     private var isAdjustingVerticalCursors = false
 
@@ -186,7 +199,10 @@ final class EditorDocumentViewController: NSViewController {
     }
 
     deinit {
+        contentLoadTask?.cancel()
         findSearchTask?.cancel()
+        replaceAllTask?.cancel()
+        foldingTask?.cancel()
         NotificationCenter.default.removeObserver(self)
     }
 
@@ -221,6 +237,7 @@ final class EditorDocumentViewController: NSViewController {
         view.addSubview(pathBar)
         view.addSubview(pathSeparator)
         view.addSubview(bannerView)
+        view.addSubview(gutterView)
         view.addSubview(editorScrollView)
         view.addSubview(markdownPreviewView)
         view.addSubview(imagePreviewView)
@@ -232,6 +249,8 @@ final class EditorDocumentViewController: NSViewController {
 
         let bannerHeight = bannerView.heightAnchor.constraint(equalToConstant: 0)
         bannerHeightConstraint = bannerHeight
+        let gutterWidth = gutterView.widthAnchor.constraint(equalToConstant: gutterView.requiredWidth())
+        gutterWidthConstraint = gutterWidth
         let workspacePillBottom = workspacePillView.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -10)
         workspacePillBottomConstraint = workspacePillBottom
 
@@ -250,8 +269,13 @@ final class EditorDocumentViewController: NSViewController {
             bannerView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             bannerHeight,
 
+            gutterView.topAnchor.constraint(equalTo: bannerView.bottomAnchor),
+            gutterView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            gutterView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            gutterWidth,
+
             editorScrollView.topAnchor.constraint(equalTo: bannerView.bottomAnchor),
-            editorScrollView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            editorScrollView.leadingAnchor.constraint(equalTo: gutterView.trailingAnchor),
             editorScrollView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             editorScrollView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
 
@@ -429,6 +453,7 @@ final class EditorDocumentViewController: NSViewController {
         editorScrollView.reflectScrolledClipView(editorScrollView.contentView)
 
         updateCursorPosition()
+        recomputeFolding(debounceNanoseconds: 0)
         if isShowingMarkdownPreview {
             refreshMarkdownPreview()
         }
@@ -504,15 +529,11 @@ final class EditorDocumentViewController: NSViewController {
 
     func setGitGutterMarkers(_ markers: [Int: GitGutterLineKind]) {
         guard markers != gitGutterMarkers else { return }
-        if isViewLoaded, let gutterView = textView.gutterView {
-            for (line, oldKind) in gitGutterMarkers where markers[line] != oldKind {
-                gutterView.removeMarker(lineNumber: line)
-            }
-            for (line, newKind) in markers where gitGutterMarkers[line] != newKind {
-                gutterView.addMarker(STGutterMarker(lineNumber: line, view: GitGutterMarkerView(kind: newKind)))
-            }
-        }
         gitGutterMarkers = markers
+        if isViewLoaded {
+            gutterView.gitGutterMarkers = markers
+            gutterView.needsDisplay = true
+        }
     }
 
     func toggleLineComment() {
@@ -568,6 +589,7 @@ final class EditorDocumentViewController: NSViewController {
 
     private func syncMarkdownPreviewVisibility() {
         let showPreview = isShowingMarkdownPreview
+        gutterView.isHidden = (displayKind != .text) || showPreview
         editorScrollView.isHidden = (displayKind != .text) || showPreview
         markdownPreviewView.isHidden = !showPreview
         cursorPillView.isHidden = (displayKind != .text) || showPreview
@@ -730,6 +752,11 @@ final class EditorDocumentViewController: NSViewController {
         findSearchTask?.cancel()
         findSearchTask = nil
         findSearchGeneration &+= 1
+        replaceAllTask?.cancel()
+        replaceAllTask = nil
+        replaceAllGeneration &+= 1
+        documentEditGeneration &+= 1
+        resetFoldingState()
 
         guard let url = fileURL else {
             isLoadingContent = false
@@ -852,12 +879,24 @@ final class EditorDocumentViewController: NSViewController {
         applyLargeFileBehavior(byteCount: byteCount, hasExternalUpdate: hasExternalUpdate)
         updatePathBar()
         syncSyntaxHighlighting(isLarge: isLarge, forceReattach: forceReattachSyntax)
+        var prebuiltIndex: EditorLineIndex?
+        if byteCount <= 512_000 {
+            let currentText = textView.text ?? ""
+            let idx = EditorLineIndex(text: currentText)
+            lineIndex = idx
+            prebuiltIndex = idx
+            foldContentManagerDelegate.lineIndex = idx
+            gutterView.lineIndex = idx
+            updateGutterWidth()
+        }
+        recomputeFolding(debounceNanoseconds: 0, existingLineIndex: prebuiltIndex)
         if let nav = pendingNavigation {
             pendingNavigation = nil
             lastAppliedNavigation = (nav.line, nav.column)
             scrollTo(line: nav.line, column: nav.column ?? 1)
         }
         updateCursorPosition()
+        gutterView.needsDisplay = true
         if refreshMarkdown && isShowingMarkdownPreview {
             refreshMarkdownPreview()
         }
@@ -869,6 +908,7 @@ final class EditorDocumentViewController: NSViewController {
             isMarkdownPreviewActive = false
         }
         let showPreview = isShowingMarkdownPreview
+        gutterView.isHidden = (kind != .text) || showPreview
         editorScrollView.isHidden = (kind != .text) || showPreview
         markdownPreviewView.isHidden = !showPreview
         imagePreviewView.isHidden = (kind != .image)
@@ -947,9 +987,10 @@ final class EditorDocumentViewController: NSViewController {
         textView.isAutomaticSpellingCorrectionEnabled = false
         textView.isAutomaticTextCompletionEnabled = false
         textView.highlightSelectedLine = true
-        textView.showsLineNumbers = true
+        textView.showsLineNumbers = false
         textView.isHorizontallyResizable = false
         textView.textDelegate = self
+        textView.textContentManager.delegate = foldContentManagerDelegate
 
         textView.onHandleTypedCharacter = { [weak self] character in
             guard let self else { return nil }
@@ -975,15 +1016,17 @@ final class EditorDocumentViewController: NSViewController {
         textView.onPopulateContextMenu = { [weak self] menu in
             self?.populateContextMenu(menu)
         }
+        textView.onDidLayout = { [weak self] in
+            self?.handleTextViewDidLayout()
+        }
 
-        if let gutterView = textView.gutterView {
-            gutterView.highlightSelectedLine = true
-            gutterView.drawSeparator = true
-            gutterView.areMarkersEnabled = false
-            gutterView.insets = STRulerInsets(leading: 4.0, trailing: 9.0)
-            for (line, kind) in gitGutterMarkers {
-                gutterView.addMarker(STGutterMarker(lineNumber: line, view: GitGutterMarkerView(kind: kind)))
-            }
+        gutterView.textView = textView
+        gutterView.gitGutterMarkers = gitGutterMarkers
+        gutterView.onActivate = { [weak self] in
+            self?.onActivate?()
+        }
+        gutterView.onToggleFold = { [weak self] line in
+            self?.toggleFold(atLine: line)
         }
 
         applyEditorFormatting()
@@ -993,10 +1036,7 @@ final class EditorDocumentViewController: NSViewController {
         view.effectiveAppearance.performAsCurrentDrawingAppearance {
             let mainBackground = PhasmColors.mainBackground.resolvedColor(in: view)
             let textPrimary = PhasmColors.textPrimary.resolvedColor(in: view)
-            let textSecondary = PhasmColors.textSecondary.resolvedColor(in: view)
-            let textTertiary = PhasmColors.textTertiary.resolvedColor(in: view)
             let selectedLineHighlight = PhasmColors.selectedLineHighlight.resolvedColor(in: view)
-            let hairline = PhasmColors.hairline.resolvedColor(in: view)
             let insertionColor = (activePalette.flatMap { NSColor.phasmHex($0.cursor) } ?? PhasmColors.textPrimary)
                 .resolvedColor(in: view)
 
@@ -1011,16 +1051,12 @@ final class EditorDocumentViewController: NSViewController {
             textView.selectedLineHighlightColor = selectedLineHighlight
             textView.needsDisplay = true
 
-            if let gutterView = textView.gutterView {
-                gutterView.font = editorFont
-                gutterView.textColor = textTertiary
-                gutterView.selectedLineTextColor = textSecondary
-                gutterView.selectedLineHighlightColor = selectedLineHighlight
-                gutterView.separatorColor = hairline
-                gutterView.layer?.backgroundColor = mainBackground.cgColor
-                gutterView.drawSeparator = true
-                gutterView.insets = STRulerInsets(leading: 4.0, trailing: 9.0)
-                gutterView.needsDisplay = true
+            gutterView.editorFont = editorFont
+            updateGutterWidth()
+            gutterView.needsDisplay = true
+
+            for badge in foldBadgeViews.values {
+                badge.refreshTheme()
             }
         }
 
@@ -1178,6 +1214,7 @@ final class EditorDocumentViewController: NSViewController {
 
     private func setTextProgrammatically(_ text: String) {
         isProgrammaticEdit = true
+        documentEditGeneration &+= 1
         textView.text = text
         isProgrammaticEdit = false
     }
@@ -1185,6 +1222,10 @@ final class EditorDocumentViewController: NSViewController {
     private func scrollTo(line: Int, column: Int) {
         let text = (textView.text ?? "") as NSString
         guard text.length > 0 else { return }
+
+        if foldState.unfoldContaining(line: line) {
+            applyFoldStateChange(affectedLineRange: nil)
+        }
 
         let targetLocation = utf16Location(forLine: line, column: column, in: text)
         let selection = NSRange(location: targetLocation, length: 0)
@@ -1197,28 +1238,373 @@ final class EditorDocumentViewController: NSViewController {
     }
 
     private func updateCursorPosition() {
-        let text = textView.text ?? ""
-        let utf16 = text.utf16
+        let contentManager = textView.textContentManager
+        let docRange = contentManager.documentRange
+        let docLength = max(0, contentManager.offset(from: docRange.location, to: docRange.endLocation))
         let rawLocation = textView.selectedRange().location
-        let location = rawLocation == NSNotFound ? 0 : max(0, min(rawLocation, utf16.count))
+        let location = rawLocation == NSNotFound ? 0 : max(0, min(rawLocation, docLength))
 
-        var lineNumber = 1
-        var lastNewlineOffset = -1
-        var offset = 0
-        for unit in utf16 {
-            if offset >= location {
-                break
+        let lineNumber: Int
+        let columnNumber: Int
+        if lineIndex.totalUTF16Length == docLength {
+            (lineNumber, columnNumber) = lineIndex.lineAndColumn(forUTF16Offset: location)
+        } else {
+            let text = textView.text ?? ""
+            let utf16 = text.utf16
+            let clamped = min(location, utf16.count)
+            var line = 1
+            var lastNewlineOffset = -1
+            var offset = 0
+            for unit in utf16 {
+                if offset >= clamped {
+                    break
+                }
+                if unit == 0x0A {
+                    line += 1
+                    lastNewlineOffset = offset
+                }
+                offset += 1
             }
-            if unit == 0x0A {
-                lineNumber += 1
-                lastNewlineOffset = offset
-            }
-            offset += 1
+            lineNumber = line
+            columnNumber = clamped - lastNewlineOffset
         }
-        let columnNumber = location - lastNewlineOffset
+
         cursorPosition = (lineNumber, columnNumber)
-        let cursorCount = textView.textLayoutManager.textSelections.count
-        cursorPillView.update(line: lineNumber, column: columnNumber, cursorCount: cursorCount)
+        let selections = textView.textLayoutManager.textSelections
+        cursorPillView.update(line: lineNumber, column: columnNumber, cursorCount: selections.count)
+
+        var selectedLines: Set<Int> = []
+        var hasNonEmptySelection = false
+        for selection in selections {
+            for range in selection.textRanges {
+                if !range.isEmpty {
+                    hasNonEmptySelection = true
+                }
+                let nsRange = NSRange(range, in: contentManager)
+                if nsRange.location != NSNotFound {
+                    selectedLines.insert(lineIndex.lineNumber(forUTF16Offset: nsRange.location))
+                }
+            }
+        }
+        if selectedLines.isEmpty {
+            selectedLines.insert(lineNumber)
+        }
+        gutterView.selectedLines = selectedLines
+        gutterView.highlightSelectedLine = !hasNonEmptySelection
+        gutterView.needsDisplay = true
+    }
+
+    // MARK: - Code Folding & Custom Gutter
+
+    func toggleFold(atLine line: Int) {
+        guard isEditableTextDocument, !isShowingMarkdownPreview, isViewLoaded else { return }
+        if foldState.isFolded(line: line) {
+            unfold(atLine: line)
+        } else {
+            fold(atLine: line)
+        }
+    }
+
+    func fold(atLine line: Int) {
+        guard isEditableTextDocument, !isShowingMarkdownPreview, isViewLoaded else { return }
+        guard let region = foldState.region(atStartLine: line),
+              foldState.fold(atLine: line)
+        else { return }
+        applyFoldStateChange(affectedLineRange: region.startLine...region.endLine)
+        moveCursorsOutOfHiddenLines()
+    }
+
+    func unfold(atLine line: Int) {
+        guard isEditableTextDocument, !isShowingMarkdownPreview, isViewLoaded else { return }
+        let region = foldState.region(atStartLine: line)
+        guard foldState.unfold(atLine: line) else { return }
+        let affected = region.map { $0.startLine...$0.endLine }
+        applyFoldStateChange(affectedLineRange: affected)
+    }
+
+    func foldAtCursor() {
+        guard isEditableTextDocument, !isShowingMarkdownPreview, isViewLoaded else { return }
+        let line = cursorPosition.line
+        if let region = foldState.innermostUnfoldedRegion(containingLine: line) {
+            fold(atLine: region.startLine)
+        }
+    }
+
+    func unfoldAtCursor() {
+        guard isEditableTextDocument, !isShowingMarkdownPreview, isViewLoaded else { return }
+        let line = cursorPosition.line
+        if foldState.isFolded(line: line) {
+            unfold(atLine: line)
+        } else if foldState.unfoldContaining(line: line) {
+            applyFoldStateChange(affectedLineRange: nil)
+        }
+    }
+
+    func foldAll() {
+        guard isEditableTextDocument, !isShowingMarkdownPreview, isViewLoaded else { return }
+        guard foldState.foldAll() else { return }
+        applyFoldStateChange(affectedLineRange: nil)
+        moveCursorsOutOfHiddenLines()
+    }
+
+    func unfoldAll() {
+        guard isEditableTextDocument, !isShowingMarkdownPreview, isViewLoaded else { return }
+        guard foldState.unfoldAll() else { return }
+        applyFoldStateChange(affectedLineRange: nil)
+    }
+
+    private func resetFoldingState() {
+        foldingTask?.cancel()
+        foldingTask = nil
+        foldingGeneration &+= 1
+        lineIndex = EditorLineIndex(text: "")
+        foldState = EditorFoldState()
+        foldContentManagerDelegate.lineIndex = lineIndex
+        foldContentManagerDelegate.foldState = foldState
+        gutterView.lineIndex = lineIndex
+        gutterView.foldState = foldState
+        clearFoldBadgeViews()
+        if isViewLoaded {
+            updateGutterWidth()
+            gutterView.needsDisplay = true
+        }
+    }
+
+    private func recomputeFolding(debounceNanoseconds: UInt64, existingLineIndex: EditorLineIndex? = nil) {
+        guard isViewLoaded, isEditableTextDocument else { return }
+        foldingTask?.cancel()
+        foldingTask = nil
+        foldingGeneration &+= 1
+        let generation = foldingGeneration
+
+        foldingTask = Task { [weak self] in
+            if debounceNanoseconds > 0 {
+                try? await Task.sleep(nanoseconds: debounceNanoseconds)
+            }
+            guard !Task.isCancelled,
+                  let self,
+                  self.foldingGeneration == generation,
+                  self.isEditableTextDocument
+            else { return }
+            let text = self.textView.text ?? ""
+            let currentTabWidth = self.tabWidth
+            let largeThreshold = self.largeFileThresholdBytes
+            let reusableIndex = (existingLineIndex?.totalUTF16Length == text.utf16.count) ? existingLineIndex : nil
+            let computed = await Task.detached(priority: .userInitiated) { () -> (EditorLineIndex, [EditorFoldRegion]) in
+                let idx = reusableIndex ?? EditorLineIndex(text: text)
+                if text.utf8.count > largeThreshold {
+                    return (idx, [])
+                }
+                let regions = EditorFolding.computeFoldRegions(in: text, tabWidth: currentTabWidth)
+                return (idx, regions)
+            }.value
+            guard !Task.isCancelled,
+                  self.foldingGeneration == generation,
+                  self.isEditableTextDocument
+            else { return }
+            self.foldingTask = nil
+
+            let (newIndex, newRegions) = computed
+            self.lineIndex = newIndex
+            let hiddenChanged = self.foldState.reconcile(with: newRegions)
+            self.foldContentManagerDelegate.lineIndex = newIndex
+            self.foldContentManagerDelegate.foldState = self.foldState
+            self.gutterView.lineIndex = newIndex
+            self.gutterView.foldState = self.foldState
+            self.updateGutterWidth()
+
+            if hiddenChanged {
+                self.invalidateTextLayoutForFolding(affectedLineRange: nil)
+            }
+            self.updateCursorPosition()
+            self.gutterView.needsDisplay = true
+            self.updateFoldBadges()
+        }
+    }
+
+    private func applyFoldStateChange(affectedLineRange: ClosedRange<Int>?) {
+        foldContentManagerDelegate.lineIndex = lineIndex
+        foldContentManagerDelegate.foldState = foldState
+        gutterView.foldState = foldState
+        invalidateTextLayoutForFolding(affectedLineRange: affectedLineRange)
+        gutterView.needsDisplay = true
+        updateFoldBadges()
+        if isFindBarOpen {
+            highlightedFindSlice = nil
+            updateFindMatchHighlights()
+        } else {
+            updateMatchingBracketHighlight()
+        }
+    }
+
+    private func invalidateTextLayoutForFolding(affectedLineRange: ClosedRange<Int>?) {
+        let docRange = textView.textContentManager.documentRange
+        let invalidationRange: NSTextRange
+        if let affectedLineRange {
+            let startNS = lineIndex.utf16Range(forLine: affectedLineRange.lowerBound)
+            let endNS = lineIndex.utf16Range(forLine: affectedLineRange.upperBound)
+            let combined = NSRange(
+                location: startNS.location,
+                length: max(0, NSMaxRange(endNS) - startNS.location)
+            )
+            invalidationRange = textRange(for: combined) ?? docRange
+        } else {
+            invalidationRange = docRange
+        }
+        textView.textLayoutManager.invalidateLayout(for: invalidationRange)
+        textView.textLayoutManager.textViewportLayoutController.layoutViewport()
+        textView.needsLayout = true
+        textView.needsDisplay = true
+    }
+
+    private func moveCursorsOutOfHiddenLines() {
+        guard !foldState.hiddenLineRanges.isEmpty else { return }
+        let text = textView.text ?? ""
+        let docStart = textView.textContentManager.documentRange.location
+        let selections = textView.textLayoutManager.textSelections
+        var didMove = false
+        var seenOffsets: Set<Int> = []
+        var updated: [NSTextSelection] = []
+        updated.reserveCapacity(selections.count)
+
+        for selection in selections {
+            guard let firstRange = selection.textRanges.first else {
+                updated.append(selection)
+                continue
+            }
+            let nsRange = NSRange(firstRange, in: textView.textContentManager)
+            guard nsRange.location != NSNotFound else {
+                updated.append(selection)
+                continue
+            }
+            let startLine = lineIndex.lineNumber(forUTF16Offset: nsRange.location)
+            let endOffset = nsRange.length > 0 ? max(nsRange.location, NSMaxRange(nsRange) - 1) : nsRange.location
+            let endLine = lineIndex.lineNumber(forUTF16Offset: endOffset)
+
+            if foldState.isLineHidden(startLine) || foldState.isLineHidden(endLine) {
+                let anchorLine = foldState.isLineHidden(startLine) ? startLine : endLine
+                let targetLine = foldState.outermostFoldedRegion(hidingLine: anchorLine)?.startLine ?? anchorLine
+                let targetOffset = lineIndex.contentEndUTF16Offset(forLine: targetLine, in: text)
+                didMove = true
+                if seenOffsets.insert(targetOffset).inserted,
+                   let loc = textView.textContentManager.location(docStart, offsetBy: targetOffset) {
+                    updated.append(NSTextSelection(loc, affinity: .downstream))
+                }
+            } else {
+                if nsRange.length == 0 {
+                    seenOffsets.insert(nsRange.location)
+                }
+                updated.append(selection)
+            }
+        }
+
+        if didMove, !updated.isEmpty {
+            textView.textLayoutManager.textSelections = updated
+            updateCursorPosition()
+        }
+    }
+
+    private func updateGutterWidth() {
+        guard let gutterWidthConstraint else { return }
+        let target = gutterView.requiredWidth()
+        if abs(gutterWidthConstraint.constant - target) > 0.5 {
+            gutterWidthConstraint.constant = target
+        }
+    }
+
+    private func handleTextViewDidLayout() {
+        guard isViewLoaded, isEditableTextDocument, !isShowingMarkdownPreview else { return }
+        gutterView.needsDisplay = true
+        scheduleFoldBadgeUpdate()
+    }
+
+    private func scheduleFoldBadgeUpdate() {
+        guard !pendingFoldBadgeUpdate else { return }
+        pendingFoldBadgeUpdate = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.pendingFoldBadgeUpdate = false
+            self.updateFoldBadges()
+        }
+    }
+
+    private func clearFoldBadgeViews() {
+        for badge in foldBadgeViews.values {
+            badge.removeFromSuperview()
+        }
+        foldBadgeViews.removeAll()
+    }
+
+    private func updateFoldBadges() {
+        guard isViewLoaded, isEditableTextDocument, !isShowingMarkdownPreview, !foldState.foldedStartLines.isEmpty else {
+            if !foldBadgeViews.isEmpty {
+                clearFoldBadgeViews()
+            }
+            return
+        }
+
+        let contentManager = textView.textContentManager
+        let layoutManager = textView.textLayoutManager
+        let docRange = contentManager.documentRange
+        guard !docRange.isEmpty else {
+            clearFoldBadgeViews()
+            return
+        }
+
+        let visibleRect = textView.visibleRect
+        let startLocation = layoutManager.textViewportLayoutController.viewportRange?.location ?? docRange.location
+        var visibleFoldedLines: Set<Int> = []
+
+        layoutManager.enumerateTextLayoutFragments(from: startLocation, options: []) { fragment in
+            let frame = fragment.layoutFragmentFrame
+            if frame.maxY < visibleRect.minY - 40 {
+                return true
+            }
+            if frame.minY > visibleRect.maxY + 40 {
+                return false
+            }
+
+            let offset = contentManager.offset(from: docRange.location, to: fragment.rangeInElement.location)
+            guard offset >= 0 else { return true }
+            let line = self.lineIndex.lineNumber(forUTF16Offset: offset)
+            guard self.foldState.isFolded(line: line) else { return true }
+
+            visibleFoldedLines.insert(line)
+
+            let lineFragment = fragment.textLineFragments.last(where: { !$0.isExtraLineFragment })
+                ?? fragment.textLineFragments.first
+            let badgeWidth: CGFloat = 24
+            let badgeHeight: CGFloat = max(13, min(16, (lineFragment?.typographicBounds.height ?? 16) - 2))
+            let x = frame.minX + (lineFragment?.typographicBounds.maxX ?? 0) + 6
+            let lineMidY = frame.minY + (lineFragment?.typographicBounds.midY ?? frame.height * 0.5)
+            let badgeFrame = NSRect(
+                x: floor(x),
+                y: floor(lineMidY - badgeHeight * 0.5),
+                width: badgeWidth,
+                height: badgeHeight
+            )
+
+            let badge: EditorFoldBadgeButton
+            if let existing = self.foldBadgeViews[line] {
+                badge = existing
+            } else {
+                badge = EditorFoldBadgeButton(frame: badgeFrame)
+                badge.onClick = { [weak self] in
+                    self?.unfold(atLine: line)
+                }
+                self.textView.addSubview(badge)
+                self.foldBadgeViews[line] = badge
+            }
+            if badge.frame != badgeFrame {
+                badge.frame = badgeFrame
+            }
+            return true
+        }
+
+        for (line, badge) in foldBadgeViews where !visibleFoldedLines.contains(line) {
+            badge.removeFromSuperview()
+            foldBadgeViews.removeValue(forKey: line)
+        }
     }
 
     // MARK: - Find & Replace, Go to Line, Multi-Cursor
@@ -1311,6 +1697,9 @@ final class EditorDocumentViewController: NSViewController {
         findSearchTask?.cancel()
         findSearchTask = nil
         findSearchGeneration &+= 1
+        replaceAllTask?.cancel()
+        replaceAllTask = nil
+        replaceAllGeneration &+= 1
         let wasVisible = !findBarView.isHidden
         findBarView.isHidden = true
         findMatches = []
@@ -1372,9 +1761,14 @@ final class EditorDocumentViewController: NSViewController {
             in: text,
             existingRanges: existingRanges,
             after: anchorEnd
-        ),
-              let nextTextRange = textRange(for: nextRange)
-        else {
+        ) else {
+            return
+        }
+
+        if foldState.unfoldIntersecting(utf16Range: nextRange, in: lineIndex) {
+            applyFoldStateChange(affectedLineRange: nil)
+        }
+        guard let nextTextRange = textRange(for: nextRange) else {
             return
         }
 
@@ -1422,12 +1816,20 @@ final class EditorDocumentViewController: NSViewController {
             in: text,
             preferredColumn: preferredCol
         ),
-              !offsets.contains(targetOffset),
-              let targetLoc = textView.textContentManager.location(
-                  textView.textContentManager.documentRange.location,
-                  offsetBy: targetOffset
-              )
+              !offsets.contains(targetOffset)
         else {
+            return
+        }
+
+        let targetLine = lineIndex.lineNumber(forUTF16Offset: targetOffset)
+        if foldState.isLineHidden(targetLine), foldState.unfoldContaining(line: targetLine) {
+            applyFoldStateChange(affectedLineRange: nil)
+        }
+
+        guard let targetLoc = textView.textContentManager.location(
+            textView.textContentManager.documentRange.location,
+            offsetBy: targetOffset
+        ) else {
             return
         }
 
@@ -1537,8 +1939,7 @@ final class EditorDocumentViewController: NSViewController {
         findSearchGeneration &+= 1
         let generation = findSearchGeneration
 
-        let query = findBarView.query
-        if query.isEmpty {
+        if findBarView.query.isEmpty {
             findMatches = []
             activeFindMatchIndex = nil
             findRegexError = nil
@@ -1552,20 +1953,25 @@ final class EditorDocumentViewController: NSViewController {
             return
         }
 
-        let options = findBarView.options
-        let text = textView.text ?? ""
         let safeAnchor = anchorOffset == NSNotFound ? 0 : max(0, anchorOffset)
 
         findSearchTask = Task { [weak self] in
             if debounceNanoseconds > 0 {
                 try? await Task.sleep(nanoseconds: debounceNanoseconds)
             }
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled,
+                  let self,
+                  self.findSearchGeneration == generation,
+                  self.isFindBarOpen
+            else { return }
+            let query = self.findBarView.query
+            guard !query.isEmpty else { return }
+            let options = self.findBarView.options
+            let text = self.textView.text ?? ""
             let result = await Task.detached(priority: .userInitiated) {
                 EditorSearch.findMatches(query: query, in: text, options: options)
             }.value
             guard !Task.isCancelled,
-                  let self,
                   self.findSearchGeneration == generation,
                   self.isFindBarOpen
             else { return }
@@ -1589,6 +1995,9 @@ final class EditorDocumentViewController: NSViewController {
 
             if let index = self.activeFindMatchIndex, self.findMatches.indices.contains(index) {
                 let matchRange = self.findMatches[index]
+                if self.foldState.unfoldIntersecting(utf16Range: matchRange, in: self.lineIndex) {
+                    self.applyFoldStateChange(affectedLineRange: nil)
+                }
                 if selectActiveMatch {
                     self.textView.textSelection = matchRange
                 }
@@ -1606,6 +2015,9 @@ final class EditorDocumentViewController: NSViewController {
         )
         if let index = activeFindMatchIndex, findMatches.indices.contains(index) {
             let matchRange = findMatches[index]
+            if foldState.unfoldIntersecting(utf16Range: matchRange, in: lineIndex) {
+                applyFoldStateChange(affectedLineRange: nil)
+            }
             textView.textSelection = matchRange
             textView.scrollRangeToVisible(matchRange)
         }
@@ -1641,26 +2053,53 @@ final class EditorDocumentViewController: NSViewController {
 
     private func replaceAllMatches() {
         guard isEditableTextDocument, textView.isEditable else { return }
-        let text = textView.text ?? ""
-        guard let result = EditorSearch.replaceAll(
-            query: findBarView.query,
-            with: findBarView.replacementText,
-            in: text,
-            options: findBarView.options
-        ) else { return }
+        let query = findBarView.query
+        guard !query.isEmpty else { return }
+        let replacement = findBarView.replacementText
+        let options = findBarView.options
+        let snapshotText = textView.text ?? ""
+        let expectedEditGeneration = documentEditGeneration
 
-        textView.breakUndoCoalescing()
-        textView.applyUndoableEdit(result.edit)
-        textView.breakUndoCoalescing()
-        activeFindMatchIndex = nil
-        performFindSearch(
-            anchorOffset: result.edit.selectedRange.location,
-            selectActiveMatch: false,
-            debounceNanoseconds: 0
-        )
+        replaceAllTask?.cancel()
+        replaceAllTask = nil
+        replaceAllGeneration &+= 1
+        let generation = replaceAllGeneration
+
+        replaceAllTask = Task { [weak self] in
+            let result = await Task.detached(priority: .userInitiated) {
+                EditorSearch.replaceAll(
+                    query: query,
+                    with: replacement,
+                    in: snapshotText,
+                    options: options
+                )
+            }.value
+            guard let self,
+                  !Task.isCancelled,
+                  self.replaceAllGeneration == generation,
+                  self.documentEditGeneration == expectedEditGeneration,
+                  self.isEditableTextDocument,
+                  self.textView.isEditable,
+                  (self.textView.text ?? "") == snapshotText
+            else { return }
+            self.replaceAllTask = nil
+            guard let result else { return }
+
+            self.textView.breakUndoCoalescing()
+            self.textView.applyUndoableEdit(result.edit)
+            self.textView.breakUndoCoalescing()
+            self.activeFindMatchIndex = nil
+            self.performFindSearch(
+                anchorOffset: result.edit.selectedRange.location,
+                selectActiveMatch: false,
+                debounceNanoseconds: 0
+            )
+        }
     }
 
     @objc private func editorScrollViewBoundsDidChange(_ notification: Notification) {
+        gutterView.needsDisplay = true
+        updateFoldBadges()
         guard isFindBarOpen, !findMatches.isEmpty else { return }
         updateFindMatchHighlights()
     }
@@ -2049,7 +2488,49 @@ final class EditorDocumentViewController: NSViewController {
 }
 
 extension EditorDocumentViewController: @preconcurrency STTextViewDelegate {
+    func textView(_ textView: STTextView, willChangeTextIn affectedCharRange: NSTextRange, replacementString: String) {
+        guard !isProgrammaticEdit, !foldState.foldedStartLines.isEmpty else { return }
+        let nsRange = NSRange(affectedCharRange, in: textView.textContentManager)
+        guard nsRange.location != NSNotFound else { return }
+
+        let startLine = lineIndex.lineNumber(forUTF16Offset: nsRange.location)
+        let endOffset = nsRange.length > 0 ? max(nsRange.location, NSMaxRange(nsRange) - 1) : nsRange.location
+        let endLine = lineIndex.lineNumber(forUTF16Offset: endOffset)
+
+        let unfolded = foldState.unfoldIntersecting(utf16Range: nsRange, in: lineIndex)
+
+        let removedNewlines = max(0, endLine - startLine)
+        let utf8 = Array(replacementString.utf8)
+        var addedNewlines = 0
+        var idx = 0
+        while idx < utf8.count {
+            let byte = utf8[idx]
+            if byte == 0x0A {
+                addedNewlines += 1
+            } else if byte == 0x0D {
+                if idx + 1 == utf8.count || utf8[idx + 1] != 0x0A {
+                    addedNewlines += 1
+                }
+            }
+            idx += 1
+        }
+        let lineDelta = addedNewlines - removedNewlines
+        if lineDelta != 0 {
+            foldState.shiftFoldedLines(afterLine: endLine, delta: lineDelta)
+        }
+
+        if unfolded || lineDelta != 0 {
+            foldContentManagerDelegate.foldState = foldState
+            pendingFoldLayoutRefreshAfterEdit = true
+        }
+    }
+
     func textViewDidChangeText(_ notification: Notification) {
+        documentEditGeneration &+= 1
+        if pendingFoldLayoutRefreshAfterEdit {
+            pendingFoldLayoutRefreshAfterEdit = false
+            applyFoldStateChange(affectedLineRange: nil)
+        }
         if isFindBarOpen {
             let anchor = textView.selectedRange().location
             performFindSearch(
@@ -2060,6 +2541,7 @@ extension EditorDocumentViewController: @preconcurrency STTextViewDelegate {
         } else {
             updateMatchingBracketHighlight()
         }
+        recomputeFolding(debounceNanoseconds: 80_000_000)
         guard !isProgrammaticEdit else { return }
         onMarkDirty?(true)
     }
@@ -2073,6 +2555,29 @@ extension EditorDocumentViewController: @preconcurrency STTextViewDelegate {
     }
 }
 
+private final class EditorFoldContentManagerDelegate: NSObject, NSTextContentManagerDelegate {
+    var lineIndex: EditorLineIndex = EditorLineIndex(text: "")
+    var foldState: EditorFoldState = EditorFoldState()
+
+    func textContentManager(
+        _ textContentManager: NSTextContentManager,
+        shouldEnumerate textElement: NSTextElement,
+        options: NSTextContentManager.EnumerationOptions
+    ) -> Bool {
+        if foldState.hiddenLineRanges.isEmpty {
+            return true
+        }
+        guard let elementRange = textElement.elementRange else {
+            return true
+        }
+        let docStart = textContentManager.documentRange.location
+        let offset = textContentManager.offset(from: docStart, to: elementRange.location)
+        guard offset >= 0 else { return true }
+        let line = lineIndex.lineNumber(forUTF16Offset: offset)
+        return !foldState.isLineHidden(line)
+    }
+}
+
 @MainActor
 private final class PhasmTextView: STTextView {
     var onHandleTypedCharacter: ((String) -> EditorEdit?)?
@@ -2081,6 +2586,7 @@ private final class PhasmTextView: STTextView {
     var onHandleEscape: (() -> Bool)?
     var onTextFinderAction: ((NSTextFinder.Action) -> Void)?
     var onPopulateContextMenu: ((NSMenu) -> Void)?
+    var onDidLayout: (() -> Void)?
     private var isRelayingOutViewport = false
     private var pendingOptionClickEvent: NSEvent?
     private var optionDidDrag = false
@@ -2091,13 +2597,13 @@ private final class PhasmTextView: STTextView {
         guard !isRelayingOutViewport else { return }
         let visible = visibleRect.intersection(bounds)
         let viewportBounds = textLayoutManager.textViewportLayoutController.viewportBounds
-        guard !visible.isEmpty,
-              visible.minY < viewportBounds.minY || visible.maxY > viewportBounds.maxY
-        else { return }
-
-        isRelayingOutViewport = true
-        defer { isRelayingOutViewport = false }
-        super.layout()
+        if !visible.isEmpty,
+           visible.minY < viewportBounds.minY || visible.maxY > viewportBounds.maxY {
+            isRelayingOutViewport = true
+            defer { isRelayingOutViewport = false }
+            super.layout()
+        }
+        onDidLayout?()
     }
 
     override func rightMouseDown(with event: NSEvent) {
@@ -2402,47 +2908,6 @@ private final class PhasmTextView: STTextView {
         textLayoutManager.textSelections = selections
         needsLayout = true
         needsDisplay = true
-    }
-}
-
-@MainActor
-private final class GitGutterMarkerView: NSView {
-    private let kind: GitGutterLineKind
-
-    init(kind: GitGutterLineKind) {
-        self.kind = kind
-        super.init(frame: .zero)
-        clipsToBounds = false
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-
-    override var isFlipped: Bool { true }
-    override var isOpaque: Bool { false }
-
-    override func draw(_ dirtyRect: NSRect) {
-        guard bounds.width > 0, bounds.height > 0 else { return }
-        switch kind {
-        case .added:
-            PhasmColors.gitAdded.setFill()
-            NSRect(x: bounds.width - 3, y: 0, width: 3, height: bounds.height).fill()
-        case .modified:
-            PhasmColors.gitModified.setFill()
-            NSRect(x: bounds.width - 3, y: 0, width: 3, height: bounds.height).fill()
-        case .deleted:
-            let path = NSBezierPath()
-            let tipX = bounds.width
-            let baseX = max(0, bounds.width - 4)
-            path.move(to: NSPoint(x: baseX, y: 0))
-            path.line(to: NSPoint(x: tipX, y: 3))
-            path.line(to: NSPoint(x: baseX, y: 6))
-            path.close()
-            PhasmColors.gitDeleted.setFill()
-            path.fill()
-        }
     }
 }
 
