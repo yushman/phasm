@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.4.23] - 2026-12-06
+
+### Added
+- Custom Phasm-styled **Find & Replace** bar (`⌘F`, `⌘⌥F`, `⌘G`/`⌘⇧G`) with **Case Sensitive**, **Whole Word**, and **Regex** toggles, viewport-scoped match highlights, and background search/replace.
+- **Multi-cursor editing** (`⌘D` contextual Add Next Occurrence in editor, `⌥Click` / `⌘Click` / `⌥⇧Click`, `⌥⌘↑`/`⌥⌘↓`, `Esc` to collapse) and **Smart Home** (`Home` / `⌘←`).
+- **Go to Line** bar (`⌘L`, supports `line:column`) and clickable cursor status pill.
+- Indent-based **Code Folding** (`⌘⌥[`, `⌘⌥]`, `⌘⌥⇧[`, `⌘⌥⇧]`) with a custom gutter featuring true line numbers, hover fold chevrons, inline `···` badges, and Git change markers.
+- Multi-line auto-growing commit message input in **Git Changes** (`⌘↩` to commit).
+
 ## [0.4.22] - 2026-12-05
 
 ### Fixed

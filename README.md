@@ -78,6 +78,7 @@ Keep multiple repositories open side by side in a single window with isolated fi
 
 - **Search Everywhere (`⇧⇧`)** — Unified floating search with **All** / **Classes** / **Files** tabs (`Tab` or `⌘1`–`⌘3` to switch), `.gitignore`-aware file indexing, and fuzzy class/type symbol search across Swift, Kotlin, Java, TS/JS, Python, Go, Rust, C/C++, and more.
 - **Find in Files (`⌘⇧F`)** — Project-wide text search (`rg` with `git grep` and native Swift fallbacks) featuring a **Match Case** toggle (`Aa`, `⌥⌘C`), **Exclude binaries** enabled by default, file mask filters (`*.swift, *.ts`, exclusions like `!*.md`), and a live read-only syntax-highlighted preview pane below results.
+- **Native Code Editor** — Phasm-styled **Find & Replace** (`⌘F` / `⌘⌥F`, Case Sensitive, Whole Word, Regex), **Multi-cursor editing** (`⌘D`, `⌥Click`, `⌥⌘↑/↓`), **Smart Home** (`Home` / `⌘←`), **Go to Line** (`⌘L`), and indent-based **Code Folding** (`⌘⌥[` / `⌘⌥]`) with a custom gutter for line numbers, fold chevrons, and Git markers.
 
 <table>
   <tr>
@@ -141,7 +142,7 @@ Downloads the latest release, verifies its SHA-256 checksum, and installs `Phasm
 
 ### Manual Download
 
-1. Download `Phasm-0.4.22-arm64.zip` from [GitHub Releases](../../releases).
+1. Download `Phasm-0.4.23-arm64.zip` from [GitHub Releases](../../releases).
 2. Unzip and drag `Phasm.app` into `/Applications`.
 3. Release builds are ad-hoc signed. If macOS Gatekeeper blocks the app on first launch, clear quarantine:
 
