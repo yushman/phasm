@@ -343,7 +343,7 @@ final class FindInFilesPanelController: NSWindowController, NSWindowDelegate, NS
         previewTextView.textContainerInset = NSSize(width: 8, height: 6)
         previewTextView.isHorizontallyResizable = true
         previewTextView.isVerticallyResizable = true
-        previewTextView.autoresizingMask = [.width]
+        previewTextView.autoresizingMask = []
         previewTextView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
         previewTextView.textContainer?.widthTracksTextView = false
         previewTextView.textContainer?.containerSize = NSSize(
@@ -358,6 +358,7 @@ final class FindInFilesPanelController: NSWindowController, NSWindowDelegate, NS
         previewScrollView.hasVerticalScroller = true
         previewScrollView.hasHorizontalScroller = true
         previewScrollView.autohidesScrollers = true
+        previewScrollView.usesPredominantAxisScrolling = true
         previewScrollView.drawsBackground = true
         previewScrollView.backgroundColor = PhasmColors.mainBackground
         previewScrollView.translatesAutoresizingMaskIntoConstraints = false
@@ -759,10 +760,14 @@ final class FindInFilesPanelController: NSWindowController, NSWindowDelegate, NS
             layoutManager.ensureLayout(for: textContainer)
             let glyphRange = layoutManager.glyphRange(forCharacterRange: matchLineCharRange, actualCharacterRange: nil)
             let lineRect = layoutManager.boundingRect(forGlyphRange: glyphRange, in: textContainer)
-            let visibleHeight = previewScrollView.contentView.bounds.height
+            let clipView = previewScrollView.contentView
+            let visibleHeight = clipView.bounds.height
             let targetY = max(0, lineRect.midY + previewTextView.textContainerInset.height - (visibleHeight / 2))
-            previewScrollView.contentView.scroll(to: NSPoint(x: 0, y: targetY))
-            previewScrollView.reflectScrolledClipView(previewScrollView.contentView)
+            let targetOrigin = clipView.constrainBoundsRect(
+                NSRect(origin: NSPoint(x: 0, y: targetY), size: clipView.bounds.size)
+            ).origin
+            clipView.scroll(to: targetOrigin)
+            previewScrollView.reflectScrolledClipView(clipView)
         }
     }
 
