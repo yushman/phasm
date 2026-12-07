@@ -70,6 +70,7 @@ final class MainAreaViewController: NSViewController {
     var onTerminalBell: ((UUID) -> Void)?
     var onTerminalCommandFinished: ((UUID, Int?, UInt64) -> Void)?
     var onTerminalProgressChanged: ((UUID, TerminalActivityState) -> Void)?
+    var onTerminalProgramStatusReported: ((UUID, ProgramStatusReport) -> Void)?
     var onTerminalLeafFocused: ((UUID, UUID) -> Void)?
     var onTerminalCloseLeaf: ((UUID, UUID, Bool) -> Void)?
     var onTerminalOpenFileLink: ((URL, Int?, Int?) -> Void)?
@@ -461,6 +462,7 @@ final class MainAreaViewController: NSViewController {
                 canCloseGroup: totalGroups > 1,
                 needsTrafficLightsClearance: !appState.isSidebarVisible && group.id == topLeftGroupID,
                 agentTouchedPaths: touchedSet,
+                showAgentStatus: config.enableAgentControl,
                 agents: agents,
                 otherWorkspaces: otherWorkspaces,
                 contentViewsByTabID: contentViewsByTabID
@@ -1036,6 +1038,9 @@ final class MainAreaViewController: NSViewController {
         terminalView.onProgressChanged = { [weak self] tID, activity in
             self?.onTerminalProgressChanged?(tID, activity)
         }
+        terminalView.onProgramStatusReported = { [weak self] tID, report in
+            self?.onTerminalProgramStatusReported?(tID, report)
+        }
         terminalView.onLeafFocused = { [weak self] tID, leafID in
             self?.onTerminalLeafFocused?(tID, leafID)
         }
@@ -1180,6 +1185,8 @@ final class MainTabGroupViewController: NSViewController {
         let isDirty: Bool
         let isActive: Bool
         let isAgent: Bool
+        let agentStatus: AgentSessionStatus?
+        let toolTip: String?
         let kind: KindTag
     }
 
@@ -1248,6 +1255,7 @@ final class MainTabGroupViewController: NSViewController {
         canCloseGroup: Bool,
         needsTrafficLightsClearance: Bool,
         agentTouchedPaths: Set<String>,
+        showAgentStatus: Bool,
         agents: [AgentPreset],
         otherWorkspaces: [(id: UUID, name: String)],
         contentViewsByTabID: [UUID: NSView]
@@ -1276,7 +1284,12 @@ final class MainTabGroupViewController: NSViewController {
             splitDownTrailingToHeaderConstraint?.isActive = true
         }
 
-        rebuildTabs(tabs: group.tabs, activeTabID: group.activeTabID, agentTouchedPaths: agentTouchedPaths)
+        rebuildTabs(
+            tabs: group.tabs,
+            activeTabID: group.activeTabID,
+            agentTouchedPaths: agentTouchedPaths,
+            showAgentStatus: showAgentStatus
+        )
 
         let validTabIDs = Set(group.tabs.map(\.id))
         for (tabID, hosted) in hostedTabViews where !validTabIDs.contains(tabID) {
@@ -1465,12 +1478,19 @@ final class MainTabGroupViewController: NSViewController {
         ])
     }
 
-    private func rebuildTabs(tabs: [MainTabItem], activeTabID: UUID?, agentTouchedPaths: Set<String>) {
+    private func rebuildTabs(
+        tabs: [MainTabItem],
+        activeTabID: UUID?,
+        agentTouchedPaths: Set<String>,
+        showAgentStatus: Bool
+    ) {
         let activeTabChanged = (activeTabID != lastActiveTabID)
         lastActiveTabID = activeTabID
 
         let desiredStates: [TabPillState] = tabs.map { tab in
             let isAgentBadge: Bool
+            let agentStatus: AgentSessionStatus?
+            let tabToolTip: String?
             let kindTag: TabPillState.KindTag
             switch tab.kind {
             case .file:
@@ -1488,24 +1508,41 @@ final class MainTabGroupViewController: NSViewController {
                 } else {
                     isAgentBadge = false
                 }
+                agentStatus = nil
+                tabToolTip = nil
                 kindTag = .file(tab.fileURL)
             case .terminal(let session):
-                isAgentBadge = session.initialCommand != nil || session.agentState.isActiveOrAnnotated || session.externalSessionID != nil
+                let showChrome = session.agentState.shouldShowStatusChrome(agentControlEnabled: showAgentStatus)
+                isAgentBadge = session.initialCommand != nil || showChrome || session.externalSessionID != nil
+                agentStatus = (showChrome && session.agentState.status != .idle) ? session.agentState.status : nil
+                tabToolTip = (showChrome && session.agentState.statusBadgeText != nil)
+                    ? session.agentState.tabTooltip(sessionTitle: tab.title)
+                    : nil
                 kindTag = .terminal(activity: session.activity, agentKind: session.detectedAgentKind)
             case .diff(let staged):
                 isAgentBadge = false
+                agentStatus = nil
+                tabToolTip = nil
                 kindTag = .diff(staged: staged)
             case .compareFiles:
                 isAgentBadge = false
+                agentStatus = nil
+                tabToolTip = nil
                 kindTag = .compareFiles
             case .commitDiff:
                 isAgentBadge = false
+                agentStatus = nil
+                tabToolTip = nil
                 kindTag = .commitDiff
             case .pushPreview:
                 isAgentBadge = false
+                agentStatus = nil
+                tabToolTip = nil
                 kindTag = .pushPreview
             case .projectTree:
                 isAgentBadge = false
+                agentStatus = nil
+                tabToolTip = nil
                 kindTag = .projectTree
             }
 
@@ -1515,6 +1552,8 @@ final class MainTabGroupViewController: NSViewController {
                 isDirty: tab.isDirty,
                 isActive: tab.id == activeTabID,
                 isAgent: isAgentBadge,
+                agentStatus: agentStatus,
+                toolTip: tabToolTip,
                 kind: kindTag
             )
         }
@@ -1545,7 +1584,13 @@ final class MainTabGroupViewController: NSViewController {
         for (index, (tab, state)) in zip(tabs, desiredStates).enumerated() {
             let pill: MainTabPillView
             if let existing = pillViewsByTabID[tab.id] {
-                existing.update(tab: tab, isActive: state.isActive, isAgent: state.isAgent)
+                existing.update(
+                    tab: tab,
+                    isActive: state.isActive,
+                    isAgent: state.isAgent,
+                    agentStatus: state.agentStatus,
+                    statusToolTip: state.toolTip
+                )
                 pill = existing
             } else {
                 let created = MainTabPillView(
@@ -1553,6 +1598,8 @@ final class MainTabGroupViewController: NSViewController {
                     groupID: groupID,
                     isActive: state.isActive,
                     isAgent: state.isAgent,
+                    agentStatus: state.agentStatus,
+                    statusToolTip: state.toolTip,
                     onSelect: { [weak self] in
                         guard let self else { return }
                         self.onActivateGroup?(self.groupID)
@@ -2104,12 +2151,15 @@ private final class MainTabPillView: NSControl, NSDraggingSource, PhasmThemeRefr
     private var tab: MainTabItem
     private var isActive: Bool
     private var isAgent: Bool
+    private var agentStatus: AgentSessionStatus?
+    private var statusToolTip: String?
     private var isHovered = false
     private var hoverTrackingArea: NSTrackingArea?
     private var mouseDownLocation: NSPoint?
     private var didStartDrag = false
     private let titleLabel = NonHitTestableLabel(labelText: "")
     private let kindIcon = NonHitTestableImageView()
+    private let statusDot = NSView()
     private let agentBadge = NonHitTestableLabel(labelText: " Agent ")
     private let closeButton = PhasmHoverButton(
         symbolName: "xmark",
@@ -2121,8 +2171,12 @@ private final class MainTabPillView: NSControl, NSDraggingSource, PhasmThemeRefr
         toolTip: "Close Tab (Cmd+W)"
     )
     private var closeLeadingToTitleConstraint: NSLayoutConstraint?
+    private var closeLeadingToDotConstraint: NSLayoutConstraint?
     private var closeLeadingToAgentConstraint: NSLayoutConstraint?
-    private var agentLeadingConstraint: NSLayoutConstraint?
+    private var dotLeadingToTitleConstraint: NSLayoutConstraint?
+    private var dotCenterYConstraint: NSLayoutConstraint?
+    private var agentLeadingToTitleConstraint: NSLayoutConstraint?
+    private var agentLeadingToDotConstraint: NSLayoutConstraint?
     private var agentCenterYConstraint: NSLayoutConstraint?
     private let onSelect: () -> Void
     private let onClose: () -> Void
@@ -2137,6 +2191,8 @@ private final class MainTabPillView: NSControl, NSDraggingSource, PhasmThemeRefr
         groupID: UUID,
         isActive: Bool,
         isAgent: Bool,
+        agentStatus: AgentSessionStatus? = nil,
+        statusToolTip: String? = nil,
         onSelect: @escaping () -> Void,
         onClose: @escaping () -> Void,
         contextMenuProvider: @escaping () -> NSMenu?
@@ -2146,6 +2202,8 @@ private final class MainTabPillView: NSControl, NSDraggingSource, PhasmThemeRefr
         self.tab = tab
         self.isActive = isActive
         self.isAgent = isAgent
+        self.agentStatus = agentStatus
+        self.statusToolTip = statusToolTip
         self.onSelect = onSelect
         self.onClose = onClose
         self.contextMenuProvider = contextMenuProvider
@@ -2161,6 +2219,11 @@ private final class MainTabPillView: NSControl, NSDraggingSource, PhasmThemeRefr
         titleLabel.lineBreakMode = .byTruncatingMiddle
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
 
+        statusDot.wantsLayer = true
+        statusDot.layer?.cornerRadius = 3
+        statusDot.translatesAutoresizingMaskIntoConstraints = false
+        statusDot.isHidden = true
+
         agentBadge.font = .systemFont(ofSize: 9.5, weight: .semibold)
         agentBadge.wantsLayer = true
         agentBadge.layer?.cornerRadius = 4
@@ -2173,16 +2236,25 @@ private final class MainTabPillView: NSControl, NSDraggingSource, PhasmThemeRefr
 
         addSubview(kindIcon)
         addSubview(titleLabel)
+        addSubview(statusDot)
         addSubview(agentBadge)
         addSubview(closeButton)
 
         let closeToTitle = closeButton.leadingAnchor.constraint(equalTo: titleLabel.trailingAnchor, constant: 6)
+        let closeToDot = closeButton.leadingAnchor.constraint(equalTo: statusDot.trailingAnchor, constant: 6)
         let closeToAgent = closeButton.leadingAnchor.constraint(equalTo: agentBadge.trailingAnchor, constant: 6)
-        let agentLeading = agentBadge.leadingAnchor.constraint(equalTo: titleLabel.trailingAnchor, constant: 6)
+        let dotLeading = statusDot.leadingAnchor.constraint(equalTo: titleLabel.trailingAnchor, constant: 6)
+        let dotCenterY = statusDot.centerYAnchor.constraint(equalTo: centerYAnchor)
+        let agentToTitle = agentBadge.leadingAnchor.constraint(equalTo: titleLabel.trailingAnchor, constant: 6)
+        let agentToDot = agentBadge.leadingAnchor.constraint(equalTo: statusDot.trailingAnchor, constant: 5)
         let agentCenterY = agentBadge.centerYAnchor.constraint(equalTo: centerYAnchor)
         closeLeadingToTitleConstraint = closeToTitle
+        closeLeadingToDotConstraint = closeToDot
         closeLeadingToAgentConstraint = closeToAgent
-        agentLeadingConstraint = agentLeading
+        dotLeadingToTitleConstraint = dotLeading
+        dotCenterYConstraint = dotCenterY
+        agentLeadingToTitleConstraint = agentToTitle
+        agentLeadingToDotConstraint = agentToDot
         agentCenterYConstraint = agentCenterY
 
         NSLayoutConstraint.activate([
@@ -2195,6 +2267,9 @@ private final class MainTabPillView: NSControl, NSDraggingSource, PhasmThemeRefr
             titleLabel.leadingAnchor.constraint(equalTo: kindIcon.trailingAnchor, constant: 6),
             titleLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
 
+            statusDot.widthAnchor.constraint(equalToConstant: 6),
+            statusDot.heightAnchor.constraint(equalToConstant: 6),
+
             closeButton.centerYAnchor.constraint(equalTo: centerYAnchor),
             closeButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
             closeButton.widthAnchor.constraint(equalToConstant: 18),
@@ -2204,10 +2279,18 @@ private final class MainTabPillView: NSControl, NSDraggingSource, PhasmThemeRefr
         applyState()
     }
 
-    func update(tab: MainTabItem, isActive: Bool, isAgent: Bool) {
+    func update(
+        tab: MainTabItem,
+        isActive: Bool,
+        isAgent: Bool,
+        agentStatus: AgentSessionStatus? = nil,
+        statusToolTip: String? = nil
+    ) {
         self.tab = tab
         self.isActive = isActive
         self.isAgent = isAgent
+        self.agentStatus = agentStatus
+        self.statusToolTip = statusToolTip
         applyState()
     }
 
@@ -2226,12 +2309,22 @@ private final class MainTabPillView: NSControl, NSDraggingSource, PhasmThemeRefr
         titleLabel.font = .systemFont(ofSize: 12.5, weight: isActive ? .medium : .regular)
         titleLabel.textColor = isActive ? PhasmColors.textPrimary : PhasmColors.textSecondary
 
+        let hasDot = agentStatus != nil
+        statusDot.isHidden = !hasDot
+        dotLeadingToTitleConstraint?.isActive = hasDot
+        dotCenterYConstraint?.isActive = hasDot
+
         agentBadge.isHidden = !isAgent
         agentBadge.textColor = PhasmColors.accentBlue
-        agentLeadingConstraint?.isActive = isAgent
+        agentLeadingToTitleConstraint?.isActive = isAgent && !hasDot
+        agentLeadingToDotConstraint?.isActive = isAgent && hasDot
         agentCenterYConstraint?.isActive = isAgent
+
         closeLeadingToAgentConstraint?.isActive = isAgent
-        closeLeadingToTitleConstraint?.isActive = !isAgent
+        closeLeadingToDotConstraint?.isActive = !isAgent && hasDot
+        closeLeadingToTitleConstraint?.isActive = !isAgent && !hasDot
+
+        toolTip = statusToolTip
 
         closeButton.normalTintColor = PhasmColors.textTertiary
         closeButton.hoverBackgroundColor = PhasmColors.pillHover
@@ -2347,7 +2440,7 @@ private final class MainTabPillView: NSControl, NSDraggingSource, PhasmThemeRefr
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         updateKindIcon()
-        applyBackground()
+        applyAppearance(agentBadge: agentBadge)
     }
 
     private func updateKindIcon() {
@@ -2378,19 +2471,39 @@ private final class MainTabPillView: NSControl, NSDraggingSource, PhasmThemeRefr
             kindIcon.contentTintColor = PhasmColors.accentBlue
         case .terminal(let session):
             kindIcon.image = PhasmIcons.terminalIcon(for: session, size: 13)
-            switch session.activity {
-            case .running:
-                kindIcon.contentTintColor = PhasmColors.runningGreen
-            case .bell:
-                kindIcon.contentTintColor = PhasmColors.bellAmber
-            case .idle:
-                kindIcon.contentTintColor = isActive ? PhasmColors.textPrimary : PhasmColors.textSecondary
+            if let agentStatus, agentStatus != .idle {
+                kindIcon.contentTintColor = statusColor(for: agentStatus)
+            } else {
+                switch session.activity {
+                case .running:
+                    kindIcon.contentTintColor = PhasmColors.runningGreen
+                case .bell:
+                    kindIcon.contentTintColor = PhasmColors.bellAmber
+                case .idle:
+                    kindIcon.contentTintColor = isActive ? PhasmColors.textPrimary : PhasmColors.textSecondary
+                }
             }
+        }
+    }
+
+    private func statusColor(for status: AgentSessionStatus) -> NSColor {
+        switch status {
+        case .working:
+            return PhasmColors.runningGreen
+        case .needsInput:
+            return PhasmColors.bellAmber
+        case .done:
+            return PhasmColors.accentBlue
+        case .error:
+            return PhasmColors.gitDeleted
+        case .idle:
+            return PhasmColors.textTertiary
         }
     }
 
     private func applyAppearance(agentBadge: NSTextField) {
         agentBadge.layer?.backgroundColor = PhasmColors.accentBlue.withAlphaComponent(0.15).resolvedCGColor(in: self)
+        statusDot.layer?.backgroundColor = agentStatus.map { statusColor(for: $0).resolvedCGColor(in: self) }
         applyBackground()
     }
 

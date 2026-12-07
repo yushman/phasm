@@ -1561,8 +1561,13 @@ public struct AppWorkspaceState: Sendable {
         }
     }
 
-    public func nextAttentionTerminal(after currentTabID: UUID?) -> TerminalWorkItem? {
-        let works = allTerminalWorks()
+    public func nextAttentionTerminal(
+        after currentTabID: UUID?,
+        includeHookStatuses: Bool = true
+    ) -> TerminalWorkItem? {
+        let works = allTerminalWorks().filter {
+            includeHookStatuses || $0.session.agentState.statusSource == .osc7501
+        }
         let urgent = works.filter {
             $0.session.agentState.status == .needsInput || $0.session.agentState.status == .error
         }
@@ -1579,6 +1584,33 @@ public struct AppWorkspaceState: Sendable {
     }
 
     @discardableResult
+    public mutating func applyProgramStatus(
+        _ report: ProgramStatusReport,
+        matchingSessionID sessionID: UUID
+    ) -> (workspaceID: UUID, tabID: UUID, previousStatus: AgentSessionStatus, newStatus: AgentSessionStatus)? {
+        for wsIndex in workspaces.indices {
+            let workspaceID = workspaces[wsIndex].id
+            for group in workspaces[wsIndex].mainPaneRoot.allTabGroups {
+                for tab in group.tabs {
+                    guard case .terminal(let session) = tab.kind else { continue }
+                    if session.id == sessionID
+                        || tab.id == sessionID
+                        || session.splitRoot.leafSessionIDs.contains(sessionID) {
+                        let previous = session.agentState.status
+                        var updatedStatus = previous
+                        _ = workspaces[wsIndex].updateTerminalSession(tabID: tab.id) { mutableSession in
+                            mutableSession.applyProgramStatus(report)
+                            updatedStatus = mutableSession.agentState.status
+                        }
+                        return (workspaceID, tab.id, previous, updatedStatus)
+                    }
+                }
+            }
+        }
+        return nil
+    }
+
+    @discardableResult
     public mutating func clearDoneAgentStatus(tabID: UUID) -> Bool {
         var didChange = false
         for wsIndex in workspaces.indices {
@@ -1587,6 +1619,8 @@ public struct AppWorkspaceState: Sendable {
                     if session.agentState.status == .done || session.agentState.status == .needsInput {
                         session.agentState.status = .idle
                         session.agentState.attentionReason = nil
+                        session.agentState.blockKind = nil
+                        session.agentState.progress = nil
                         didChange = true
                     }
                 }

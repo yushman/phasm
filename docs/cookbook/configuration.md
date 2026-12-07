@@ -25,7 +25,7 @@ Changes saved in **Settings** (`⌘,`) are written to `~/.config/phasm/config.to
 | `right_terminal_width` | Number | `420` | `120` – `1600` |
 | `ignored_directories` | String[] | `[".DS_Store", ".build", ".git", ".swiftpm", "node_modules"]` | Directory/file names skipped by Project Tree, Quick Open, Search Everywhere, and Find in Files |
 | `large_file_threshold_bytes` | Integer | `1048576` (1 MiB) | `> 0` — files larger than this disable syntax highlighting & bracket matching and switch to horizontal scrolling |
-| `enable_agent_control` | Bool | `false` | Enables the local control socket (`~/Library/Caches/Phasm/control.sock`) and native agent hook tracking |
+| `enable_agent_control` | Bool | `false` | Enables the local control socket (`~/Library/Caches/Phasm/control.sock`), native agent hook tracking, and cold session resume IDs (native `OSC 7501` terminal status badges, block kinds, progress, notifications, and `⌘J` attention jumping work automatically even when `false`) |
 | `format_on_save` | Bool | `true` | Enables running matching `[[formatters]]` with `on_save = true` on `⌘S` |
 | `restore_terminals` | Bool | `false` | Re-launches previously open terminal tabs in their last directory using their original command (and cold-resumes supported CLI agent sessions when hooks captured a session ID) on relaunch or project switch |
 | `check_for_updates_automatically` | Bool | `true` | Silently checks GitHub Releases on launch (at most once every 24 hours) for new Phasm versions |

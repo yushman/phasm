@@ -8,10 +8,12 @@ DerivedData/
 # Vendor binaries & external checkouts
 Vendor/GhosttyKit.xcframework
 Vendor/ghostty/
+Vendor/libghostty-spm-build/
 
 # Editors & Local Tooling
 .idea/
 .agents/
+.tmp/
 icon/
 
 # macOS

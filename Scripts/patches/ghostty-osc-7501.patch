@@ -1,0 +1,348 @@
+diff --git a/include/ghostty.h b/include/ghostty.h
+index 439195c..4c5aceb 100644
+--- a/include/ghostty.h
++++ b/include/ghostty.h
+@@ -60,14 +60,9 @@
+ // zero-initialize before libghostty fills it in. GHOSTTY_NONNULL is only needed
+ // for nested pointers, which the default doesn't cover.
+-#if defined(__clang__)
+-  #define GHOSTTY_NONNULL _Nonnull
+-  #define GHOSTTY_NULLABLE _Nullable
+-  #define GHOSTTY_NULL_UNSPECIFIED _Null_unspecified
+-  #pragma clang assume_nonnull begin
+-#else
+-  #define GHOSTTY_NONNULL
+-  #define GHOSTTY_NULLABLE
+-  #define GHOSTTY_NULL_UNSPECIFIED
+-#endif
++#define GHOSTTY_NONNULL
++#define GHOSTTY_NULLABLE
++#define GHOSTTY_NULL_UNSPECIFIED
+@@ -938,6 +938,36 @@ typedef struct {
+   int8_t progress;
+ } ghostty_action_progress_report_s;
+ 
++// apprt.action.ProgramStatus.State
++typedef enum {
++  GHOSTTY_PROGRAM_STATUS_STATE_IDLE,
++  GHOSTTY_PROGRAM_STATUS_STATE_WORKING,
++  GHOSTTY_PROGRAM_STATUS_STATE_DONE,
++  GHOSTTY_PROGRAM_STATUS_STATE_BLOCKED,
++  GHOSTTY_PROGRAM_STATUS_STATE_ERROR,
++  GHOSTTY_PROGRAM_STATUS_STATE_CLEAR,
++} ghostty_action_program_status_state_e;
++
++// apprt.action.ProgramStatus.Kind
++typedef enum {
++  GHOSTTY_PROGRAM_STATUS_KIND_NONE,
++  GHOSTTY_PROGRAM_STATUS_KIND_PERMISSION,
++  GHOSTTY_PROGRAM_STATUS_KIND_QUESTION,
++  GHOSTTY_PROGRAM_STATUS_KIND_AUTH,
++} ghostty_action_program_status_kind_e;
++
++// apprt.action.ProgramStatus.C
++typedef struct {
++  ghostty_action_program_status_state_e state;
++  ghostty_action_program_status_kind_e kind;
++  // -1 if no progress was reported, otherwise 0-100.
++  int8_t progress;
++  const char* GHOSTTY_NULLABLE id;
++  const char* GHOSTTY_NULLABLE app;
++  const char* GHOSTTY_NULLABLE title;
++  const char* GHOSTTY_NULLABLE message;
++} ghostty_action_program_status_s;
++
+ // apprt.action.CommandFinished.C
+ typedef struct {
+   // -1 if no exit code was reported, otherwise 0-255
+@@ -1041,6 +1071,7 @@ typedef enum {
+   GHOSTTY_ACTION_MOVE_TAB_TO_NEW_WINDOW,
+   GHOSTTY_ACTION_RESIZE_WINDOW,
+   GHOSTTY_ACTION_SET_WINDOW_THEME,
++  GHOSTTY_ACTION_PROGRAM_STATUS,
+ } ghostty_action_tag_e;
+ 
+ typedef union {
+@@ -1086,6 +1117,7 @@ typedef union {
+   ghostty_action_readonly_e readonly;
+   ghostty_action_open_config_e open_config;
+   ghostty_action_window_theme_e set_window_theme;
++  const ghostty_action_program_status_s* program_status;
+ } ghostty_action_u;
+ 
+ typedef struct {
+@@ -1307,10 +1338,6 @@ GHOSTTY_API void ghostty_set_window_background_blur(ghostty_app_t, void*);
+ // Benchmark API, if available.
+ GHOSTTY_API bool ghostty_benchmark_cli(const char*, const char*);
+ 
+-#if defined(__clang__)
+-  #pragma clang assume_nonnull end
+-#endif
+-
+ #ifdef __cplusplus
+ }
+ #endif
+diff --git a/src/Surface.zig b/src/Surface.zig
+index 696681a..dc45f02 100644
+--- a/src/Surface.zig
++++ b/src/Surface.zig
+@@ -1186,6 +1186,18 @@ pub fn handleMessage(self: *Surface, msg: Message) !void {
+             };
+         },
+ 
++        .program_status => |v| {
++            defer v.destroy();
++            const payload = v.payload();
++            _ = self.rt_app.performAction(
++                .{ .surface = self },
++                .program_status,
++                .{ .payload = &payload },
++            ) catch |err| {
++                log.warn("apprt failed to report program status err={}", .{err});
++            };
++        },
++
+         .selection_scroll_tick => |active| {
+             self.selection_scroll_active = active;
+             try self.selectionScrollTick();
+diff --git a/src/apprt/action.zig b/src/apprt/action.zig
+index 0cacc04..ad9ae9b 100644
+--- a/src/apprt/action.zig
++++ b/src/apprt/action.zig
+@@ -367,6 +367,9 @@ pub const Action = union(Key) {
+     /// Set the application window theme for this session.
+     set_window_theme: WindowTheme,
+ 
++    /// Program status report (OSC 7501).
++    program_status: ProgramStatus,
++
+     /// Sync with: ghostty_action_tag_e
+     pub const Key = enum(c_int) {
+         quit,
+@@ -440,6 +443,7 @@ pub const Action = union(Key) {
+         move_tab_to_new_window,
+         resize_window,
+         set_window_theme,
++        program_status,
+ 
+         test "ghostty.h Action.Key" {
+             try lib.checkGhosttyHEnum(Key, "GHOSTTY_ACTION_");
+@@ -1099,6 +1103,64 @@ pub const OpenConfig = enum(c_int) {
+     }
+ };
+ 
++pub const ProgramStatus = struct {
++    payload: *const Payload,
++
++    // Sync with: ghostty_action_program_status_state_e
++    pub const State = enum(c_int) {
++        idle,
++        working,
++        done,
++        blocked,
++        @"error",
++        clear,
++
++        pub fn fromOsc(v: terminal.osc.Command.ProgramStatus.State) State {
++            return switch (v) {
++                .idle => .idle,
++                .working => .working,
++                .done => .done,
++                .blocked => .blocked,
++                .@"error" => .@"error",
++                .clear => .clear,
++            };
++        }
++    };
++
++    // Sync with: ghostty_action_program_status_kind_e
++    pub const Kind = enum(c_int) {
++        none,
++        permission,
++        question,
++        auth,
++
++        pub fn fromOsc(v: ?terminal.osc.Command.ProgramStatus.Kind) Kind {
++            return switch (v orelse return .none) {
++                .permission => .permission,
++                .question => .question,
++                .auth => .auth,
++            };
++        }
++    };
++
++    // Sync with: ghostty_action_program_status_s
++    pub const Payload = extern struct {
++        state: State,
++        kind: Kind,
++        progress: i8,
++        id: ?[*:0]const u8,
++        app: ?[*:0]const u8,
++        title: ?[*:0]const u8,
++        message: ?[*:0]const u8,
++    };
++
++    pub const C = *const Payload;
++
++    pub fn cval(self: ProgramStatus) C {
++        return self.payload;
++    }
++};
++
+ test {
+     _ = compat_testing.refAllDeclsRecursive(@This());
+ }
+diff --git a/src/apprt/surface.zig b/src/apprt/surface.zig
+index 878912d..69a65de 100644
+--- a/src/apprt/surface.zig
++++ b/src/apprt/surface.zig
+@@ -140,6 +140,10 @@ pub const Message = union(enum) {
+     /// Report the progress of an action using a GUI element
+     progress_report: terminal.osc.Command.ProgressReport,
+ 
++    /// Program status report (OSC 7501). The receiver takes ownership and
++    /// must destroy it.
++    program_status: *ProgramStatus,
++
+     /// A command has started in the shell, start a timer.
+     start_command,
+ 
+@@ -168,6 +172,7 @@ pub const Message = union(enum) {
+             .kitty_clipboard_write => |v| v.destroy(),
+             .clipboard_write => |v| v.req.deinit(),
+             .pwd_change => |v| v.deinit(),
++            .program_status => |v| v.destroy(),
+             else => {},
+         }
+     }
+@@ -193,6 +198,38 @@ pub const Message = union(enum) {
+             .none => void,
+         };
+     };
++
++    pub const ProgramStatus = struct {
++        alloc: Allocator,
++        state: apprt.action.ProgramStatus.State,
++        kind: apprt.action.ProgramStatus.Kind,
++        progress: ?u8,
++        id: ?[:0]u8,
++        app: ?[:0]u8,
++        title: ?[:0]u8,
++        message: ?[:0]u8,
++
++        pub fn destroy(self: *ProgramStatus) void {
++            const alloc = self.alloc;
++            if (self.id) |s| alloc.free(s);
++            if (self.app) |s| alloc.free(s);
++            if (self.title) |s| alloc.free(s);
++            if (self.message) |s| alloc.free(s);
++            alloc.destroy(self);
++        }
++
++        pub fn payload(self: *const ProgramStatus) apprt.action.ProgramStatus.Payload {
++            return .{
++                .state = self.state,
++                .kind = self.kind,
++                .progress = if (self.progress) |p| @intCast(p) else -1,
++                .id = if (self.id) |s| s.ptr else null,
++                .app = if (self.app) |s| s.ptr else null,
++                .title = if (self.title) |s| s.ptr else null,
++                .message = if (self.message) |s| s.ptr else null,
++            };
++        }
++    };
+ };
+ 
+ /// A surface mailbox.
+diff --git a/src/termio/stream_handler.zig b/src/termio/stream_handler.zig
+index 6aa36c4..9a23c5f 100644
+--- a/src/termio/stream_handler.zig
++++ b/src/termio/stream_handler.zig
+@@ -382,13 +382,13 @@ pub const StreamHandler = struct {
+             .apc_put => self.apc.feed(self.alloc, value),
+             .apc_put_slice => self.apc.feedSlice(self.alloc, value.bytes),
+             .kitty_clipboard => try self.kittyClipboard(value),
++            .program_status => try self.programStatus(value),
+ 
+             // Unimplemented
+             .title_push,
+             .title_pop,
+             .kitty_dnd,
+             .osc_unknown,
+-            .program_status,
+             => {},
+         }
+     }
+@@ -1955,6 +1955,72 @@ pub const StreamHandler = struct {
+     fn progressReport(self: *StreamHandler, report: terminal.osc.Command.ProgressReport) void {
+         self.surfaceMessageWriter(.{ .progress_report = report });
+     }
++
++    /// Handle an OSC 7501 Program Status query or report.
++    fn programStatus(self: *StreamHandler, cmd: terminal.osc.Command.ProgramStatus) !void {
++        switch (cmd) {
++            .query => |terminator| {
++                const term = terminator.string();
++                const prefix = "\x1b]7501;";
++                const body = terminal.osc.program_status.query_reply;
++                const data = try self.alloc.alloc(u8, prefix.len + body.len + term.len);
++                @memcpy(data[0..prefix.len], prefix);
++                @memcpy(data[prefix.len .. prefix.len + body.len], body);
++                @memcpy(data[prefix.len + body.len ..], term);
++                self.messageWriter(.{
++                    .write_alloc = .{
++                        .alloc = self.alloc,
++                        .data = data,
++                    },
++                });
++            },
++            .report => |report| {
++                const msg = try self.alloc.create(apprt.surface.Message.ProgramStatus);
++                errdefer self.alloc.destroy(msg);
++
++                const id: ?[:0]u8 = if (report.readOption(.id)) |s|
++                    try self.alloc.dupeSentinel(u8, s, 0)
++                else
++                    null;
++                errdefer if (id) |s| self.alloc.free(s);
++
++                const app: ?[:0]u8 = if (report.readOption(.app)) |s|
++                    try self.alloc.dupeSentinel(u8, s, 0)
++                else
++                    null;
++                errdefer if (app) |s| self.alloc.free(s);
++
++                const title: ?[:0]u8 = if (report.readOption(.title) != null) blk: {
++                    var buf: [terminal.osc.program_status.max_title_bytes]u8 = undefined;
++                    var writer: std.Io.Writer = .fixed(&buf);
++                    try report.writeText(.title, &writer);
++                    break :blk try self.alloc.dupeSentinel(u8, writer.buffered(), 0);
++                } else null;
++                errdefer if (title) |s| self.alloc.free(s);
++
++                const message: ?[:0]u8 = if (report.readOption(.msg) != null) blk: {
++                    var buf: [terminal.osc.program_status.max_msg_bytes]u8 = undefined;
++                    var writer: std.Io.Writer = .fixed(&buf);
++                    try report.writeText(.msg, &writer);
++                    break :blk try self.alloc.dupeSentinel(u8, writer.buffered(), 0);
++                } else null;
++                errdefer if (message) |s| self.alloc.free(s);
++
++                msg.* = .{
++                    .alloc = self.alloc,
++                    .state = .fromOsc(report.state),
++                    .kind = .fromOsc(report.readOption(.kind)),
++                    .progress = report.readOption(.progress),
++                    .id = id,
++                    .app = app,
++                    .title = title,
++                    .message = message,
++                };
++
++                self.surfaceMessageWriter(.{ .program_status = msg });
++            },
++        }
++    }
+ };
+ 
+ /// Returns the raw (percent-decoded) host of an OSC 7 URI.

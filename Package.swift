@@ -54,5 +54,12 @@ let package = Package(
             name: "PhasmCoreTests",
             dependencies: ["PhasmCore"]
         ),
+        .testTarget(
+            name: "PhasmGhosttyTests",
+            dependencies: [
+                .product(name: "GhosttyKit", package: "libghostty-spm"),
+                .product(name: "GhosttyTerminal", package: "libghostty-spm"),
+            ]
+        ),
     ]
 )

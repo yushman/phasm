@@ -2243,6 +2243,250 @@ struct AgentControlTests {
         exitingSession.applyAgentEvent(ControlAgentEvent(sessionID: exitingSession.id, event: .sessionExit))
         #expect(exitingSession.detectedAgentKind == nil)
     }
+
+    @Test("AgentSessionState applies OSC 7501 states, block kinds, progress, clear, and fuses cleanly with hook events")
+    func osc7501ProgramStatusAndHookFusion() throws {
+        var state = AgentSessionState()
+        let t1 = Date(timeIntervalSince1970: 1_700_000_001)
+        let t2 = Date(timeIntervalSince1970: 1_700_000_002)
+        let t3 = Date(timeIntervalSince1970: 1_700_000_003)
+
+        // Working with progress + app + title/message
+        state.applyProgramStatus(ProgramStatusReport(
+            state: .working,
+            progress: 42,
+            app: "claude",
+            title: "Build",
+            message: "  Running\n  tests  ",
+            timestamp: t1
+        ))
+        #expect(state.status == .working)
+        #expect(state.progress == 42)
+        #expect(state.blockKind == nil)
+        #expect(state.appName == "claude")
+        #expect(state.statusSource == .osc7501)
+        #expect(state.currentTask == "Running tests")
+        #expect(state.displaySubtitle == "Running tests")
+        #expect(state.updatedAt == t1)
+        #expect(state.statusBadgeText == "Working 42%")
+        #expect(state.tabTooltip(sessionTitle: "Claude") == "Claude — Working 42%: Running tests")
+        #expect(state.notificationContent(terminalTitle: "Claude") == nil)
+        #expect(state.shouldShowStatusChrome(agentControlEnabled: false))
+        #expect(state.shouldShowStatusChrome(agentControlEnabled: true))
+
+        // Clamps out-of-range progress
+        state.applyProgramStatus(ProgramStatusReport(state: .working, progress: 150, timestamp: t1))
+        #expect(state.progress == 100)
+        #expect(state.statusBadgeText == "Working 100%")
+
+        // Blocked with permission, question, auth, and nil kinds
+        state.applyProgramStatus(ProgramStatusReport(
+            state: .blocked,
+            blockKind: .permission,
+            message: "Approve rm -rf",
+            timestamp: t2
+        ))
+        #expect(state.status == .needsInput)
+        #expect(state.blockKind == .permission)
+        #expect(state.progress == nil)
+        #expect(state.attentionReason == "Approve rm -rf")
+        #expect(state.statusBadgeText == "Permission")
+        #expect(state.tabTooltip(sessionTitle: "Claude") == "Claude — Permission: Approve rm -rf")
+        let permNotif = state.notificationContent(terminalTitle: "Claude")
+        #expect(permNotif?.title == "Claude needs permission")
+        #expect(permNotif?.body == "Approve rm -rf")
+
+        state.applyProgramStatus(ProgramStatusReport(state: .blocked, blockKind: .question, message: "Pick target"))
+        #expect(state.statusBadgeText == "Question")
+        #expect(state.notificationContent(terminalTitle: "Claude")?.title == "Claude has a question")
+
+        state.applyProgramStatus(ProgramStatusReport(state: .blocked, blockKind: .auth))
+        #expect(state.statusBadgeText == "Auth")
+        #expect(state.attentionReason == "Authentication required")
+        #expect(state.notificationContent(terminalTitle: "Claude")?.title == "Claude needs authentication")
+
+        state.applyProgramStatus(ProgramStatusReport(state: .blocked, blockKind: nil))
+        #expect(state.statusBadgeText == "Needs Input")
+        #expect(state.notificationContent(terminalTitle: "Claude")?.title == "Claude needs input")
+
+        // Done and Error
+        state.applyProgramStatus(ProgramStatusReport(state: .done, title: "All green"))
+        #expect(state.status == .done)
+        #expect(state.blockKind == nil)
+        #expect(state.progress == nil)
+        #expect(state.statusBadgeText == "Done")
+        #expect(state.notificationContent(terminalTitle: "Claude")?.title == "Claude finished")
+        #expect(state.notificationContent(terminalTitle: "Claude")?.body == "All green")
+
+        state.applyProgramStatus(ProgramStatusReport(state: .error, message: "Exit code 1"))
+        #expect(state.status == .error)
+        #expect(state.statusBadgeText == "Error")
+        #expect(state.notificationContent(terminalTitle: "Claude")?.title == "Claude encountered an error")
+        #expect(state.notificationContent(terminalTitle: "Claude")?.body == "Exit code 1")
+
+        // Child records via id
+        state.applyProgramStatus(ProgramStatusReport(state: .working, id: "worker-1", title: "Linting", timestamp: t2))
+        #expect(state.status == .error)
+        #expect(state.subagents.count == 1)
+        #expect(state.subagents[0].id == "worker-1")
+        #expect(state.subagents[0].name == "Linting")
+        #expect(state.subagents[0].status == .working)
+
+        state.applyProgramStatus(ProgramStatusReport(state: .done, id: "worker-1", timestamp: t3))
+        #expect(state.subagents.count == 1)
+        #expect(state.subagents[0].status == .done)
+        #expect(state.subagents[0].name == "Linting")
+
+        // state=clear resets main status fields while preserving subagents
+        state.applyProgramStatus(ProgramStatusReport(state: .clear, timestamp: t3))
+        #expect(state.status == .idle)
+        #expect(state.blockKind == nil)
+        #expect(state.progress == nil)
+        #expect(state.attentionReason == nil)
+        #expect(state.currentTask == nil)
+        #expect(state.subagents.count == 1)
+
+        // Child clear removes that child
+        state.applyProgramStatus(ProgramStatusReport(state: .clear, id: "worker-1", timestamp: t3))
+        #expect(state.subagents.isEmpty)
+        #expect(!state.isActiveOrAnnotated)
+        #expect(!state.shouldShowStatusChrome(agentControlEnabled: false))
+
+        // Fusion with socket hooks: last-write-wins & subagents preserved
+        state.applyAgentEvent(ControlAgentEvent(event: .subagentStart, title: "Explore", agentID: "hook-sub"))
+        state.applyProgramStatus(ProgramStatusReport(state: .working, progress: 50, title: "OSC task"))
+        #expect(state.status == .working)
+        #expect(state.progress == 50)
+        #expect(state.statusSource == .osc7501)
+        #expect(state.subagents.count == 1)
+        #expect(state.subagents[0].id == "hook-sub")
+
+        // Hook event overwrites status (last-write-wins) and clears OSC progress/blockKind
+        state.applyAgentEvent(ControlAgentEvent(event: .needsInput, reason: "Hook prompt"))
+        #expect(state.status == .needsInput)
+        #expect(state.blockKind == nil)
+        #expect(state.progress == nil)
+        #expect(state.statusSource == .hook)
+        #expect(!state.shouldShowStatusChrome(agentControlEnabled: false))
+        #expect(state.shouldShowStatusChrome(agentControlEnabled: true))
+
+        // Codable backwards compatibility with legacy JSON missing new optional fields
+        let legacyJSON = Data(#"{"status":"working","currentTask":"Legacy","subagents":[]}"#.utf8)
+        let decodedLegacy = try JSONDecoder().decode(AgentSessionState.self, from: legacyJSON)
+        #expect(decodedLegacy.status == .working)
+        #expect(decodedLegacy.currentTask == "Legacy")
+        #expect(decodedLegacy.blockKind == nil)
+        #expect(decodedLegacy.progress == nil)
+        #expect(decodedLegacy.appName == nil)
+        #expect(decodedLegacy.statusSource == nil)
+    }
+
+    @Test("AppWorkspaceState preserves resume metadata, clears blockKind/progress on focus, and routes Cmd+J for OSC 7501 with agent control disabled")
+    func osc7501WorkspaceMetadataFocusAndRouting() {
+        let root = URL(fileURLWithPath: "/tmp/ws-osc")
+        var ws = WorkspaceContext(rootURL: root)
+
+        let sessionHookUrgent = TerminalSession(title: "HookUrgent", workingDirectory: root)
+        let sessionOSCDone = TerminalSession(title: "OSCDone", workingDirectory: root)
+        let sessionOSCBlocked = TerminalSession(
+            title: "OSCBlocked",
+            workingDirectory: root,
+            externalSessionID: "sess-123",
+            externalAgentKind: .codex
+        )
+        let sessionOSCInferred = TerminalSession(title: "OSCInferred", workingDirectory: root)
+
+        let tabHookUrgent = ws.openTerminal(sessionHookUrgent)
+        let tabOSCDone = ws.openTerminal(sessionOSCDone)
+        let tabOSCBlocked = ws.openTerminal(sessionOSCBlocked)
+        let tabOSCInferred = ws.openTerminal(sessionOSCInferred)
+
+        var appState = AppWorkspaceState(workspaces: [ws], activeWorkspaceID: ws.id)
+
+        // Hook urgent terminal
+        _ = appState.applyAgentEvent(
+            ControlAgentEvent(event: .needsInput, reason: "Hook confirm"),
+            matchingSessionID: sessionHookUrgent.id
+        )
+
+        // OSC 7501 done terminal
+        let doneTransition = appState.applyProgramStatus(
+            ProgramStatusReport(state: .done, app: "claude", title: "Finished"),
+            matchingSessionID: sessionOSCDone.id
+        )
+        #expect(doneTransition?.workspaceID == ws.id)
+        #expect(doneTransition?.tabID == tabOSCDone.id)
+        #expect(doneTransition?.previousStatus == .idle)
+        #expect(doneTransition?.newStatus == .done)
+
+        // OSC 7501 blocked terminal preserves existing externalSessionID and externalAgentKind (does not overwrite .codex with "claude")
+        let blockedTransition = appState.applyProgramStatus(
+            ProgramStatusReport(state: .blocked, blockKind: .permission, app: "claude", message: "Allow write"),
+            matchingSessionID: sessionOSCBlocked.id
+        )
+        #expect(blockedTransition?.previousStatus == .idle)
+        #expect(blockedTransition?.newStatus == .needsInput)
+
+        let blockedWork = appState.allTerminalWorks().first { $0.tabID == tabOSCBlocked.id }
+        #expect(blockedWork?.session.externalSessionID == "sess-123")
+        #expect(blockedWork?.session.externalAgentKind == .codex)
+        #expect(blockedWork?.session.agentState.blockKind == .permission)
+
+        // OSC 7501 infers externalAgentKind when unset
+        _ = appState.applyProgramStatus(
+            ProgramStatusReport(state: .error, app: "claude", message: "Crash"),
+            matchingSessionID: sessionOSCInferred.id
+        )
+        let inferredWork = appState.allTerminalWorks().first { $0.tabID == tabOSCInferred.id }
+        #expect(inferredWork?.session.externalAgentKind == .claude)
+
+        // Cmd+J with includeHookStatuses: false excludes hook terminal and prioritizes OSC blocked/error over OSC done
+        let firstOSC = appState.nextAttentionTerminal(after: nil, includeHookStatuses: false)
+        #expect(firstOSC?.tabID == tabOSCBlocked.id)
+
+        let secondOSC = appState.nextAttentionTerminal(after: tabOSCBlocked.id, includeHookStatuses: false)
+        #expect(secondOSC?.tabID == tabOSCInferred.id)
+
+        let thirdOSC = appState.nextAttentionTerminal(after: tabOSCInferred.id, includeHookStatuses: false)
+        #expect(thirdOSC?.tabID == tabOSCDone.id)
+
+        let wrappedOSC = appState.nextAttentionTerminal(after: tabOSCDone.id, includeHookStatuses: false)
+        #expect(wrappedOSC?.tabID == tabOSCBlocked.id)
+
+        // With includeHookStatuses: true, hook urgent terminal is included first
+        let firstAll = appState.nextAttentionTerminal(after: nil, includeHookStatuses: true)
+        #expect(firstAll?.tabID == tabHookUrgent.id)
+
+        // Focusing blocked OSC terminal clears status, attentionReason, blockKind, and progress
+        _ = appState.applyProgramStatus(
+            ProgramStatusReport(state: .working, progress: 75),
+            matchingSessionID: sessionOSCDone.id
+        )
+        _ = appState.applyProgramStatus(
+            ProgramStatusReport(state: .done),
+            matchingSessionID: sessionOSCDone.id
+        )
+        appState.focusTerminal(tabID: tabOSCBlocked.id, in: ws.id)
+        let afterFocus = appState.allTerminalWorks().first { $0.tabID == tabOSCBlocked.id }
+        #expect(afterFocus?.session.agentState.status == .idle)
+        #expect(afterFocus?.session.agentState.attentionReason == nil)
+        #expect(afterFocus?.session.agentState.blockKind == nil)
+        #expect(afterFocus?.session.agentState.progress == nil)
+        #expect(afterFocus?.session.externalSessionID == "sess-123")
+        #expect(afterFocus?.session.externalAgentKind == .codex)
+
+        // Direct clearDoneAgentStatus also clears blockKind and progress
+        _ = appState.workspaces[0].updateTerminalSession(tabID: tabOSCDone.id) { session in
+            session.agentState.status = .needsInput
+            session.agentState.blockKind = .question
+            session.agentState.progress = 55
+        }
+        #expect(appState.clearDoneAgentStatus(tabID: tabOSCDone.id) == true)
+        let afterClear = appState.allTerminalWorks().first { $0.tabID == tabOSCDone.id }
+        #expect(afterClear?.session.agentState.status == .idle)
+        #expect(afterClear?.session.agentState.blockKind == nil)
+        #expect(afterClear?.session.agentState.progress == nil)
+    }
 }
 
 private final class LockedBox<T>: @unchecked Sendable {

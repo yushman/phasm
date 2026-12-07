@@ -140,8 +140,8 @@
 
           <article class="spec-cell">
             <span class="spec-index">02 / АГЕНТЫ</span>
-            <h3>Хуки для CLI-агентов</h3>
-            <p>Нативные хуки для Claude Code, Codex, Antigravity и OpenCode. Статусы, <kbd>⌘J</kbd> переход, <kbd>⌘⇧L</kbd> контекст.</p>
+            <h3>OSC 7501 и хуки агентов</h3>
+            <p>Протокол <code class="inline-code">OSC 7501</code> без настройки и хуки для Claude Code, Codex, Antigravity и OpenCode. Бейджи, уведомления, <kbd>⌘J</kbd>, <kbd>⌘⇧L</kbd>.</p>
           </article>
 
           <article class="spec-cell">
@@ -236,15 +236,17 @@
                   aria-controls="panel-agents"
                   tabindex="0"
                 >
-                  <span class="accordion-title">Хуки CLI-агентов и контекст</span>
+                  <span class="accordion-title">OSC 7501, хуки агентов и контекст</span>
                   <span class="accordion-indicator" aria-hidden="true"></span>
                 </button>
                 <div class="accordion-body">
                   <div class="accordion-body-inner">
-                    <p>Нативные хуки для <strong>Claude Code</strong>, <strong>Codex</strong>, <strong>Antigravity</strong> и <strong>OpenCode</strong>. Переход к ждущему терминалу (<kbd>⌘J</kbd>), отправка <code class="inline-code">@path:L10</code> (<kbd>⌘⇧L</kbd>) и бейджи изменённых файлов.</p>
+                    <p>Нативный <code class="inline-code">OSC 7501</code> (прогресс, типы блокировок, уведомления macOS) работает без настройки из коробки вместе с хуками для <strong>Claude Code</strong>, <strong>Codex</strong>, <strong>Antigravity</strong> и <strong>OpenCode</strong>. Переход к ждущему терминалу (<kbd>⌘J</kbd>), отправка <code class="inline-code">@path:L10</code> (<kbd>⌘⇧L</kbd>) и бейджи изменённых файлов.</p>
                     <div class="showcase-meta status-pills" aria-label="Статусы агентов">
-                      <span class="pill pill-working">Working</span>
-                      <span class="pill pill-input">Needs Input</span>
+                      <span class="pill pill-working">Working 42%</span>
+                      <span class="pill pill-input">Permission</span>
+                      <span class="pill pill-input">Question</span>
+                      <span class="pill pill-input">Auth</span>
                       <span class="pill pill-done">Done</span>
                       <span class="pill pill-error">Error</span>
                       <span class="pill pill-idle">Idle</span>
@@ -531,7 +533,7 @@
           <div class="step-card">
             <div class="step-num">03</div>
             <h3>Подключите агентов</h3>
-            <p>Запустите <code class="inline-code">Phasm.app</code> и включите хуки CLI-агентов в онбординге.</p>
+            <p>Запустите <code class="inline-code">Phasm.app</code> — <code class="inline-code">OSC 7501</code> работает без настройки, либо включите хуки агентов в онбординге.</p>
           </div>
         </div>
 

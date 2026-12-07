@@ -83,6 +83,9 @@ final class PhasmAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidat
     func applicationDidFinishLaunching(_ notification: Notification) {
         globalConfig = PhasmConfigLoader.load()
         NSApp.mainMenu = makeMainMenu()
+        notificationManager.onSelectTerminal = { [weak self] workspaceID, tabID in
+            self?.focusTerminalFromNotification(workspaceID: workspaceID, tabID: tabID)
+        }
         syncAgentControlServer()
         refreshInstalledHooksIfNeeded()
 
@@ -484,9 +487,6 @@ final class PhasmAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidat
     }
 
     private func startAgentControlServerIfNeeded() {
-        notificationManager.onSelectTerminal = { [weak self] workspaceID, tabID in
-            self?.focusTerminalFromNotification(workspaceID: workspaceID, tabID: tabID)
-        }
         notificationManager.activateIfSupported()
 
         guard controlServer == nil else { return }
@@ -2789,44 +2789,46 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             return false
         }
 
+        postAgentStatusNotificationIfNeeded(transition: transition)
+        syncUI()
+        return true
+    }
+
+    func handleProgramStatus(_ report: ProgramStatusReport, tabID: UUID) {
+        guard !isTerminating else {
+            return
+        }
+        guard let transition = appState.applyProgramStatus(report, matchingSessionID: tabID) else {
+            return
+        }
+        postAgentStatusNotificationIfNeeded(transition: transition)
+        syncUI()
+    }
+
+    private func postAgentStatusNotificationIfNeeded(
+        transition: (workspaceID: UUID, tabID: UUID, previousStatus: AgentSessionStatus, newStatus: AgentSessionStatus)
+    ) {
         let isFocused = NSApp.isActive
             && (window?.isKeyWindow == true)
             && appState.activeWorkspaceID == transition.workspaceID
             && appState.activeWorkspace?.activeTab?.id == transition.tabID
 
-        let shouldNotify = !isFocused
-            && transition.previousStatus != transition.newStatus
-            && (transition.newStatus == .needsInput || transition.newStatus == .done || transition.newStatus == .error)
-
-        if shouldNotify {
-            let work = appState.allTerminalWorks().first { $0.tabID == transition.tabID }
-            let terminalTitle = work?.session.title ?? "Agent"
-            let notifTitle: String
-            let notifBody: String?
-            switch transition.newStatus {
-            case .needsInput:
-                notifTitle = "\(terminalTitle) needs input"
-                notifBody = work?.session.agentState.attentionReason ?? work?.session.agentState.currentTask
-            case .done:
-                notifTitle = "\(terminalTitle) finished"
-                notifBody = work?.session.agentState.currentTask
-            case .error:
-                notifTitle = "\(terminalTitle) encountered an error"
-                notifBody = work?.session.agentState.attentionReason ?? work?.session.agentState.currentTask
-            case .idle, .working:
-                notifTitle = terminalTitle
-                notifBody = nil
-            }
-            onPostNotification?(
-                notifTitle,
-                notifBody,
-                transition.workspaceID,
-                transition.tabID
-            )
+        guard !isFocused,
+              transition.previousStatus != transition.newStatus else {
+            return
         }
 
-        syncUI()
-        return true
+        let work = appState.allTerminalWorks().first { $0.tabID == transition.tabID }
+        let terminalTitle = work?.session.title ?? "Agent"
+        guard let content = work?.session.agentState.notificationContent(terminalTitle: terminalTitle) else {
+            return
+        }
+        onPostNotification?(
+            content.title,
+            content.body,
+            transition.workspaceID,
+            transition.tabID
+        )
     }
 
     func handleControlOpen(path: String, line: Int?, column: Int?, sessionID: UUID?) -> ControlResponse {
@@ -2881,9 +2883,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     }
 
     func jumpToNextAttentionTerminal() {
-        guard isAgentControlEnabled else { return }
         let currentTabID = appState.activeWorkspace?.activeTab?.id
-        guard let next = appState.nextAttentionTerminal(after: currentTabID) else {
+        guard let next = appState.nextAttentionTerminal(
+            after: currentTabID,
+            includeHookStatuses: isAgentControlEnabled
+        ) else {
             return
         }
         focusTerminalWork(workspaceID: next.workspaceID, tabID: next.tabID)
@@ -5446,6 +5450,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         }
         mainAreaController.onTerminalProgressChanged = { [weak self] tabID, activity in
             self?.updateTerminalActivity(tabID: tabID, activity: activity)
+        }
+        mainAreaController.onTerminalProgramStatusReported = { [weak self] tabID, report in
+            self?.handleProgramStatus(report, tabID: tabID)
         }
         mainAreaController.onTerminalLeafFocused = { [weak self] tabID, _ in
             guard let self else { return }

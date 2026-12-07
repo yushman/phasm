@@ -1,6 +1,6 @@
 # CLI AI Agents & Hooks
 
-Phasm runs CLI AI agents inside embedded GPU-accelerated Ghostty terminals and tracks their live state across every open workspace via a local Unix control socket.
+Phasm runs CLI AI agents inside embedded GPU-accelerated Ghostty terminals and tracks their live state across every open workspace via zero-config `OSC 7501` escape sequences and an optional local Unix control socket.
 
 ## Built-in Agent Presets
 
@@ -15,9 +15,18 @@ Phasm ships with four default agent presets:
 
 Launch any preset from the **Workspaces** sidebar (`⌘2` / `⌥F12`) or Command Palette (`⌘⇧P`).
 
+## Zero-Config OSC 7501 Program Status
+
+Phasm's embedded Ghostty terminal natively implements the `OSC 7501` Program Status Protocol out of the box — **no hooks or `enable_agent_control = true` required**.
+
+- **Capability query** — Emitting `OSC 7501 ; ? ST` (`\e]7501;?\e\\`) replies with `states=idle,working,done,blocked,error` and `kinds=permission,question,auth`.
+- **Supported states & fields** — `state=idle|working|done|blocked|error|clear`, `kind=permission|question|auth`, `progress=<0-100>`, `id=<child-id>`, `app=<name>`, and Base64-encoded `title` / `msg` subtitles.
+- **UI & notifications** — Automatically drives sidebar badges (`Working`, `Working <N>%`, `Permission`, `Question`, `Auth`, `Needs Input`, `Done`, `Error`), promoted `msg`/`title` subtitles, collapsible child records (`id=...`), tab pill status dots and tooltips, unfocused macOS desktop notifications tailored by block kind, and `⌘J` attention jumping.
+- **Coexistence with hooks** — If a terminal uses both `OSC 7501` and native hooks (`enable_agent_control = true`), both channels update the same session cleanly (last-write-wins for status and subtitle) while preserving hook-reported `subagents` and cold session resume IDs (`externalSessionID`, `externalAgentKind`).
+
 ## Enabling Agent Control & Native Hooks
 
-Live hook reporting requires **Agent Control** to be enabled (`enable_agent_control = true` in `~/.config/phasm/config.toml` or **Settings** (`⌘,`) → **Agents**). When enabled, Phasm starts a local Unix domain socket at `~/Library/Caches/Phasm/control-<pid>.sock` (symlinked at `~/Library/Caches/Phasm/control.sock`) and injects `PHASM_SOCKET` and `PHASM_SESSION_ID` into every terminal session.
+While `OSC 7501` works with zero configuration, live hook reporting, hook-based subagents, cold session resume IDs, and the local `phasm` CLI require **Agent Control** to be enabled (`enable_agent_control = true` in `~/.config/phasm/config.toml` or **Settings** (`⌘,`) → **Agents**). When enabled, Phasm starts a local Unix domain socket at `~/Library/Caches/Phasm/control-<pid>.sock` (symlinked at `~/Library/Caches/Phasm/control.sock`) and injects `PHASM_SOCKET` and `PHASM_SESSION_ID` into every terminal session.
 
 ### Installing Hooks
 
@@ -49,15 +58,15 @@ On launch, release builds of `Phasm.app` automatically refresh already-installed
 
 ## Live Activity States & Attention Jumping
 
-Hook events drive each terminal session's status badge and collapsible subagents nested under its workspace in the **Workspaces** sidebar (`⌘2` / `⌥F12`) and tab bar:
+`OSC 7501` sequences (always enabled) and hook events (when `enable_agent_control = true`) drive each terminal session's status badge, tab pill indicator, unfocused desktop notifications, and collapsible subagents nested under its workspace in the **Workspaces** sidebar (`⌘2` / `⌥F12`):
 
-- **`Working`** — Active prompt or subagent in progress (`task_start`, `subagent_start`). Subagents are tracked inline per session.
-- **`Needs Input`** — Agent requested permission, confirmation, or asked a question (`needs_input`). Marks the session as needing attention.
-- **`Done`** — Task finished (`task_end`). Marks the session as needing attention until inspected.
+- **`Working`** — Active prompt or subagent in progress (`working` via `OSC 7501`, or `task_start` / `subagent_start` via hooks). Displays numeric progress (`Working 42%`) when `OSC 7501` reports `progress`.
+- **`Permission` / `Question` / `Auth` / `Needs Input`** — Agent is blocked waiting for approval, an answer, or authentication (`blocked` with `kind=permission|question|auth` via `OSC 7501`, or `needs_input` via hooks). Marks the session as needing attention.
+- **`Done`** — Task finished (`done` / `task_end`). Marks the session as needing attention until inspected.
 - **`Error`** — Agent terminated with an error (`error`). Marks the session as needing attention.
-- **`Idle`** — Session is idle (`idle`).
+- **`Idle`** — Session is idle (`idle` or `clear`).
 
-Press **`⌘J`** (**Terminal → Next Attention Terminal**) from anywhere to jump straight to the next terminal in `Needs Input`, `Error`, or `Done` state across all open workspaces.
+Press **`⌘J`** (**Terminal → Next Attention Terminal**) from anywhere to jump straight to the next terminal needing attention (`Permission`/`Question`/`Auth`/`Needs Input` and `Error` prioritized over `Done`) across all open workspaces — works out of the box for `OSC 7501` terminals even when `enable_agent_control = false`. Focusing a tab clears `Done` and `Needs Input` states along with `blockKind` and `progress`.
 
 ## Cold Session Resume
 

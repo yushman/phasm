@@ -46,7 +46,7 @@ public enum WorkspaceSidebarBuilder {
             rows.append(.workspace(snapshot))
 
             for item in terminalsByWorkspace[workspace.id] ?? [] {
-                if showAgentStatus {
+                if item.session.agentState.shouldShowStatusChrome(agentControlEnabled: showAgentStatus) {
                     let subagents = item.session.agentState.subagents
                     let isExpanded = !subagents.isEmpty && !collapsedTerminalTabIDs.contains(item.tabID)
                     rows.append(.terminal(item, isExpanded: isExpanded))

@@ -8,6 +8,57 @@ public enum AgentSessionStatus: String, Codable, Sendable, Equatable {
     case error
 }
 
+public enum AgentBlockKind: String, Codable, Sendable, Equatable, CaseIterable {
+    case permission
+    case question
+    case auth
+}
+
+public enum AgentStatusSource: String, Codable, Sendable, Equatable {
+    case hook
+    case osc7501
+}
+
+public enum ProgramStatusState: String, Codable, Sendable, Equatable, CaseIterable {
+    case idle
+    case working
+    case done
+    case blocked
+    case error
+    case clear
+}
+
+public struct ProgramStatusReport: Codable, Sendable, Equatable {
+    public var state: ProgramStatusState
+    public var id: String?
+    public var blockKind: AgentBlockKind?
+    public var progress: Int?
+    public var app: String?
+    public var title: String?
+    public var message: String?
+    public var timestamp: Date
+
+    public init(
+        state: ProgramStatusState,
+        id: String? = nil,
+        blockKind: AgentBlockKind? = nil,
+        progress: Int? = nil,
+        app: String? = nil,
+        title: String? = nil,
+        message: String? = nil,
+        timestamp: Date = Date()
+    ) {
+        self.state = state
+        self.id = id
+        self.blockKind = blockKind
+        self.progress = progress
+        self.app = app
+        self.title = title
+        self.message = message
+        self.timestamp = timestamp
+    }
+}
+
 public struct AgentSubagentState: Identifiable, Codable, Sendable, Equatable {
     public let id: String
     public var name: String
@@ -33,23 +84,198 @@ public struct AgentSessionState: Codable, Sendable, Equatable {
     public var attentionReason: String?
     public var subagents: [AgentSubagentState]
     public var updatedAt: Date?
+    public var blockKind: AgentBlockKind?
+    public var progress: Int?
+    public var appName: String?
+    public var statusSource: AgentStatusSource?
 
     public init(
         status: AgentSessionStatus = .idle,
         currentTask: String? = nil,
         attentionReason: String? = nil,
         subagents: [AgentSubagentState] = [],
-        updatedAt: Date? = nil
+        updatedAt: Date? = nil,
+        blockKind: AgentBlockKind? = nil,
+        progress: Int? = nil,
+        appName: String? = nil,
+        statusSource: AgentStatusSource? = nil
     ) {
         self.status = status
         self.currentTask = currentTask
         self.attentionReason = attentionReason
         self.subagents = subagents
         self.updatedAt = updatedAt
+        self.blockKind = blockKind
+        self.progress = progress
+        self.appName = appName
+        self.statusSource = statusSource
     }
 
     public var isActiveOrAnnotated: Bool {
-        status != .idle || currentTask != nil || attentionReason != nil || !subagents.isEmpty
+        status != .idle
+            || currentTask != nil
+            || attentionReason != nil
+            || !subagents.isEmpty
+            || blockKind != nil
+            || progress != nil
+    }
+
+    public func shouldShowStatusChrome(agentControlEnabled: Bool) -> Bool {
+        guard isActiveOrAnnotated else { return false }
+        return agentControlEnabled || statusSource == .osc7501
+    }
+
+    public var statusBadgeText: String? {
+        switch status {
+        case .idle:
+            return nil
+        case .working:
+            if let progress {
+                return "Working \(progress)%"
+            }
+            return "Working"
+        case .needsInput:
+            switch blockKind {
+            case .permission:
+                return "Permission"
+            case .question:
+                return "Question"
+            case .auth:
+                return "Auth"
+            case nil:
+                return "Needs Input"
+            }
+        case .done:
+            return "Done"
+        case .error:
+            return "Error"
+        }
+    }
+
+    public func tabTooltip(sessionTitle: String) -> String {
+        guard let badge = statusBadgeText else {
+            return sessionTitle
+        }
+        if let detail = displaySubtitle {
+            return "\(sessionTitle) — \(badge): \(detail)"
+        }
+        return "\(sessionTitle) — \(badge)"
+    }
+
+    public func notificationContent(terminalTitle: String) -> (title: String, body: String?)? {
+        switch status {
+        case .needsInput:
+            let title: String
+            switch blockKind {
+            case .permission:
+                title = "\(terminalTitle) needs permission"
+            case .question:
+                title = "\(terminalTitle) has a question"
+            case .auth:
+                title = "\(terminalTitle) needs authentication"
+            case nil:
+                title = "\(terminalTitle) needs input"
+            }
+            return (title, attentionReason ?? currentTask)
+        case .done:
+            return ("\(terminalTitle) finished", currentTask)
+        case .error:
+            return ("\(terminalTitle) encountered an error", attentionReason ?? currentTask)
+        case .idle, .working:
+            return nil
+        }
+    }
+
+    public mutating func applyProgramStatus(_ report: ProgramStatusReport) {
+        let cleanID = Self.sanitizeSingleLine(report.id)
+        let cleanApp = Self.sanitizeSingleLine(report.app)
+        let cleanTitle = Self.sanitizeSingleLine(report.title)
+        let cleanMessage = Self.sanitizeSingleLine(report.message)
+        let clampedProgress = report.progress.map { min(max($0, 0), 100) }
+
+        if let cleanApp {
+            appName = cleanApp
+        }
+        statusSource = .osc7501
+        updatedAt = report.timestamp
+
+        if let childID = cleanID {
+            if report.state == .clear {
+                subagents.removeAll { $0.id == childID }
+                return
+            }
+            let mappedStatus = Self.sessionStatus(for: report.state)
+            let resolvedName = cleanTitle ?? cleanMessage
+            if let index = subagents.firstIndex(where: { $0.id == childID }) {
+                subagents[index].status = mappedStatus
+                if let resolvedName {
+                    subagents[index].name = resolvedName
+                }
+            } else {
+                subagents.append(
+                    AgentSubagentState(
+                        id: childID,
+                        name: resolvedName ?? cleanApp ?? childID,
+                        status: mappedStatus,
+                        startedAt: report.timestamp
+                    )
+                )
+            }
+            return
+        }
+
+        switch report.state {
+        case .clear:
+            status = .idle
+            blockKind = nil
+            progress = nil
+            attentionReason = nil
+            currentTask = nil
+
+        case .idle:
+            status = .idle
+            blockKind = nil
+            progress = nil
+            attentionReason = nil
+            if let subtitle = cleanMessage ?? cleanTitle {
+                currentTask = subtitle
+            }
+
+        case .working:
+            status = .working
+            blockKind = nil
+            progress = clampedProgress
+            attentionReason = nil
+            if let subtitle = cleanMessage ?? cleanTitle {
+                currentTask = subtitle
+            }
+
+        case .done:
+            status = .done
+            blockKind = nil
+            progress = nil
+            attentionReason = nil
+            if let subtitle = cleanMessage ?? cleanTitle {
+                currentTask = subtitle
+            }
+
+        case .blocked:
+            status = .needsInput
+            blockKind = report.blockKind
+            progress = nil
+            attentionReason = cleanMessage
+                ?? cleanTitle
+                ?? Self.defaultAttentionReason(for: report.blockKind)
+            if currentTask == nil, let cleanTitle {
+                currentTask = cleanTitle
+            }
+
+        case .error:
+            status = .error
+            blockKind = nil
+            progress = nil
+            attentionReason = cleanMessage ?? cleanTitle ?? "Error"
+        }
     }
 
     public var needsAttention: Bool {
@@ -74,6 +300,9 @@ public struct AgentSessionState: Codable, Sendable, Equatable {
         switch event.event {
         case .taskStart:
             status = .working
+            blockKind = nil
+            progress = nil
+            statusSource = .hook
             if let cleaned = Self.sanitizeSingleLine(event.title) {
                 currentTask = cleaned
             }
@@ -102,6 +331,9 @@ public struct AgentSessionState: Codable, Sendable, Equatable {
             if status == .idle || status == .done {
                 status = .working
             }
+            if statusSource == nil {
+                statusSource = .hook
+            }
             updatedAt = event.timestamp
 
         case .subagentEnd:
@@ -115,6 +347,9 @@ public struct AgentSessionState: Codable, Sendable, Equatable {
 
         case .needsInput:
             status = .needsInput
+            blockKind = nil
+            progress = nil
+            statusSource = .hook
             attentionReason = Self.sanitizeSingleLine(event.reason)
                 ?? Self.sanitizeSingleLine(event.title)
                 ?? "Waiting for input"
@@ -126,17 +361,26 @@ public struct AgentSessionState: Codable, Sendable, Equatable {
             }
             if status != .needsInput {
                 status = .done
+                blockKind = nil
+                progress = nil
+                statusSource = .hook
                 attentionReason = nil
             }
             updatedAt = event.timestamp
 
         case .idle:
             status = .idle
+            blockKind = nil
+            progress = nil
+            statusSource = .hook
             attentionReason = nil
             updatedAt = event.timestamp
 
         case .error:
             status = .error
+            blockKind = nil
+            progress = nil
+            statusSource = .hook
             attentionReason = Self.sanitizeSingleLine(event.reason)
                 ?? Self.sanitizeSingleLine(event.title)
                 ?? "Error"
@@ -144,6 +388,34 @@ public struct AgentSessionState: Codable, Sendable, Equatable {
 
         case .sessionExit:
             self = AgentSessionState()
+        }
+    }
+
+    private static func sessionStatus(for state: ProgramStatusState) -> AgentSessionStatus {
+        switch state {
+        case .idle, .clear:
+            return .idle
+        case .working:
+            return .working
+        case .done:
+            return .done
+        case .blocked:
+            return .needsInput
+        case .error:
+            return .error
+        }
+    }
+
+    private static func defaultAttentionReason(for blockKind: AgentBlockKind?) -> String {
+        switch blockKind {
+        case .permission:
+            return "Permission required"
+        case .question:
+            return "Question pending"
+        case .auth:
+            return "Authentication required"
+        case nil:
+            return "Waiting for input"
         }
     }
 

@@ -634,7 +634,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         agentControlCheckbox.translatesAutoresizingMaskIntoConstraints = false
 
         let controlHint = SettingsLabel(
-            text: "Required for live agent statuses and terminal hooks.",
+            text: "Required for terminal hooks and subagent tracking. Programs supporting OSC 7501 report status automatically without enabling Agent Control.",
             size: 11.5,
             weight: .regular,
             role: .secondary

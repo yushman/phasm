@@ -166,6 +166,7 @@ final class TerminalTabContentView: NSView {
     var onBell: ((UUID) -> Void)?
     var onCommandFinished: ((UUID, Int?, UInt64) -> Void)?
     var onProgressChanged: ((UUID, TerminalActivityState) -> Void)?
+    var onProgramStatusReported: ((UUID, ProgramStatusReport) -> Void)?
     var onLeafFocused: ((UUID, UUID) -> Void)?
     var onCloseLeaf: ((UUID, UUID, Bool) -> Void)?
     var onOpenFileLink: ((URL, Int?, Int?) -> Void)?
@@ -362,6 +363,9 @@ final class TerminalTabContentView: NSView {
         host.onProgressChanged = { [weak self] host, activity in
             self?.onProgressChanged?(host.tabID, activity)
         }
+        host.onProgramStatusReported = { [weak self] host, report in
+            self?.onProgramStatusReported?(host.tabID, report)
+        }
         host.onFocusChanged = { [weak self] host, focused in
             self?.handleFocusChanged(from: host, focused: focused)
         }
@@ -497,6 +501,7 @@ private final class TerminalLeafHost:
     TerminalSurfaceOpenURLDelegate,
     TerminalSurfaceCommandFinishedDelegate,
     TerminalSurfaceProgressReportDelegate,
+    TerminalSurfaceProgramStatusDelegate,
     TerminalSurfaceLifecycleDelegate,
     TerminalSurfaceGridResizeDelegate
 {
@@ -513,6 +518,7 @@ private final class TerminalLeafHost:
     var onBell: ((TerminalLeafHost) -> Void)?
     var onCommandFinished: ((TerminalLeafHost, Int?, UInt64) -> Void)?
     var onProgressChanged: ((TerminalLeafHost, TerminalActivityState) -> Void)?
+    var onProgramStatusReported: ((TerminalLeafHost, ProgramStatusReport) -> Void)?
     var onFocusChanged: ((TerminalLeafHost, Bool) -> Void)?
     var onCloseRequested: ((TerminalLeafHost, Bool) -> Void)?
     var onOpenFileLink: ((URL, Int?, Int?) -> Void)?
@@ -593,6 +599,37 @@ private final class TerminalLeafHost:
         case .remove, .error, .pause:
             onProgressChanged?(self, .idle)
         }
+    }
+
+    func terminalDidReportProgramStatus(_ report: TerminalProgramStatusReport) {
+        let state: ProgramStatusState
+        switch report.state {
+        case .idle: state = .idle
+        case .working: state = .working
+        case .done: state = .done
+        case .blocked: state = .blocked
+        case .error: state = .error
+        case .clear: state = .clear
+        }
+        let blockKind: AgentBlockKind? = report.blockKind.map { kind in
+            switch kind {
+            case .permission: return .permission
+            case .question: return .question
+            case .auth: return .auth
+            }
+        }
+        onProgramStatusReported?(
+            self,
+            ProgramStatusReport(
+                state: state,
+                id: report.id,
+                blockKind: blockKind,
+                progress: report.progress,
+                app: report.app,
+                title: report.title,
+                message: report.message
+            )
+        )
     }
 
     func terminalDidChangeFocus(_ focused: Bool) {

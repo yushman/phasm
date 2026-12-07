@@ -134,6 +134,79 @@ public protocol TerminalSurfaceProgressReportDelegate: TerminalSurfaceViewDelega
     func terminalDidReportProgress(state: TerminalProgressState, percent: Int?)
 }
 
+/// State of an OSC 7501 Program Status report.
+public enum TerminalProgramStatusState: String, Equatable, Hashable, Sendable {
+    case idle
+    case working
+    case done
+    case blocked
+    case error
+    case clear
+
+    init?(_ raw: ghostty_action_program_status_state_e) {
+        switch raw {
+        case GHOSTTY_PROGRAM_STATUS_STATE_IDLE: self = .idle
+        case GHOSTTY_PROGRAM_STATUS_STATE_WORKING: self = .working
+        case GHOSTTY_PROGRAM_STATUS_STATE_DONE: self = .done
+        case GHOSTTY_PROGRAM_STATUS_STATE_BLOCKED: self = .blocked
+        case GHOSTTY_PROGRAM_STATUS_STATE_ERROR: self = .error
+        case GHOSTTY_PROGRAM_STATUS_STATE_CLEAR: self = .clear
+        default: return nil
+        }
+    }
+}
+
+/// What a blocked program needs from the user in an OSC 7501 report.
+public enum TerminalProgramStatusBlockKind: String, Equatable, Hashable, Sendable {
+    case permission
+    case question
+    case auth
+
+    init?(_ raw: ghostty_action_program_status_kind_e) {
+        switch raw {
+        case GHOSTTY_PROGRAM_STATUS_KIND_PERMISSION: self = .permission
+        case GHOSTTY_PROGRAM_STATUS_KIND_QUESTION: self = .question
+        case GHOSTTY_PROGRAM_STATUS_KIND_AUTH: self = .auth
+        default: return nil
+        }
+    }
+}
+
+/// Decoded OSC 7501 Program Status report.
+public struct TerminalProgramStatusReport: Equatable, Hashable, Sendable {
+    public let state: TerminalProgramStatusState
+    public let id: String?
+    public let blockKind: TerminalProgramStatusBlockKind?
+    public let progress: Int?
+    public let app: String?
+    public let title: String?
+    public let message: String?
+
+    public init(
+        state: TerminalProgramStatusState,
+        id: String? = nil,
+        blockKind: TerminalProgramStatusBlockKind? = nil,
+        progress: Int? = nil,
+        app: String? = nil,
+        title: String? = nil,
+        message: String? = nil
+    ) {
+        self.state = state
+        self.id = id
+        self.blockKind = blockKind
+        self.progress = progress
+        self.app = app
+        self.title = title
+        self.message = message
+    }
+}
+
+/// OSC 7501 Program Status Protocol report.
+@MainActor
+public protocol TerminalSurfaceProgramStatusDelegate: TerminalSurfaceViewDelegate {
+    func terminalDidReportProgramStatus(_ report: TerminalProgramStatusReport)
+}
+
 public enum TerminalColorChangeKind: Hashable, Sendable {
     case foreground
     case background

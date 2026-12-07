@@ -993,8 +993,7 @@ extension LeftSidebarViewController: NSTableViewDataSource, NSTableViewDelegate 
         case .workspace:
             return 28 + workspaceTopInset(at: row)
         case .terminal(let item, _):
-            if showAgentStatus,
-               item.session.agentState.isActiveOrAnnotated,
+            if item.session.agentState.shouldShowStatusChrome(agentControlEnabled: showAgentStatus),
                let subtitle = item.session.agentState.displaySubtitle,
                !subtitle.isEmpty {
                 return 46
@@ -1652,7 +1651,7 @@ private final class TerminalWorkRowCellView: NSView, PhasmThemeRefreshable {
         let location = WorkspaceSidebarBuilder.terminalLocationDetail(for: item)
 
         let agentState = item.session.agentState
-        let useAgentChrome = showAgentStatus && agentState.isActiveOrAnnotated
+        let useAgentChrome = agentState.shouldShowStatusChrome(agentControlEnabled: showAgentStatus)
 
         if useAgentChrome {
             let hasSubagents = !agentState.subagents.isEmpty
@@ -1665,7 +1664,8 @@ private final class TerminalWorkRowCellView: NSView, PhasmThemeRefreshable {
                 expandButton.image = PhasmIcons.lucide(iconName, size: 10, fallbackSymbol: fallback)
             }
 
-            let (dotColor, badgeText) = agentStatusAppearance(agentState.status)
+            let dotColor = agentStatusColor(agentState.status)
+            let badgeText = agentState.statusBadgeText
             lastDotColor = dotColor
             lastStatusColor = dotColor
             statusDot.layer?.backgroundColor = dotColor.resolvedCGColor(in: self)
@@ -1774,18 +1774,18 @@ private final class TerminalWorkRowCellView: NSView, PhasmThemeRefreshable {
         topRowCenterYConstraint?.isActive = true
     }
 
-    private func agentStatusAppearance(_ status: AgentSessionStatus) -> (NSColor, String?) {
+    private func agentStatusColor(_ status: AgentSessionStatus) -> NSColor {
         switch status {
         case .working:
-            return (PhasmColors.runningGreen, "Working")
+            return PhasmColors.runningGreen
         case .needsInput:
-            return (PhasmColors.bellAmber, "Needs Input")
+            return PhasmColors.bellAmber
         case .done:
-            return (PhasmColors.accentBlue, "Done")
+            return PhasmColors.accentBlue
         case .error:
-            return (PhasmColors.gitDeleted, "Error")
+            return PhasmColors.gitDeleted
         case .idle:
-            return (PhasmColors.textTertiary, nil)
+            return PhasmColors.textTertiary
         }
     }
 

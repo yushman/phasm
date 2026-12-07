@@ -229,6 +229,15 @@ public struct TerminalSession: Identifiable, Sendable, Equatable {
         }
     }
 
+    public mutating func applyProgramStatus(_ report: ProgramStatusReport) {
+        agentState.applyProgramStatus(report)
+        if externalAgentKind == nil,
+           let app = report.app,
+           let inferred = Self.detectAgentKind(fromProcessName: app) {
+            externalAgentKind = inferred
+        }
+    }
+
     public var detectedAgentKind: AgentResumeKind? {
         if let externalAgentKind {
             return externalAgentKind
@@ -252,13 +261,13 @@ public struct TerminalSession: Identifiable, Sendable, Equatable {
         guard !trimmed.isEmpty else { return nil }
         let normalized = URL(fileURLWithPath: trimmed).lastPathComponent.lowercased()
         switch normalized {
-        case "claude", "claude code":
+        case "claude", "claude-code", "claude code":
             return .claude
         case "codex":
             return .codex
         case "agy", "antigravity":
             return .agy
-        case "opencode", "open code":
+        case "opencode", "open-code", "open code":
             return .opencode
         default:
             return nil

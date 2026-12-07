@@ -91,6 +91,40 @@ struct WorkspaceSidebarRowsTests {
         ])
     }
 
+    @Test("expands OSC 7501 subagents even when showAgentStatus is false")
+    func expandsOSC7501SubagentsWhenAgentStatusDisabled() {
+        let ws = WorkspaceContext(rootURL: URL(fileURLWithPath: "/tmp/phasm"), name: "phasm")
+        let sub = AgentSubagentState(id: "worker-1", name: "Builder", status: .working, startedAt: Date(timeIntervalSince1970: 300))
+
+        let oscTerm = makeTerminalWork(
+            workspace: ws,
+            title: "claude",
+            cwd: "/tmp/phasm",
+            agentState: AgentSessionState(status: .working, subagents: [sub], statusSource: .osc7501)
+        )
+        let hookTerm = makeTerminalWork(
+            workspace: ws,
+            title: "codex",
+            cwd: "/tmp/phasm",
+            agentState: AgentSessionState(status: .working, subagents: [sub], statusSource: .hook)
+        )
+
+        let rows = WorkspaceSidebarBuilder.buildRows(
+            workspaces: [ws],
+            activeWorkspaceID: ws.id,
+            terminalWorks: [oscTerm, hookTerm],
+            showAgentStatus: false,
+            collapsedTerminalTabIDs: []
+        )
+
+        #expect(rows == [
+            .workspace(WorkspaceRowSnapshot(id: ws.id, name: "phasm", rootPath: ws.rootURL.path, isActive: true)),
+            .terminal(oscTerm, isExpanded: true),
+            .subagent(parentTabID: oscTerm.tabID, workspaceID: ws.id, subagent: sub),
+            .terminal(hookTerm, isExpanded: false),
+        ])
+    }
+
     @Test("omits workspace name from terminal location detail and shows only differing subdirectory")
     func formatsTerminalLocationDetail() {
         let ws = WorkspaceContext(rootURL: URL(fileURLWithPath: "/tmp/phasm"), name: "phasm")

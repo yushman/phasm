@@ -19,7 +19,7 @@
 ## Why Phasm
 
 - **Tiny Footprint, 100% Native (~28 MB)** — Pure macOS 15+ AppKit & Swift with an embedded GPU-accelerated Ghostty terminal. Zero Electron, zero Chromium, zero WebView overhead — instant startup and virtually free on disk, RAM, and CPU.
-- **CLI AI Agent Integration via Hooks** — Native hooks for **Claude Code**, **Codex**, **Antigravity**, and **OpenCode**, plus custom CLI agents via config. Track live states (`Working`, `Needs Input`, `Done`, `Error`, `Idle`) across multiple workspaces, jump to the next terminal needing attention (`⌘J`), send context with `⌘⇧L` (`@path:L10` or `@path`), and spot agent-edited files via live badges.
+- **CLI AI Agent Integration via OSC 7501 & Hooks** — Zero-config native `OSC 7501` Program Status support plus hooks for **Claude Code**, **Codex**, **Antigravity**, and **OpenCode**, and custom CLI agents via config. Track live states (`Working` with `%` progress, `Permission` / `Question` / `Auth` / `Needs Input`, `Done`, `Error`, `Idle`) via sidebar badges, tab indicators, and desktop notifications, jump to the next terminal needing attention (`⌘J`), send context with `⌘⇧L` (`@path:L10` or `@path`), and spot agent-edited files via live badges.
 - **Built-in VCS & Syntax Highlighting for Most Formats** — Unified Git sidebar (`⌘9`) switched from the left rail between **Branches** (grouped branch tree & merge), **Changes** (unified & side-by-side diffs, multi-file checkbox or classic staging, folder batch actions, hunk stage/revert, stash, commit/amend), and **History** (searchable date-grouped commits with inline commit details and `Checkout` / `Cherry-pick` / `Revert`), plus **Git Blame** (`⌥⌘B`), pre-push diff preview, non-blocking Git status toasts, file-tree Git status, and inline diff review comments sent straight to an active agent terminal. TextMate (`ShikiCore`) highlighting covers 45 built-in languages and formats (Swift, TypeScript, Python, Go, Rust, Dockerfile, Terraform/HCL, Groovy, Gradle, Jenkinsfile, Kotlin, Scala, Protobuf, GraphQL, Nginx, Nix, Zig, and more) with filename pattern and shebang auto-detection.
 - **Everything in Tabs — No Legacy Clutter** — No rigid bottom terminal dock vs. editor split. Code files, Git diffs, Ghostty terminals, and AI agents share one unified tab space with flexible splits (`⌘\`, `⌘⇧\`), drag-and-drop across panes, automatic LRU cleanup of old unmodified tabs, and multi-workspace support in one window.
 
@@ -42,9 +42,9 @@ Watch a quick end-to-end walkthrough of workspaces, unified tabs, Ghostty termin
   <img src="docs/assets/demo-workflow.gif" alt="Phasm workflow demo">
 </p>
 
-### CLI AI Agents & Live Hooks
+### CLI AI Agents, OSC 7501 & Live Hooks
 
-Native hooks for **Claude Code**, **Codex**, **Antigravity**, and **OpenCode**, plus custom CLI agents. Monitor `Working`, `Needs Input`, `Done`, `Error`, and `Idle` states across workspaces, jump to the next terminal waiting for input with `⌘J`, and press `⌘⇧L` (or **Send to Terminal**) to pass `@path:L10` or `@path` directly to an agent.
+Zero-config native `OSC 7501` Program Status support works out of the box for compatible CLI agents and tools (even with `enable_agent_control = false`), alongside native hooks for **Claude Code**, **Codex**, **Antigravity**, and **OpenCode**, plus custom CLI agents. Monitor `Working` (with `%` progress), `Permission` / `Question` / `Auth` / `Needs Input`, `Done`, `Error`, and `Idle` states via sidebar badges, tab indicators, and unfocused desktop notifications, jump to the next terminal needing attention with `⌘J`, and press `⌘⇧L` (or **Send to Terminal**) to pass `@path:L10` or `@path` directly to an agent.
 
 <p align="center">
   <img src="Sources/PhasmApp/Resources/Onboarding/agent-hooks.png" width="360" alt="Terminals & Agent Hooks">

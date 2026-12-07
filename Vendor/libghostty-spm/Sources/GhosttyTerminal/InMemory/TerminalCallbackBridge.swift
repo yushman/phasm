@@ -76,6 +76,26 @@ final class TerminalCallbackBridge {
             (delegate as? any TerminalSurfaceProgressReportDelegate)?
                 .terminalDidReportProgress(state: state, percent: percent)
 
+        case GHOSTTY_ACTION_PROGRAM_STATUS:
+            guard let payloadPtr = action.action.program_status else { return }
+            let payload = payloadPtr.pointee
+            guard let state = TerminalProgramStatusState(payload.state) else { return }
+            let report = TerminalProgramStatusReport(
+                state: state,
+                id: payload.id.map { String(cString: $0) },
+                blockKind: TerminalProgramStatusBlockKind(payload.kind),
+                progress: payload.progress < 0 ? nil : Int(payload.progress),
+                app: payload.app.map { String(cString: $0) },
+                title: payload.title.map { String(cString: $0) },
+                message: payload.message.map { String(cString: $0) }
+            )
+            TerminalDebugLog.log(
+                .actions,
+                "callback action=program_status state=\(report.state.rawValue) id=\(report.id ?? "nil") kind=\(report.blockKind?.rawValue ?? "nil") progress=\(report.progress.map { "\($0)" } ?? "nil")"
+            )
+            (delegate as? any TerminalSurfaceProgramStatusDelegate)?
+                .terminalDidReportProgramStatus(report)
+
         case GHOSTTY_ACTION_COLOR_CHANGE:
             let payload = action.action.color_change
             let change = TerminalColorChange(
