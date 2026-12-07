@@ -1,5 +1,9 @@
 # Repository Guidelines
 
+## Pre-Commit
+
+- Always run the `slimspec:ground` skill before committing.
+
 ## Commit Messages
 
 - Use short, lowercase, imperative messages with a type prefix: `<type>: <short description>`
