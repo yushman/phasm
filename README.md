@@ -97,7 +97,7 @@ Keep multiple repositories open side by side in a single window with isolated fi
 
 ### Markdown Preview & Custom Themes
 
-- **Markdown Live Preview (`⌘⇧V`) & Scratch Files (`⌘⇧N`)** — Toggle themed GitHub-Flavored Markdown preview directly in the editor path bar (or open HTML files in your default browser), and jot down ephemeral notes in global Scratch files with automatic empty-file cleanup and 30-day TTL pruning.
+- **Markdown Live Preview (`⌘⇧V`) & Scratch Files (`⌘⇧N`)** — Toggle themed GitHub-Flavored Markdown preview with inline offline Mermaid diagrams (and standalone `.mmd`/`.mermaid` files) directly in the editor path bar (or open HTML files in your default browser), and jot down ephemeral notes in global Scratch files with automatic empty-file cleanup and 30-day TTL pruning.
 - **One Monokai Dark, Ghostty Sync & Custom Theme Editor** — Ships with a crisp One Monokai Dark default palette, automatic **Ghostty (Auto)** theme sync, and a visual **Custom Theme Editor (`Custom...`)** to tweak UI and syntax colors with live preview.
 - **Terminal Font, Cold Resume & In-App Updates** — Customize terminal font family/size (`terminal_font_name`, `terminal_font_size`) layered over `~/.config/ghostty/config`, enable `restore_terminals = true` to re-launch open terminal tabs/splits and cold-resume supported CLI agent sessions on relaunch, and stay up to date via **Phasm → Check for Updates…** with automatic SHA-256 verification.
 

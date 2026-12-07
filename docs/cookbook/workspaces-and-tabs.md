@@ -62,7 +62,7 @@ tab_limit = 12
 
 ## Markdown Preview & Scratch Files
 
-- **Markdown Live Preview (`⌘⇧V`)** — Switch between source editing and themed GitHub-Flavored Markdown preview using the Edit/Preview icon switcher in the editor path bar or **View → Toggle Markdown Preview** (`⌘⇧V`). For `.html` / `.htm` files, the editor path bar also offers an **Open in Browser** button to launch the file in your default web browser.
+- **Markdown Live Preview (`⌘⇧V`)** — Switch between source editing and themed GitHub-Flavored Markdown preview using the Edit/Preview icon switcher in the editor path bar or **View → Toggle Markdown Preview** (`⌘⇧V`). Inline `mermaid` code blocks and standalone `.mmd` / `.mermaid` files render offline as themed SVG diagrams with an **Expand** pan/zoom overlay, **Diagram / Source** toggle, **Copy SVG / Source** actions, and syntax error fallback. For `.html` / `.htm` files, the editor path bar also offers an **Open in Browser** button to launch the file in your default web browser.
 - **Global Scratch Files (`⌘⇧N`)** — Create quick ephemeral notes or snippets via **File → New Scratch File** (`⌘⇧N`), the ToolRail `+` menu, or the tab bar `+` button. Scratch files are stored globally in `~/Library/Application Support/Phasm/scratches/`, listed under **File → Scratch Files**, deleted automatically when closed empty, and pruned after 30 days on startup.
 
 ## Fast Navigation & Search

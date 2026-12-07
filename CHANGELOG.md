@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.4.26] - 2026-12-07
+
+### Added
+- Inline offline **Mermaid** diagram rendering in **Markdown Preview** (`⌘⇧V`) with themed SVG output, an **Expand** pan/zoom overlay, a **Diagram / Source** toggle, **Copy SVG / Source** actions, and syntax error fallback.
+- Standalone `.mmd` and `.mermaid` file preview support (`⌘⇧V`).
+
 ## [0.4.25] - 2026-12-07
 
 ### Fixed
