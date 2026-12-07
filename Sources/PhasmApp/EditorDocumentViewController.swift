@@ -112,6 +112,14 @@ final class EditorDocumentViewController: NSViewController {
         isEditableTextDocument && (fileURL.map(MarkdownRenderer.isMarkdownFile) ?? false)
     }
 
+    var isMermaidDocument: Bool {
+        isEditableTextDocument && (fileURL.map(MarkdownRenderer.isMermaidFile) ?? false)
+    }
+
+    var supportsDocumentPreview: Bool {
+        isMarkdownDocument || isMermaidDocument
+    }
+
     var isHTMLDocument: Bool {
         isEditableTextDocument && (fileURL.map(MarkdownRenderer.isHTMLFile) ?? false)
     }
@@ -121,7 +129,7 @@ final class EditorDocumentViewController: NSViewController {
     }
 
     var isShowingMarkdownPreview: Bool {
-        isMarkdownPreviewActive && isMarkdownDocument
+        isMarkdownPreviewActive && supportsDocumentPreview
     }
 
     var isEditorTextViewFirstResponder: Bool {
@@ -567,7 +575,7 @@ final class EditorDocumentViewController: NSViewController {
     }
 
     func toggleMarkdownPreview() {
-        guard isMarkdownDocument else { return }
+        guard supportsDocumentPreview else { return }
         loadViewIfNeeded()
         isMarkdownPreviewActive.toggle()
         syncMarkdownPreviewVisibility()
@@ -575,7 +583,7 @@ final class EditorDocumentViewController: NSViewController {
 
     private func setMarkdownPreviewActive(_ active: Bool) {
         onActivate?()
-        guard isMarkdownDocument else { return }
+        guard supportsDocumentPreview else { return }
         loadViewIfNeeded()
         guard isMarkdownPreviewActive != active else {
             if !active && isEditableTextDocument {
@@ -609,12 +617,21 @@ final class EditorDocumentViewController: NSViewController {
     private func refreshMarkdownPreview() {
         guard isShowingMarkdownPreview else { return }
         let isDark = currentThemeSignature().isDark
-        markdownPreviewView.render(
-            markdown: textView.text ?? "",
-            baseURL: fileURL,
-            isDark: isDark,
-            palette: activePalette
-        )
+        if isMermaidDocument {
+            markdownPreviewView.renderMermaid(
+                source: textView.text ?? "",
+                baseURL: fileURL,
+                isDark: isDark,
+                palette: activePalette
+            )
+        } else {
+            markdownPreviewView.render(
+                markdown: textView.text ?? "",
+                baseURL: fileURL,
+                isDark: isDark,
+                palette: activePalette
+            )
+        }
     }
 
     private func setupPathBar() {
@@ -719,7 +736,7 @@ final class EditorDocumentViewController: NSViewController {
 
         let hasFile = fileURL != nil
         let isScratch = isScratchDocument
-        let showMarkdownToggle = isMarkdownDocument
+        let showMarkdownToggle = supportsDocumentPreview
         let showOpenInBrowser = isHTMLDocument
 
         markdownModeSwitcher.isEnabled = showMarkdownToggle
@@ -904,7 +921,7 @@ final class EditorDocumentViewController: NSViewController {
 
     private func applyDisplayMode(_ kind: FileDisplayKind) {
         displayKind = kind
-        if kind != .text || !isMarkdownDocument {
+        if kind != .text || !supportsDocumentPreview {
             isMarkdownPreviewActive = false
         }
         let showPreview = isShowingMarkdownPreview

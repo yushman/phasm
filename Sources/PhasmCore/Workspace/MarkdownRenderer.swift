@@ -3,6 +3,7 @@ import Foundation
 public enum MarkdownRenderer {
     private static let markdownExtensions: Set<String> = ["md", "markdown", "mdown", "mkd"]
     private static let htmlExtensions: Set<String> = ["html", "htm"]
+    private static let mermaidExtensions: Set<String> = ["mmd", "mermaid"]
 
     public static func isMarkdownFile(_ url: URL) -> Bool {
         markdownExtensions.contains(url.pathExtension.lowercased())
@@ -12,10 +13,36 @@ public enum MarkdownRenderer {
         htmlExtensions.contains(url.pathExtension.lowercased())
     }
 
+    public static func isMermaidFile(_ url: URL) -> Bool {
+        mermaidExtensions.contains(url.pathExtension.lowercased())
+    }
+
     public static func renderDocumentHTML(
         from markdown: String,
         isDark: Bool,
         palette: PhasmColorPalette? = nil
+    ) -> String {
+        let body = renderBodyHTML(from: markdown)
+        return renderHTMLDocument(body: body, mainClass: nil, isDark: isDark, palette: palette)
+    }
+
+    public static func renderMermaidDocumentHTML(
+        from source: String,
+        isDark: Bool,
+        palette: PhasmColorPalette? = nil
+    ) -> String {
+        let normalized = source
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+        let body = renderMermaidBlock(source: normalized)
+        return renderHTMLDocument(body: body, mainClass: "mermaid-standalone", isDark: isDark, palette: palette)
+    }
+
+    private static func renderHTMLDocument(
+        body: String,
+        mainClass: String?,
+        isDark: Bool,
+        palette: PhasmColorPalette?
     ) -> String {
         let effectiveDark = palette.map { $0.appearance == .dark } ?? isDark
         let bg = palette?.background ?? (effectiveDark ? "#14161a" : "#ffffff")
@@ -27,8 +54,14 @@ public enum MarkdownRenderer {
         let subtleBorder = effectiveDark ? "rgba(255,255,255,0.08)" : "rgba(0,0,0,0.08)"
         let inlineCodeBg = effectiveDark ? "rgba(255,255,255,0.08)" : "rgba(175,184,193,0.22)"
         let tableStripe = effectiveDark ? "rgba(255,255,255,0.03)" : "rgba(0,0,0,0.025)"
+        let buttonHoverBg = effectiveDark ? "rgba(255,255,255,0.09)" : "rgba(0,0,0,0.06)"
+        let buttonActiveBg = effectiveDark ? "rgba(255,255,255,0.15)" : "rgba(0,0,0,0.11)"
+        let errorBg = effectiveDark ? "rgba(248,81,73,0.14)" : "rgba(207,34,46,0.08)"
+        let errorBorder = effectiveDark ? "rgba(248,81,73,0.38)" : "rgba(207,34,46,0.28)"
+        let errorFg = effectiveDark ? "#ff7b72" : "#cf222e"
+        let overlayBackdrop = effectiveDark ? "rgba(10,12,16,0.88)" : "rgba(245,247,250,0.92)"
         let colorScheme = effectiveDark ? "dark" : "light"
-        let body = renderBodyHTML(from: markdown)
+        let mainTag = mainClass.map { "<main class=\"\($0)\">" } ?? "<main>"
 
         return """
         <!DOCTYPE html>
@@ -53,6 +86,10 @@ public enum MarkdownRenderer {
           max-width: 860px;
           margin: 0 auto;
           padding: 28px 36px 64px;
+        }
+        main.mermaid-standalone {
+          max-width: 100%;
+          padding: 20px 24px 36px;
         }
         h1, h2, h3, h4, h5, h6 {
           margin: 1.4em 0 0.55em;
@@ -147,14 +184,190 @@ public enum MarkdownRenderer {
           border-radius: 6px;
         }
         del { color: \(fgSecondary); }
+        .mermaid-block {
+          margin: 0 0 1.2em;
+          background: \(surface);
+          border: 1px solid \(subtleBorder);
+          border-radius: 8px;
+          overflow: hidden;
+        }
+        .mermaid-toolbar {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 8px;
+          padding: 6px 10px;
+          border-bottom: 1px solid \(subtleBorder);
+          background: \(bg);
+          font-size: 11.5px;
+        }
+        .mermaid-label {
+          color: \(fgSecondary);
+          font-weight: 600;
+          letter-spacing: 0.02em;
+          user-select: none;
+        }
+        .mermaid-actions {
+          display: flex;
+          align-items: center;
+          gap: 4px;
+          flex-wrap: wrap;
+        }
+        .mermaid-btn {
+          appearance: none;
+          border: 1px solid \(subtleBorder);
+          background: transparent;
+          color: \(fgSecondary);
+          font-family: inherit;
+          font-size: 11.5px;
+          font-weight: 500;
+          line-height: 1.2;
+          padding: 3px 8px;
+          border-radius: 5px;
+          cursor: pointer;
+          user-select: none;
+        }
+        .mermaid-btn:hover:not(:disabled) {
+          background: \(buttonHoverBg);
+          color: \(fg);
+        }
+        .mermaid-btn:active:not(:disabled) {
+          background: \(buttonActiveBg);
+        }
+        .mermaid-btn:disabled {
+          opacity: 0.45;
+          cursor: default;
+        }
+        .mermaid-error {
+          padding: 8px 12px;
+          background: \(errorBg);
+          border-bottom: 1px solid \(errorBorder);
+          color: \(errorFg);
+          font-family: "SF Mono", ui-monospace, Menlo, Consolas, monospace;
+          font-size: 12px;
+          line-height: 1.45;
+          white-space: pre-wrap;
+        }
+        .mermaid-diagram {
+          padding: 16px;
+          overflow-x: auto;
+          display: flex;
+          justify-content: center;
+          align-items: center;
+          cursor: zoom-in;
+          min-height: 48px;
+        }
+        .mermaid-diagram svg {
+          max-width: 100%;
+          height: auto;
+          display: block;
+        }
+        .mermaid-source {
+          margin: 0;
+          border: 0;
+          border-radius: 0;
+          background: transparent;
+        }
+        .mermaid-block:not([data-rendered="true"]) .mermaid-diagram {
+          display: none;
+        }
+        .mermaid-block[data-rendered="true"][data-mode="diagram"] .mermaid-source {
+          display: none;
+        }
+        .mermaid-block[data-rendered="true"][data-mode="source"] .mermaid-diagram {
+          display: none;
+        }
+        .mermaid-overlay {
+          position: fixed;
+          inset: 0;
+          z-index: 9999;
+          background: \(overlayBackdrop);
+          backdrop-filter: blur(6px);
+          -webkit-backdrop-filter: blur(6px);
+          display: flex;
+          flex-direction: column;
+        }
+        .mermaid-overlay[hidden] {
+          display: none;
+        }
+        .mermaid-overlay-bar {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 12px;
+          padding: 10px 14px;
+          background: \(surface);
+          border-bottom: 1px solid \(border);
+          font-size: 12px;
+        }
+        .mermaid-overlay-title {
+          color: \(fgSecondary);
+          font-weight: 600;
+          user-select: none;
+        }
+        .mermaid-overlay-controls {
+          display: flex;
+          align-items: center;
+          gap: 6px;
+        }
+        .mermaid-overlay-zoom {
+          min-width: 44px;
+          text-align: center;
+          color: \(fg);
+          font-variant-numeric: tabular-nums;
+          font-size: 11.5px;
+          user-select: none;
+        }
+        .mermaid-overlay-stage {
+          flex: 1;
+          position: relative;
+          overflow: hidden;
+          cursor: grab;
+          user-select: none;
+        }
+        .mermaid-overlay-stage.is-dragging {
+          cursor: grabbing;
+        }
+        .mermaid-overlay-canvas {
+          position: absolute;
+          top: 0;
+          left: 0;
+          transform-origin: 0 0;
+          will-change: transform;
+        }
+        .mermaid-overlay-canvas svg {
+          display: block;
+          max-width: none;
+          height: auto;
+        }
         </style>
         </head>
         <body>
-        <main>
+        \(mainTag)
         \(body)
         </main>
         </body>
         </html>
+        """
+    }
+
+    private static func renderMermaidBlock(source: String) -> String {
+        let escapedCode = escapeHTML(source)
+        return """
+        <div class="mermaid-block" data-mode="diagram">
+        <div class="mermaid-toolbar">
+        <span class="mermaid-label">Mermaid</span>
+        <div class="mermaid-actions">
+        <button type="button" class="mermaid-btn" data-action="toggle-mode" title="Show Source">Source</button>
+        <button type="button" class="mermaid-btn" data-action="copy-svg" title="Copy SVG" disabled>Copy SVG</button>
+        <button type="button" class="mermaid-btn" data-action="copy-source" title="Copy Source">Copy Source</button>
+        <button type="button" class="mermaid-btn" data-action="expand" title="Expand Diagram" disabled>Expand</button>
+        </div>
+        </div>
+        <div class="mermaid-error" hidden></div>
+        <div class="mermaid-diagram" data-action="expand" title="Click to expand"></div>
+        <pre class="mermaid-source"><code class="language-mermaid">\(escapedCode)</code></pre>
+        </div>
         """
     }
 
@@ -340,12 +553,17 @@ public enum MarkdownRenderer {
                     codeLines.append(lines[i])
                     i += 1
                 }
-                let escapedCode = escapeHTML(codeLines.joined(separator: "\n"))
-                if let lang = fence.language, !lang.isEmpty {
-                    let safeLang = escapeHTML(lang)
-                    html.append("<pre><code class=\"language-\(safeLang)\">\(escapedCode)</code></pre>")
+                let rawCode = codeLines.joined(separator: "\n")
+                if let lang = fence.language, lang.lowercased() == "mermaid" {
+                    html.append(renderMermaidBlock(source: rawCode))
                 } else {
-                    html.append("<pre><code>\(escapedCode)</code></pre>")
+                    let escapedCode = escapeHTML(rawCode)
+                    if let lang = fence.language, !lang.isEmpty {
+                        let safeLang = escapeHTML(lang)
+                        html.append("<pre><code class=\"language-\(safeLang)\">\(escapedCode)</code></pre>")
+                    } else {
+                        html.append("<pre><code>\(escapedCode)</code></pre>")
+                    }
                 }
                 continue
             }

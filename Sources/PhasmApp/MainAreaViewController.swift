@@ -550,7 +550,7 @@ final class MainAreaViewController: NSViewController {
 
     func canToggleMarkdownPreview(in workspace: WorkspaceContext) -> Bool {
         guard let tabID = activeEditorTabID(in: workspace) else { return false }
-        return editorControllers[tabID]?.isMarkdownDocument == true
+        return editorControllers[tabID]?.supportsDocumentPreview == true
     }
 
     func isMarkdownPreviewActive(in workspace: WorkspaceContext) -> Bool {

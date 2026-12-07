@@ -277,4 +277,52 @@ final class MarkdownRendererTests: XCTestCase {
         XCTAssertTrue(html.contains(#"<h3 id="hooks-1">Hooks</h3>"#))
         XCTAssertTrue(html.contains(#"<h2 id="hooks-2">Hooks</h2>"#))
     }
+
+    func testClassifiesMermaidFileExtensions() {
+        XCTAssertTrue(MarkdownRenderer.isMermaidFile(URL(fileURLWithPath: "/tmp/arch.mmd")))
+        XCTAssertTrue(MarkdownRenderer.isMermaidFile(URL(fileURLWithPath: "/tmp/FLOW.MERMAID")))
+        XCTAssertFalse(MarkdownRenderer.isMermaidFile(URL(fileURLWithPath: "/tmp/README.md")))
+        XCTAssertFalse(MarkdownRenderer.isMermaidFile(URL(fileURLWithPath: "/tmp/app.swift")))
+    }
+
+    func testRendersMermaidFencedCodeBlockAsContainerWithToolbarAndEscapedSource() {
+        let md = """
+        # Architecture
+
+        ```mermaid
+        graph TD
+            A["Client <web>"] --> B["API & DB"]
+        ```
+        """
+        let html = MarkdownRenderer.renderBodyHTML(from: md)
+
+        XCTAssertTrue(html.contains(#"<div class="mermaid-block""#))
+        XCTAssertTrue(html.contains(#"class="mermaid-toolbar""#))
+        XCTAssertTrue(html.contains(#"data-action="toggle-mode""#))
+        XCTAssertTrue(html.contains(#"data-action="copy-svg""#))
+        XCTAssertTrue(html.contains(#"data-action="copy-source""#))
+        XCTAssertTrue(html.contains(#"data-action="expand""#))
+        XCTAssertTrue(html.contains(#"class="mermaid-diagram""#))
+        XCTAssertTrue(html.contains(#"class="mermaid-error""#))
+        XCTAssertTrue(html.contains(#"<pre class="mermaid-source"><code class="language-mermaid">"#))
+        XCTAssertTrue(html.contains("A[&quot;Client &lt;web&gt;&quot;] --&gt; B[&quot;API &amp; DB&quot;]"))
+    }
+
+    func testRenderMermaidDocumentHTMLIncludesThemeStylesAndMermaidBlock() {
+        let palette = PhasmThemePresets.all.first { $0.id == "tokyo-night" }!
+        let doc = MarkdownRenderer.renderMermaidDocumentHTML(
+            from: "sequenceDiagram\n  Alice->>Bob: Hello <world>",
+            isDark: true,
+            palette: palette
+        )
+
+        XCTAssertTrue(doc.contains("<!DOCTYPE html>"))
+        XCTAssertTrue(doc.contains(palette.background))
+        XCTAssertTrue(doc.contains(palette.foreground))
+        XCTAssertTrue(doc.contains(".mermaid-block"))
+        XCTAssertTrue(doc.contains(".mermaid-error"))
+        XCTAssertTrue(doc.contains(".mermaid-overlay"))
+        XCTAssertTrue(doc.contains(#"<main class="mermaid-standalone">"#))
+        XCTAssertTrue(doc.contains("Alice-&gt;&gt;Bob: Hello &lt;world&gt;"))
+    }
 }
