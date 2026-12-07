@@ -40,6 +40,7 @@ final class EditorGutterView: NSView {
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         translatesAutoresizingMaskIntoConstraints = false
+        clipsToBounds = true
     }
 
     @available(*, unavailable)
@@ -128,7 +129,7 @@ final class EditorGutterView: NSView {
         let hairline = PhasmColors.hairline.resolvedColor(in: self)
 
         mainBackground.setFill()
-        dirtyRect.fill()
+        dirtyRect.intersection(bounds).fill()
 
         renderedRows.removeAll(keepingCapacity: true)
 
