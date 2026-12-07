@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.4.25] - 2026-12-07
+
+### Fixed
+- Fixed Find in Files code preview jumping or scrolling vertically when scrolling horizontally.
+
 ## [0.4.24] - 2026-12-07
 
 ### Fixed
