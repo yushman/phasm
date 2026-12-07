@@ -14,6 +14,22 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Setup Zig
+        uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.1
+
+      - name: Cache GhosttyKit.xcframework
+        id: ghosttykit-cache
+        uses: actions/cache@v4
+        with:
+          path: Vendor/GhosttyKit.xcframework
+          key: ghosttykit-macos-arm64-${{ hashFiles('Scripts/build-ghosttykit.sh', 'Scripts/patches/ghostty-osc-7501.patch') }}
+
+      - name: Build GhosttyKit.xcframework
+        if: steps.ghosttykit-cache.outputs.cache-hit != 'true'
+        run: ./Scripts/build-ghosttykit.sh
+
       - name: Build app bundle
         run: ./Scripts/build-app.sh --release --no-install --xcodebuild
 

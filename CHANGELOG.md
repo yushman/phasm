@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.4.27] - 2026-12-08
+
+### Added
+- Native zero-config **OSC 7501 (Program Status Protocol)** support wired end-to-end through patched `libghostty` (`OSC 7501 ; ? ST` capability query + `idle`, `working`, `done`, `blocked` with `kind=permission|question|auth`, `error`, `progress`, `clear`, and `id` subagent records).
+- Sidebar block-kind badges (`Permission`, `Question`, `Auth`, `Needs Input`), numeric progress (`Working 42%`), colored tab pill status indicators with tooltips, block-kind-tailored desktop notifications, and `Cmd+J` attention routing active by default even when `enable_agent_control = false`.
+- Seamless last-write-wins coexistence between `OSC 7501` status updates and existing `phasm` socket hooks while preserving subagents and cold session resume metadata.
+
 ## [0.4.26] - 2026-12-07
 
 ### Added
