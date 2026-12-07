@@ -37,3 +37,6 @@ Recorded from the global code review for future cleanup:
 - **L13** `Sources/PhasmApp/AppMain.swift`: synchronous `classifyFile`/`String(contentsOf:)` on `@MainActor` during watcher/git reloads.
 - **L14** `Sources/PhasmApp/SettingsWindowController.swift`: `abbreviateHomePath` prefix edge case (e.g. `/Users/alice2`) and optimistic `agentControlToggled` state drift.
 - **L15** `Sources/PhasmApp/DesignTokens.swift` (re-parsing hex on every `PhasmColors` read), `Sources/PhasmApp/DiffContentView.swift` (1px gap when `reviewBar` is hidden), and dead `isReloadingTree` / `focusedSection` properties.
+
+## 5. Antigravity Subagent Permission Prompts
+- In Antigravity (`agy`), a subagent can occasionally block and surface a permission prompt in the main session. Phasm's Antigravity hook/status integration (`AgyHookSupport` / agent state handling) should detect and handle this blocked/waiting-for-permission state properly.
