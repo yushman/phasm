@@ -1,73 +1,34 @@
 # Phasm Roadmap
 
-Planned capabilities building on the core AIDE architecture (native macOS AppKit + `libghostty` + `STTextView` + Git diff), keeping the zero-LSP, low-overhead design.
+High-level direction for Phasm — a ~28 MB, 100% native macOS AppKit + `libghostty` IDE built around CLI AI agents, keeping a zero-LSP, zero-Electron, zero-telemetry design.
+
+For the prioritized, actionable task list, see [BACKLOG.md](BACKLOG.md).
 
 ---
 
-## 1. Local Control API & Enhanced `Terminal Works`
+## Upcoming
 
-Foundation layer for agent observability, notifications, and lightweight extensions.
+### 1. Native `OSC 7501` & Scriptable `phasm` CLI
+- Adopt `OSC 7501` (Program Status Protocol) directly through `libghostty` for reliable agent states (`idle`, `working`, `done`, `blocked`, `error`, `progress`) across Claude Code, Codex CLI, and OpenCode without brittle hook maintenance.
+- Extend the existing `control.sock` + `phasm` CLI (`open`, `diff`, `notify`) with `status`, `split`, `send`, and `capture` JSON commands so CLI agents and Agent Teams can orchestrate panes and open files/diffs directly in native Phasm tabs.
 
-- **Control Socket & CLI (`phasm.sock` / `phasm`)**:
-  - Local Unix domain socket started by Phasm; every spawned terminal receives `PHASM_SOCKET` and `PHASM_SESSION_ID` in its environment.
-  - CLI entrypoint (`phasm open <path[:line]>`, `phasm diff <path>`, `phasm status`, `phasm notify`) for scripts, hooks, and agents.
-- **Agent Event Reporting**:
-  - Lightweight hook/event adapters for CLI agents (Claude Code hooks, Codex, Antigravity, OpenCode) pushing structured events (`task_started`, `subagent_spawned`, `subagent_finished`, `needs_approval`, `idle`, `error`, usage/duration).
-- **Rich `Terminal Works` UI**:
-  - Expandable subagent tree and active task summary under each terminal row.
-  - Explicit attention states (`working`, `needs input`, `done`, `error`).
-- **Attention Queue**:
-  - macOS notifications on `needs_approval` / completion for unfocused sessions.
-  - Global shortcut (e.g. `Cmd+J`) cycling focus exclusively across terminals waiting for user action.
+### 2. Worktree Orchestrator (`1 Agent = 1 Git Worktree`)
+- Auto-discover all worktrees via `git worktree list` (including `.claude/worktrees` and `$CODEX_HOME/worktrees`) nested under their parent workspace in the sidebar.
+- One-click **New Worktree + Agent** launch, optional `.phasm.toml` setup/teardown hooks, and merge/prune cleanup.
 
----
+### 3. Faster Review & Attention Loop
+- Lightweight visual **"Last Turn Diff"** triggered on `OSC 7501` `working -> done` transitions.
+- Pinned **Needs Input** attention section in the Workspaces sidebar and browser-like focus history (`Cmd+[` / `Cmd+]`).
+- Per-workspace manual Account Profiles (`CLAUDE_CONFIG_DIR` / `CODEX_HOME`).
 
-## 2. Inline Review -> Agent & Editor Context Sending
-
-Tight feedback loop between diff/code inspection and CLI agents.
-
-- **Inline Diff Comments**:
-  - Add inline review comments on lines or hunks in `DiffView` (GitHub PR style), stored per workspace.
-  - **Send Review -> Agent**: assemble all pending comments (`path:L10-L25`, code snippet, note) into a compact structured prompt and inject into the target terminal PTY via bracketed paste.
-- **Send Selection from Editor**:
-  - Shortcut (e.g. `Cmd+Shift+L`) sends `@relative/path:Lstart-Lend` (with optional snippet) to the active agent terminal.
+### 4. Release Distribution
+- Signed and notarized macOS releases (Apple Developer ID) to eliminate `xattr -cr` quarantine steps on manual installs.
 
 ---
 
-## 3. Worktree Orchestrator (`1 Agent = 1 Git Worktree`)
+## Shipped Core Milestones
 
-Parallel, conflict-free agent execution inside the same repository.
-
-- **One-Click Worktree Launch**:
-  - `+ Add ▾` -> **New Agent in Worktree** creates an isolated worktree outside the repo tree (e.g. `~/.local/share/phasm/worktrees/<repo>/<branch>`) and starts the chosen `AgentPreset` there.
-- **Hierarchical Workspace Sidebar**:
-  - Display active worktrees nested under their parent `WorkspaceContext`.
-- **Worktree Lifecycle Actions**:
-  - Diff against base branch, merge/squash into base, and clean up worktree + branch from the sidebar.
-
----
-
-## 4. Editor Enhancements (Themes, Grammars, CLI Formatters)
-
-- **Themes**:
-  - Auto-sync color palette from `~/.config/ghostty/config` (matching terminal and editor out of the box).
-  - Built-in theme presets configurable via `config.toml`.
-- **Syntax Coverage**:
-  - Expand Tree-sitter language grammars beyond the initial bundled set in `STPluginNeon`.
-- **CLI Auto-Formatters**:
-  - Zero-LSP `[[formatters]]` configuration in `config.toml` / `.phasm.toml` mapping extensions to external CLI formatters (`swift-format`, `biome`, `prettier`, `ruff`, `rustfmt`, etc.).
-  - Run on save or via shortcut over stdin/stdout while respecting `AgentChangeTracker` suppression.
-- **Gutter Git-Diff & Code Editing Ergonomics**:
-  - Live gutter diff markers (added / modified / deleted) in `STTextView` synced with git and agent edits.
-  - Lightweight code editing ergonomics: auto-close brackets/quotes, smart auto-indent, `Cmd+/` toggle line comment, `Opt+Up/Down` move lines, and matching bracket highlight.
-
----
-
-## 5. Lightweight Declarative Plugins
-
-Extensible workflow without an embedded JS/WASM runtime.
-
-- **Plugin Manifests** (`~/.config/phasm/plugins/<name>/plugin.toml`):
-  - **Agent Adapters**: declare custom CLI agents and their hook/status integration for `Terminal Works`.
-  - **Custom Actions**: context menu / command palette actions invoked with `PHASM_FILE`, `PHASM_LINE`, `PHASM_SELECTION`, `PHASM_WORKSPACE`, and `PHASM_SOCKET`.
-  - **External Formatters & Themes**: packaged using the same config primitives.
+- **Local Control Socket & Agent Hooks**: `control.sock`, `PHASM_SOCKET` / `PHASM_SESSION_ID` / `PHASM_WORKSPACE_ID` / `PHASM_CLI`, native hook adapters for Claude Code, Codex, Antigravity, and OpenCode, `Terminal Works` subagent tree, macOS notifications, and `Cmd+J` attention cycling.
+- **Inline Diff Review & Context Sending**: per-workspace inline diff comments, batched **Send Review -> Agent** via Ghostty bracketed paste, and `Cmd+Shift+L` editor selection reference sending.
+- **Native Editor & Themes**: 45 bundled TextMate grammars (`ShikiCore`), Ghostty theme auto-sync + presets + custom theme editor, zero-LSP `[[formatters]]`, live Git gutter markers, auto-close brackets/quotes, smart indent, `Cmd+/`, `Opt+Up/Down`, and matching bracket highlight.
+- **Declarative Plugins**: manifest-based `~/.config/phasm/plugins/` and `.phasm/plugins/` support for custom agents, actions, formatters, and themes.
