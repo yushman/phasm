@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.4.29] - 2026-12-08
+
+### Added
+- **Git Worktree Auto-Discovery & Lifecycle**: automatically discovers linked git worktrees via `git worktree list --porcelain` (including `.claude/worktrees` and `$CODEX_HOME/worktrees`) and displays them nested under their parent workspace in the **Workspaces** sidebar with branch name, dirty count, ahead/behind, and `stale` indicators.
+- Lazy worktree workspace opening on click (preserving full editor, Git diff, inline review, and nested terminal/agent rows under the worktree without duplicating top-level workspaces) with backwards-compatible project persistence.
+- Right-click context menus for worktree lifecycle management: **New Worktree…** (`../<repo>-worktrees/<name>` with optional branch name and agent/shell launch), **Open Terminal**, **Launch Agent ▸**, **Merge into `<branch>` & Remove** (aborting and preserving the worktree on merge conflict), **Remove Worktree** (with dirty/locked confirmation), **Prune Stale Worktrees**, and **Reveal in Finder**.
+
 ## [0.4.28] - 2026-12-08
 
 ### Fixed
