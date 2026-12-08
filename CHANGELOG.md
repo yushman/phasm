@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.4.28] - 2026-12-08
+
+### Fixed
+- Pinned `Lakr233/libghostty-spm` build tooling commit in `Scripts/build-ghosttykit.sh` so CI builds of patched `GhosttyKit.xcframework` remain reproducible.
+
 ## [0.4.27] - 2026-12-08
 
 ### Added

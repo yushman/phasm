@@ -15,6 +15,7 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 GHOSTTY_SRC="${GHOSTTY_SRC:-$ROOT_DIR/Vendor/ghostty}"
 SPM_BUILD_DIR="${LIBGHOSTTY_SPM_BUILD:-$ROOT_DIR/Vendor/libghostty-spm-build}"
+SPM_BUILD_REF="${LIBGHOSTTY_SPM_REF:-54ceb7386c124b215b90793d21d7157bfac7e797}"
 OSC7501_PATCH="$ROOT_DIR/Scripts/patches/ghostty-osc-7501.patch"
 OUTPUT_DIR="$ROOT_DIR/Vendor"
 XCFRAMEWORK_OUT="$OUTPUT_DIR/GhosttyKit.xcframework"
@@ -55,9 +56,12 @@ if [ ! -f "$OSC7501_PATCH" ]; then
 fi
 
 if [ ! -d "$SPM_BUILD_DIR" ]; then
-  echo "[*] Cloning Lakr233/libghostty-spm build tooling into $SPM_BUILD_DIR..."
-  mkdir -p "$(dirname "$SPM_BUILD_DIR")"
-  git clone --depth 1 https://github.com/Lakr233/libghostty-spm.git "$SPM_BUILD_DIR"
+  echo "[*] Cloning Lakr233/libghostty-spm at $SPM_BUILD_REF into $SPM_BUILD_DIR..."
+  mkdir -p "$SPM_BUILD_DIR"
+  git -C "$SPM_BUILD_DIR" init
+  git -C "$SPM_BUILD_DIR" remote add origin https://github.com/Lakr233/libghostty-spm.git
+  git -C "$SPM_BUILD_DIR" fetch --depth 1 origin "$SPM_BUILD_REF"
+  git -C "$SPM_BUILD_DIR" checkout FETCH_HEAD
 fi
 
 GHOSTTY_REF="$(tr -d '[:space:]' < "$SPM_BUILD_DIR/Ghostty.ref")"
