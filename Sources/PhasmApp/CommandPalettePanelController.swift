@@ -10,11 +10,15 @@ final class CommandPalettePanelController: NSWindowController, NSWindowDelegate,
     var onOpenGitConsole: (() -> Void)?
     var onGitBlameLine: (() -> Void)?
     var onGitHistoryForFile: (() -> Void)?
+    var onNavigateBack: (() -> Void)?
+    var onNavigateForward: (() -> Void)?
     var onOpenCookbook: ((_ pageID: String?, _ anchor: String?) -> Void)?
 
     private enum PaletteItem {
         case openSettings
         case newWindow
+        case navigateBack
+        case navigateForward
         case gitConsole
         case gitBlameLine
         case gitHistoryForFile
@@ -27,6 +31,8 @@ final class CommandPalettePanelController: NSWindowController, NSWindowDelegate,
             switch self {
             case .openSettings: return "Open Settings"
             case .newWindow: return "New Window"
+            case .navigateBack: return "Navigate Back"
+            case .navigateForward: return "Navigate Forward"
             case .gitConsole: return "Git Console"
             case .gitBlameLine: return "Git Blame Line"
             case .gitHistoryForFile: return "Git History for File"
@@ -43,6 +49,10 @@ final class CommandPalettePanelController: NSWindowController, NSWindowDelegate,
                 return "Configure theme, editor, hooks, and CLI agents"
             case .newWindow:
                 return "Open a new independent Phasm window"
+            case .navigateBack:
+                return "Jump to previous focused workspace, tab, or terminal"
+            case .navigateForward:
+                return "Jump to next focused workspace, tab, or terminal"
             case .gitConsole:
                 return "Inspect recent Git command output and errors"
             case .gitBlameLine:
@@ -69,6 +79,10 @@ final class CommandPalettePanelController: NSWindowController, NSWindowDelegate,
                 return "⌘,"
             case .newWindow:
                 return "⇧⌘N"
+            case .navigateBack:
+                return "⌘["
+            case .navigateForward:
+                return "⌘]"
             case .gitConsole:
                 return nil
             case .gitBlameLine:
@@ -90,6 +104,10 @@ final class CommandPalettePanelController: NSWindowController, NSWindowDelegate,
                 return "open settings preferences config theme editor font hooks agents".contains(query)
             case .newWindow:
                 return "new window open independent".contains(query)
+            case .navigateBack:
+                return "navigate back previous focus history".contains(query)
+            case .navigateForward:
+                return "navigate forward next focus history".contains(query)
             case .gitConsole:
                 return "git console log output errors diagnostics".contains(query)
             case .gitBlameLine:
@@ -158,10 +176,19 @@ final class CommandPalettePanelController: NSWindowController, NSWindowDelegate,
         themes: [PhasmColorPalette] = PhasmThemePresets.all,
         activeTheme: PhasmTheme = .system,
         includeGitFileCommands: Bool = false,
+        canNavigateBack: Bool = false,
+        canNavigateForward: Bool = false,
         cookbookIndex: CookbookIndex? = nil
     ) {
         self.cookbookIndex = cookbookIndex
-        var items: [PaletteItem] = [.openSettings, .newWindow, .gitConsole]
+        var items: [PaletteItem] = [.openSettings, .newWindow]
+        if canNavigateBack {
+            items.append(.navigateBack)
+        }
+        if canNavigateForward {
+            items.append(.navigateForward)
+        }
+        items.append(.gitConsole)
         if includeGitFileCommands {
             items.append(.gitBlameLine)
             items.append(.gitHistoryForFile)
@@ -437,6 +464,10 @@ final class CommandPalettePanelController: NSWindowController, NSWindowDelegate,
             onOpenSettings?()
         case .newWindow:
             onNewWindow?()
+        case .navigateBack:
+            onNavigateBack?()
+        case .navigateForward:
+            onNavigateForward?()
         case .gitConsole:
             onOpenGitConsole?()
         case .gitBlameLine:

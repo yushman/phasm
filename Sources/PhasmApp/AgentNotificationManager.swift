@@ -7,7 +7,7 @@ final class AgentNotificationManager: NSObject, UNUserNotificationCenterDelegate
     var onSelectTerminal: ((UUID, UUID) -> Void)?
 
     private var isConfigured = false
-    private var authorizationTask: Task<Bool, Never>?
+    private var inFlightAuthorizationTask: Task<Bool, Never>?
 
     private static var isBundledApp: Bool {
         Bundle.main.bundleURL.pathExtension == "app" && Bundle.main.bundleIdentifier != nil
@@ -18,18 +18,33 @@ final class AgentNotificationManager: NSObject, UNUserNotificationCenterDelegate
         isConfigured = true
         let center = UNUserNotificationCenter.current()
         center.delegate = self
-        _ = ensureAuthorizationTask()
+        Task { @MainActor [weak self] in
+            _ = await self?.resolveAuthorization()
+        }
     }
 
-    private func ensureAuthorizationTask() -> Task<Bool, Never> {
-        if let existing = authorizationTask {
-            return existing
+    private func resolveAuthorization() async -> Bool {
+        let center = UNUserNotificationCenter.current()
+        let settings = await center.notificationSettings()
+        switch settings.authorizationStatus {
+        case .authorized, .provisional:
+            return true
+        case .denied:
+            return false
+        case .notDetermined:
+            if let existing = inFlightAuthorizationTask {
+                return await existing.value
+            }
+            let task = Task { @MainActor () -> Bool in
+                (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])) ?? false
+            }
+            inFlightAuthorizationTask = task
+            let granted = await task.value
+            inFlightAuthorizationTask = nil
+            return granted
+        @unknown default:
+            return false
         }
-        let task = Task.detached { () -> Bool in
-            (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])) ?? false
-        }
-        authorizationTask = task
-        return task
     }
 
     func post(
@@ -41,13 +56,13 @@ final class AgentNotificationManager: NSObject, UNUserNotificationCenterDelegate
         guard Self.isBundledApp else { return }
         activateIfSupported()
 
-        let authTask = ensureAuthorizationTask()
         let identifier = "phasm-agent-\(UUID().uuidString)"
         let workspaceIDString = workspaceID?.uuidString
         let tabIDString = tabID?.uuidString
 
-        Task { @MainActor in
-            let granted = await authTask.value
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let granted = await self.resolveAuthorization()
             guard granted else { return }
 
             let content = UNMutableNotificationContent()

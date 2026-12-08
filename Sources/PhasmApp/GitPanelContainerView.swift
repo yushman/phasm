@@ -68,6 +68,7 @@ final class GitPanelContainerView: NSView, PhasmThemeRefreshable {
         remoteBranches: [String],
         recentBranches: [String],
         stashes: [GitStashEntry],
+        lastTurnSnapshot: GitTurnSnapshot? = nil,
         isRemoteBusy: Bool
     ) {
         self.rootURL = rootURL
@@ -92,6 +93,7 @@ final class GitPanelContainerView: NSView, PhasmThemeRefreshable {
             rootURL: rootURL,
             gitStatus: gitStatus,
             stashes: stashes,
+            lastTurnSnapshot: lastTurnSnapshot,
             isRemoteBusy: isRemoteBusy
         )
 

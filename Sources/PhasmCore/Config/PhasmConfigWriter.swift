@@ -13,6 +13,7 @@ public enum PhasmConfigWriter: Sendable {
         public var enableAgentControl: Bool
         public var restoreTerminals: Bool
         public var checkForUpdatesAutomatically: Bool
+        public var enableNotifications: Bool
         public var gitStagingMode: GitStagingMode
 
         public init(
@@ -27,6 +28,7 @@ public enum PhasmConfigWriter: Sendable {
             enableAgentControl: Bool = false,
             restoreTerminals: Bool = false,
             checkForUpdatesAutomatically: Bool = true,
+            enableNotifications: Bool = true,
             gitStagingMode: GitStagingMode = .multiFile
         ) {
             self.theme = theme
@@ -40,6 +42,7 @@ public enum PhasmConfigWriter: Sendable {
             self.enableAgentControl = enableAgentControl
             self.restoreTerminals = restoreTerminals
             self.checkForUpdatesAutomatically = checkForUpdatesAutomatically
+            self.enableNotifications = enableNotifications
             self.gitStagingMode = gitStagingMode
         }
 
@@ -55,6 +58,7 @@ public enum PhasmConfigWriter: Sendable {
             self.enableAgentControl = config.enableAgentControl
             self.restoreTerminals = config.restoreTerminals
             self.checkForUpdatesAutomatically = config.checkForUpdatesAutomatically
+            self.enableNotifications = config.enableNotifications
             self.gitStagingMode = config.gitStagingMode
         }
     }
@@ -142,6 +146,7 @@ public enum PhasmConfigWriter: Sendable {
             ("enableagentcontrol", "enable_agent_control", settings.enableAgentControl ? "true" : "false"),
             ("restoreterminals", "restore_terminals", settings.restoreTerminals ? "true" : "false"),
             ("checkforupdatesautomatically", "check_for_updates_automatically", settings.checkForUpdatesAutomatically ? "true" : "false"),
+            ("enablenotifications", "enable_notifications", settings.enableNotifications ? "true" : "false"),
             ("gitstagingmode", "git_staging_mode", quoteTOMLString(settings.gitStagingMode.rawValue)),
         ]
     }
@@ -664,6 +669,13 @@ public enum PhasmConfigWriter: Sendable {
         if cleanSection == "features" || cleanSection == "experimental" {
             switch cleanKey {
             case "agentcontrol", "enableagentcontrol": return "enableagentcontrol"
+            case "notifications", "enablenotifications": return "enablenotifications"
+            default: return cleanKey
+            }
+        }
+        if cleanSection == "notifications" {
+            switch cleanKey {
+            case "enabled", "enable", "enablenotifications": return "enablenotifications"
             default: return cleanKey
             }
         }

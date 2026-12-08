@@ -836,8 +836,8 @@ final class PhasmTerminalSurfaceView: AppTerminalView {
         }
 
         if mods == .command {
-            let keys: Set<String> = ["t", "d", "w", "k", "j", "o", "e", "s", "n", "\\", "1", "2", "9", "q", "h", "m", "c", "v", "x", "a", "z", ","]
-            let keyCodes: Set<UInt16> = [17, 2, 13, 40, 38, 31, 14, 1, 45, 42, 18, 19, 25, 12, 4, 46, 8, 9, 7, 0, 6, 43]
+            let keys: Set<String> = ["t", "d", "w", "k", "j", "o", "e", "s", "n", "\\", "1", "2", "9", "q", "h", "m", "c", "v", "x", "a", "z", ",", "[", "]"]
+            let keyCodes: Set<UInt16> = [17, 2, 13, 40, 38, 31, 14, 1, 45, 42, 18, 19, 25, 12, 4, 46, 8, 9, 7, 0, 6, 43, 33, 30]
             return keys.contains(lowerKey) || keyCodes.contains(event.keyCode)
         }
         if mods == [.command, .shift] {

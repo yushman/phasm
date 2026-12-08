@@ -89,6 +89,11 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         target: nil,
         action: nil
     )
+    private let enableNotificationsCheckbox = NSButton(
+        checkboxWithTitle: "Show in-app notifications",
+        target: nil,
+        action: nil
+    )
     private let terminalFontComboBox = NSComboBox()
     private let terminalFontSizeField = NSTextField()
     private let terminalFontSizeStepper = NSStepper()
@@ -570,6 +575,33 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         generalStack.addArrangedSubview(gitCard)
         gitCard.widthAnchor.constraint(equalTo: generalStack.widthAnchor).isActive = true
 
+        // Notifications Section
+        let notificationsHeader = SettingsSectionHeader(title: "Notifications")
+        let notificationsCard = SettingsCardView()
+
+        enableNotificationsCheckbox.font = .systemFont(ofSize: 12.5, weight: .medium)
+        enableNotificationsCheckbox.target = self
+        enableNotificationsCheckbox.action = #selector(enableNotificationsToggled)
+        enableNotificationsCheckbox.translatesAutoresizingMaskIntoConstraints = false
+
+        let notificationsHint = SettingsLabel(
+            text: "Display floating in-app notification banners and badge counts for agents, Git, and app events.",
+            size: 11.5,
+            weight: .regular,
+            role: .secondary
+        )
+
+        let notificationsStack = NSStackView(views: [enableNotificationsCheckbox, notificationsHint])
+        notificationsStack.orientation = .vertical
+        notificationsStack.alignment = .leading
+        notificationsStack.spacing = 4
+        notificationsStack.translatesAutoresizingMaskIntoConstraints = false
+        notificationsCard.addRow(notificationsStack)
+
+        generalStack.addArrangedSubview(notificationsHeader)
+        generalStack.addArrangedSubview(notificationsCard)
+        notificationsCard.widthAnchor.constraint(equalTo: generalStack.widthAnchor).isActive = true
+
         // Updates Section
         let updatesHeader = SettingsSectionHeader(title: "Updates")
         let updatesCard = SettingsCardView()
@@ -911,6 +943,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
 
             // Automatic updates
             checkForUpdatesCheckbox.state = settings.checkForUpdatesAutomatically ? .on : .off
+
+            // In-app notifications
+            enableNotificationsCheckbox.state = settings.enableNotifications ? .on : .off
 
             // Git staging mode
             gitStagingModePopup.selectItem(at: settings.gitStagingMode == .singleFile ? 1 : 0)
@@ -1356,6 +1391,12 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     @objc private func checkForUpdatesAutomaticallyToggled() {
         guard !isSyncingControls else { return }
         state.editableSettings.checkForUpdatesAutomatically = (checkForUpdatesCheckbox.state == .on)
+        emitSettingsUpdate()
+    }
+
+    @objc private func enableNotificationsToggled() {
+        guard !isSyncingControls else { return }
+        state.editableSettings.enableNotifications = (enableNotificationsCheckbox.state == .on)
         emitSettingsUpdate()
     }
 

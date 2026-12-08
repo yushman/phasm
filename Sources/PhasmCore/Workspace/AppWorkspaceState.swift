@@ -18,6 +18,7 @@ public enum MainTabKind: Sendable, Equatable {
     case diff(staged: Bool)
     case compareFiles(left: URL, right: URL)
     case commitDiff(commitHash: String, shortHash: String, subject: String, path: String)
+    case turnDiff(baselineTreeSHA: String, afterTreeSHA: String, path: String)
     case pushPreview
     case projectTree
     case terminal(TerminalSession)
@@ -71,6 +72,9 @@ public struct MainTabItem: Identifiable, Sendable, Equatable {
         case .commitDiff(_, let shortHash, _, let path):
             let name = fileURL?.lastPathComponent ?? URL(fileURLWithPath: path).lastPathComponent
             return "\(name) (\(shortHash))"
+        case .turnDiff(_, _, let path):
+            let name = fileURL?.lastPathComponent ?? URL(fileURLWithPath: path).lastPathComponent
+            return "\(name) (Last Turn)"
         case .pushPreview:
             return "Push"
         case .projectTree:
@@ -83,7 +87,7 @@ public struct MainTabItem: Identifiable, Sendable, Equatable {
     public var isUnmodifiedClosable: Bool {
         guard !isDirty else { return false }
         switch kind {
-        case .file, .diff, .compareFiles, .commitDiff, .pushPreview:
+        case .file, .diff, .compareFiles, .commitDiff, .turnDiff, .pushPreview:
             return true
         case .terminal, .projectTree:
             return false
@@ -167,7 +171,7 @@ public struct MainTabGroup: Identifiable, Sendable, Equatable {
             return false
         }
         switch tab.kind {
-        case .file, .diff, .compareFiles, .commitDiff, .pushPreview:
+        case .file, .diff, .compareFiles, .commitDiff, .turnDiff, .pushPreview:
             return true
         case .terminal, .projectTree:
             return false
@@ -741,6 +745,42 @@ public struct WorkspaceContext: Identifiable, Sendable {
     }
 
     @discardableResult
+    public mutating func openTurnDiff(
+        baselineTreeSHA: String,
+        afterTreeSHA: String,
+        path: String,
+        inGroup groupID: UUID? = nil
+    ) -> MainTabItem {
+        let fileURL = rootURL.appendingPathComponent(path).standardizedFileURL
+        let targetGroupID = resolvedGroupID(groupID)
+        activeGroupID = targetGroupID
+
+        if let group = mainPaneRoot.group(for: targetGroupID),
+           let existing = group.tabs.first(where: { tab in
+               guard case .turnDiff(let existingBaseline, let existingAfter, let existingPath) = tab.kind else {
+                   return false
+               }
+               return existingBaseline == baselineTreeSHA
+                   && existingAfter == afterTreeSHA
+                   && existingPath == path
+           }) {
+            mainPaneRoot.selectTab(id: existing.id, in: targetGroupID)
+            return existing
+        }
+
+        let tab = MainTabItem(
+            fileURL: fileURL,
+            kind: .turnDiff(
+                baselineTreeSHA: baselineTreeSHA,
+                afterTreeSHA: afterTreeSHA,
+                path: path
+            )
+        )
+        mainPaneRoot.openTab(tab, in: targetGroupID, tabLimit: tabLimit)
+        return tab
+    }
+
+    @discardableResult
     public mutating func openPushPreview(inGroup groupID: UUID? = nil) -> MainTabItem {
         for group in mainPaneRoot.allTabGroups {
             if let existing = group.tabs.first(where: {
@@ -1170,7 +1210,7 @@ public struct WorkspaceContext: Identifiable, Sendable {
                             item.title = remapped.lastPathComponent
                         case .diff:
                             item.title = "\(remapped.lastPathComponent) (Diff)"
-                        case .compareFiles, .commitDiff, .pushPreview, .projectTree, .terminal:
+                        case .compareFiles, .commitDiff, .turnDiff, .pushPreview, .projectTree, .terminal:
                             break
                         }
                     }
@@ -1195,7 +1235,7 @@ public struct WorkspaceContext: Identifiable, Sendable {
                         resolvedPathCache[remappedRight] = remappedRight.resolvingSymlinksInPath().path
                     }
                     updatedTabIDs.append(tab.id)
-                case .commitDiff, .pushPreview, .projectTree, .terminal:
+                case .commitDiff, .turnDiff, .pushPreview, .projectTree, .terminal:
                     continue
                 }
             }
@@ -1234,7 +1274,7 @@ public struct WorkspaceContext: Identifiable, Sendable {
                         || Self.matchesAnyPath(resolvedPath(for: right), targetPaths: targetPaths) {
                         tabsToClose.append((group.id, tab.id))
                     }
-                case .commitDiff, .pushPreview, .projectTree, .terminal:
+                case .commitDiff, .turnDiff, .pushPreview, .projectTree, .terminal:
                     continue
                 }
             }
@@ -1391,6 +1431,44 @@ public struct WorkspaceContext: Identifiable, Sendable {
                 resolvedPathCache.removeValue(forKey: evictedURL)
             }
         }
+    }
+}
+
+public struct AttentionInboxItem: Identifiable, Sendable, Equatable {
+    public var id: UUID { tabID }
+    public let workspaceID: UUID
+    public let workspaceName: String
+    public let tabID: UUID
+    public let terminalTitle: String
+    public let status: AgentSessionStatus
+    public let blockKind: AgentBlockKind?
+    public let reasonBadge: String
+    public let detail: String?
+    public let updatedAt: Date?
+    public let statusSource: AgentStatusSource?
+
+    public init(
+        workspaceID: UUID,
+        workspaceName: String,
+        tabID: UUID,
+        terminalTitle: String,
+        status: AgentSessionStatus,
+        blockKind: AgentBlockKind?,
+        reasonBadge: String,
+        detail: String?,
+        updatedAt: Date? = nil,
+        statusSource: AgentStatusSource? = nil
+    ) {
+        self.workspaceID = workspaceID
+        self.workspaceName = workspaceName
+        self.tabID = tabID
+        self.terminalTitle = terminalTitle
+        self.status = status
+        self.blockKind = blockKind
+        self.reasonBadge = reasonBadge
+        self.detail = detail
+        self.updatedAt = updatedAt
+        self.statusSource = statusSource
     }
 }
 
@@ -1598,6 +1676,45 @@ public struct AppWorkspaceState: Sendable {
             return queue[nextIndex]
         }
         return queue.first
+    }
+
+    public func urgentAttentionItems(includeHookStatuses: Bool = true) -> [AttentionInboxItem] {
+        allTerminalWorks().compactMap { work in
+            let state = work.session.agentState
+            guard includeHookStatuses || state.statusSource == .osc7501 else {
+                return nil
+            }
+            guard state.status == .needsInput || state.status == .error else {
+                return nil
+            }
+            let badge = state.statusBadgeText ?? (state.status == .error ? "Error" : "Needs Input")
+            return AttentionInboxItem(
+                workspaceID: work.workspaceID,
+                workspaceName: work.workspaceName,
+                tabID: work.tabID,
+                terminalTitle: work.session.title,
+                status: state.status,
+                blockKind: state.blockKind,
+                reasonBadge: badge,
+                detail: state.attentionReason ?? state.currentTask,
+                updatedAt: state.updatedAt,
+                statusSource: state.statusSource
+            )
+        }
+    }
+
+    public func isFocusTargetAlive(_ entry: FocusHistoryEntry) -> Bool {
+        guard let workspace = workspaces.first(where: { $0.id == entry.workspaceID }),
+              let tab = workspace.mainPaneRoot.tab(withID: entry.tabID) else {
+            return false
+        }
+        guard let leafID = entry.terminalLeafID else {
+            return true
+        }
+        guard case .terminal(let session) = tab.kind else {
+            return false
+        }
+        return session.splitRoot.leafSessionIDs.contains(leafID)
     }
 
     @discardableResult

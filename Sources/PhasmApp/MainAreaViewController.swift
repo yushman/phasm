@@ -2,6 +2,14 @@ import AppKit
 import GhosttyTerminal
 import PhasmCore
 
+struct MainHeaderMoreActionsState {
+    let notificationsEnabled: Bool
+    let hasNotifications: Bool
+    let hasAttentionTerminal: Bool
+    let canNavigateBack: Bool
+    let canNavigateForward: Bool
+}
+
 @MainActor
 final class MainAreaViewController: NSViewController {
     var onActivateGroup: ((UUID) -> Void)?
@@ -23,6 +31,14 @@ final class MainAreaViewController: NSViewController {
     var onOpenWorkspaceFolder: (() -> Void)?
     var onQuickOpen: (() -> Void)?
     var onToggleSidebar: (() -> Void)?
+    var moreActionsStateProvider: (() -> MainHeaderMoreActionsState)?
+    var onToggleInAppNotifications: (() -> Void)?
+    var onClearAllNotifications: (() -> Void)?
+    var onShowCommandPalette: (() -> Void)?
+    var onShowSearchEverywhere: (() -> Void)?
+    var onJumpToNextAttentionTerminal: (() -> Void)?
+    var onNavigateBack: (() -> Void)?
+    var onNavigateForward: (() -> Void)?
 
     var onOpenFile: ((URL) -> Void)?
     var onCompareFiles: ((URL, URL) -> Void)?
@@ -86,6 +102,15 @@ final class MainAreaViewController: NSViewController {
         cornerRadius: PhasmRadius.s,
         toolTip: "Toggle Sidebar (Cmd+Shift+F12)"
     )
+    private let emptyMoreActionsButton = PhasmHoverButton(
+        symbolName: "ellipsis",
+        lucideName: "ellipsis-vertical",
+        iconSize: 14,
+        pointSize: 13,
+        weight: .medium,
+        cornerRadius: PhasmRadius.s,
+        toolTip: "More Actions"
+    )
     private let emptyHeaderSeparator = PhasmHairlineView(orientation: .horizontal)
     private let emptyStateView = MainEmptyStateView()
 
@@ -126,6 +151,12 @@ final class MainAreaViewController: NSViewController {
         emptySidebarToggleButton.isHidden = true
         emptyHeaderBar.addSubview(emptySidebarToggleButton)
 
+        emptyMoreActionsButton.target = self
+        emptyMoreActionsButton.action = #selector(emptyMoreActionsTapped)
+        emptyMoreActionsButton.setContentHuggingPriority(.required, for: .horizontal)
+        emptyMoreActionsButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+        emptyHeaderBar.addSubview(emptyMoreActionsButton)
+
         emptyStateView.onOpenFolder = { [weak self] in self?.onOpenWorkspaceFolder?() }
         emptyStateView.onNewTerminal = { [weak self] in self?.onNewTerminal?() }
         emptyStateView.onQuickOpen = { [weak self] in self?.onQuickOpen?() }
@@ -153,6 +184,14 @@ final class MainAreaViewController: NSViewController {
             emptySidebarToggleButton.centerYAnchor.constraint(equalTo: emptyHeaderBar.centerYAnchor),
             emptySidebarToggleButton.widthAnchor.constraint(equalToConstant: 26),
             emptySidebarToggleButton.heightAnchor.constraint(equalToConstant: 26),
+
+            emptyMoreActionsButton.trailingAnchor.constraint(
+                equalTo: emptyHeaderBar.trailingAnchor,
+                constant: -PhasmSpacing.s
+            ),
+            emptyMoreActionsButton.centerYAnchor.constraint(equalTo: emptyHeaderBar.centerYAnchor),
+            emptyMoreActionsButton.widthAnchor.constraint(equalToConstant: 26),
+            emptyMoreActionsButton.heightAnchor.constraint(equalToConstant: 26),
 
             emptyHeaderSeparator.topAnchor.constraint(equalTo: emptyHeaderBar.bottomAnchor),
             emptyHeaderSeparator.leadingAnchor.constraint(equalTo: emptyStateContainer.leadingAnchor),
@@ -233,6 +272,7 @@ final class MainAreaViewController: NSViewController {
         gitStatuses: [UUID: GitRepositoryStatus],
         diffCache: [UUID: CachedDiffEntry],
         pushPreviewStates: [UUID: PushPreviewViewState] = [:],
+        lastTurnSnapshot: GitTurnSnapshot? = nil,
         terminalEnvProvider: ((WorkspaceContext, TerminalSession) -> [String: String])? = nil,
         fileContentProvider: (WorkspaceContext, MainTabItem) -> String?
     ) {
@@ -300,6 +340,7 @@ final class MainAreaViewController: NSViewController {
         let groups = workspace.mainPaneRoot.allTabGroups
         let totalGroups = groups.count
         let topLeftGroupID = groups.first?.id
+        let topRightGroupID = Self.topRightGroupID(in: workspace.mainPaneRoot)
         let touchedSet = workspace.agentTracker.agentTouchedPaths
         let otherWorkspaces = appState.workspaces
             .filter { $0.id != workspace.id }
@@ -426,6 +467,47 @@ final class MainAreaViewController: NSViewController {
                     )
                     contentViewsByTabID[tab.id] = diffView
 
+                case .turnDiff(let baselineTreeSHA, let afterTreeSHA, let path):
+                    let diffView = ensureDiffView(for: tab.id)
+                    let cached = diffCache[tab.id]
+                    let fileURL = tab.fileURL ?? workspace.rootURL.appendingPathComponent(path).standardizedFileURL
+                    let matchingSnapshot: GitTurnSnapshot? = {
+                        guard let snapshot = lastTurnSnapshot,
+                              snapshot.baselineTreeSHA == baselineTreeSHA,
+                              snapshot.afterTreeSHA == afterTreeSHA
+                        else {
+                            return nil
+                        }
+                        return snapshot
+                    }()
+                    let neighbors = matchingSnapshot?.neighbors(for: path)
+                    let terminalTargets = workspace.terminalTabs().map {
+                        DiffTerminalTarget(tabID: $0.id, title: $0.title)
+                    }
+                    diffView.update(
+                        tabID: tab.id,
+                        workspaceRootURL: workspace.rootURL,
+                        fileURL: fileURL,
+                        fileName: fileURL.lastPathComponent,
+                        diff: cached?.diff,
+                        staged: false,
+                        isUntracked: false,
+                        isReadOnlyOverride: true,
+                        allowFileNavigationInReadOnly: true,
+                        allowInlineReviewInReadOnly: true,
+                        customHeaderTitle: "\(fileURL.lastPathComponent) — Last Turn",
+                        customHeaderToolTip: "\(path) (\(String(baselineTreeSHA.prefix(7)))..\(String(afterTreeSHA.prefix(7))))",
+                        isLoaded: cached != nil,
+                        errorMessage: cached?.errorMessage,
+                        canSelectPreviousFile: neighbors?.previous != nil,
+                        canSelectNextFile: neighbors?.next != nil,
+                        fileReviewComments: workspace.reviewComments(for: fileURL),
+                        totalWorkspaceReviewCommentCount: workspace.reviewComments.count,
+                        availableTerminals: terminalTargets,
+                        preferredTerminalTabID: workspace.preferredTerminalTabID()
+                    )
+                    contentViewsByTabID[tab.id] = diffView
+
                 case .pushPreview:
                     let previewView = ensurePushPreviewView(for: tab.id)
                     let previewState = pushPreviewStates[tab.id] ?? PushPreviewViewState()
@@ -454,6 +536,7 @@ final class MainAreaViewController: NSViewController {
                 }
             }
 
+            let showMoreActions = (group.id == topRightGroupID)
             groupController.update(
                 group: group,
                 workspaceRootURL: workspace.rootURL,
@@ -461,6 +544,7 @@ final class MainAreaViewController: NSViewController {
                 showActiveGroupBorder: totalGroups > 1,
                 canCloseGroup: totalGroups > 1,
                 needsTrafficLightsClearance: !appState.isSidebarVisible && group.id == topLeftGroupID,
+                showMoreActions: showMoreActions,
                 agentTouchedPaths: touchedSet,
                 showAgentStatus: config.enableAgentControl,
                 agents: agents,
@@ -689,7 +773,7 @@ final class MainAreaViewController: NSViewController {
 
     private static func isDiffKind(_ kind: MainTabKind) -> Bool {
         switch kind {
-        case .diff, .compareFiles, .commitDiff, .pushPreview:
+        case .diff, .compareFiles, .commitDiff, .turnDiff, .pushPreview:
             return true
         case .file, .projectTree, .terminal:
             return false
@@ -749,9 +833,27 @@ final class MainAreaViewController: NSViewController {
         ensureTerminalView(for: tabID).requestFocus(leafID: leafID)
     }
 
+    func activeLeafID(forTerminalTab tabID: UUID) -> UUID? {
+        terminalViews[tabID]?.activeLeafID
+    }
+
     func focusActiveTerminal(in workspace: WorkspaceContext) {
         guard let pair = activeTerminalTabAndLeaf(in: workspace) else { return }
         requestTerminalFocus(tabID: pair.tabID, leafID: pair.leafID)
+    }
+
+    private static func topRightGroupID(in node: MainPaneNode) -> UUID {
+        switch node {
+        case .tabs(let group):
+            return group.id
+        case .split(let axis, _, let first, let second):
+            switch axis {
+            case .vertical:
+                return topRightGroupID(in: second)
+            case .horizontal:
+                return topRightGroupID(in: first)
+            }
+        }
     }
 
     func clearActiveTerminal(in workspace: WorkspaceContext) {
@@ -834,6 +936,9 @@ final class MainAreaViewController: NSViewController {
         }
         controller.onNewTerminal = { [weak self] in
             self?.onNewTerminal?()
+        }
+        controller.onMoreActionsClicked = { [weak self] anchorView in
+            self?.showMoreActionsMenu(anchoredTo: anchorView)
         }
         controller.onLaunchAgent = { [weak self] preset in
             self?.onLaunchAgent?(preset)
@@ -1057,6 +1162,123 @@ final class MainAreaViewController: NSViewController {
     @objc private func emptySidebarToggleTapped() {
         onToggleSidebar?()
     }
+
+    @objc private func emptyMoreActionsTapped() {
+        showMoreActionsMenu(anchoredTo: emptyMoreActionsButton)
+    }
+
+    private func showMoreActionsMenu(anchoredTo anchorView: NSView) {
+        let state = moreActionsStateProvider?() ?? MainHeaderMoreActionsState(
+            notificationsEnabled: true,
+            hasNotifications: false,
+            hasAttentionTerminal: false,
+            canNavigateBack: false,
+            canNavigateForward: false
+        )
+
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+
+        let notificationsItem = NSMenuItem(
+            title: "In-App Notifications",
+            action: #selector(moreActionsToggleNotificationsTapped),
+            keyEquivalent: ""
+        )
+        notificationsItem.target = self
+        notificationsItem.state = state.notificationsEnabled ? .on : .off
+        menu.addItem(notificationsItem)
+
+        let clearNotificationsItem = NSMenuItem(
+            title: "Clear All Notifications",
+            action: #selector(moreActionsClearNotificationsTapped),
+            keyEquivalent: ""
+        )
+        clearNotificationsItem.target = self
+        clearNotificationsItem.isEnabled = state.hasNotifications
+        menu.addItem(clearNotificationsItem)
+
+        menu.addItem(.separator())
+
+        let commandPaletteItem = NSMenuItem(
+            title: "Command Palette…",
+            action: #selector(moreActionsCommandPaletteTapped),
+            keyEquivalent: "p"
+        )
+        commandPaletteItem.keyEquivalentModifierMask = [.command, .shift]
+        commandPaletteItem.target = self
+        menu.addItem(commandPaletteItem)
+
+        let searchEverywhereItem = NSMenuItem(
+            title: "Search Everywhere…  (⇧⇧)",
+            action: #selector(moreActionsSearchEverywhereTapped),
+            keyEquivalent: ""
+        )
+        searchEverywhereItem.target = self
+        menu.addItem(searchEverywhereItem)
+
+        menu.addItem(.separator())
+
+        let nextAttentionItem = NSMenuItem(
+            title: "Next Attention Terminal",
+            action: #selector(moreActionsNextAttentionTapped),
+            keyEquivalent: "j"
+        )
+        nextAttentionItem.keyEquivalentModifierMask = [.command]
+        nextAttentionItem.target = self
+        nextAttentionItem.isEnabled = state.hasAttentionTerminal
+        menu.addItem(nextAttentionItem)
+
+        let navigateBackItem = NSMenuItem(
+            title: "Navigate Back",
+            action: #selector(moreActionsNavigateBackTapped),
+            keyEquivalent: "["
+        )
+        navigateBackItem.keyEquivalentModifierMask = [.command]
+        navigateBackItem.target = self
+        navigateBackItem.isEnabled = state.canNavigateBack
+        menu.addItem(navigateBackItem)
+
+        let navigateForwardItem = NSMenuItem(
+            title: "Navigate Forward",
+            action: #selector(moreActionsNavigateForwardTapped),
+            keyEquivalent: "]"
+        )
+        navigateForwardItem.keyEquivalentModifierMask = [.command]
+        navigateForwardItem.target = self
+        navigateForwardItem.isEnabled = state.canNavigateForward
+        menu.addItem(navigateForwardItem)
+
+        let anchor = NSPoint(x: 0, y: anchorView.bounds.height + 4)
+        menu.popUp(positioning: nil, at: anchor, in: anchorView)
+    }
+
+    @objc private func moreActionsToggleNotificationsTapped() {
+        onToggleInAppNotifications?()
+    }
+
+    @objc private func moreActionsClearNotificationsTapped() {
+        onClearAllNotifications?()
+    }
+
+    @objc private func moreActionsCommandPaletteTapped() {
+        onShowCommandPalette?()
+    }
+
+    @objc private func moreActionsSearchEverywhereTapped() {
+        onShowSearchEverywhere?()
+    }
+
+    @objc private func moreActionsNextAttentionTapped() {
+        onJumpToNextAttentionTerminal?()
+    }
+
+    @objc private func moreActionsNavigateBackTapped() {
+        onNavigateBack?()
+    }
+
+    @objc private func moreActionsNavigateForwardTapped() {
+        onNavigateForward?()
+    }
 }
 
 private extension NSPasteboard.PasteboardType {
@@ -1089,6 +1311,7 @@ final class MainTabGroupViewController: NSViewController {
     var onOpenFolder: (() -> Void)?
     var onQuickOpen: (() -> Void)?
     var onToggleSidebar: (() -> Void)?
+    var onMoreActionsClicked: ((NSView) -> Void)?
 
     let groupID: UUID
 
@@ -1133,6 +1356,15 @@ final class MainTabGroupViewController: NSViewController {
         cornerRadius: PhasmRadius.s,
         toolTip: "Split Down (Cmd+Shift+\\)"
     )
+    private let moreActionsButton = PhasmHoverButton(
+        symbolName: "ellipsis",
+        lucideName: "ellipsis-vertical",
+        iconSize: 14,
+        pointSize: 13,
+        weight: .medium,
+        cornerRadius: PhasmRadius.s,
+        toolTip: "More Actions"
+    )
     private let closePaneButton = PhasmHoverButton(
         symbolName: "xmark",
         lucideName: "x",
@@ -1151,6 +1383,9 @@ final class MainTabGroupViewController: NSViewController {
     private var tabsScrollPreferredWidthConstraint: NSLayoutConstraint?
     private var splitDownTrailingToHeaderConstraint: NSLayoutConstraint?
     private var splitDownTrailingToClosePaneConstraint: NSLayoutConstraint?
+    private var splitDownTrailingToMoreActionsConstraint: NSLayoutConstraint?
+    private var moreActionsTrailingToHeaderConstraint: NSLayoutConstraint?
+    private var moreActionsTrailingToClosePaneConstraint: NSLayoutConstraint?
 
     private var hostedTabViews: [UUID: NSView] = [:]
     private var pillViewsByTabID: [UUID: MainTabPillView] = [:]
@@ -1176,6 +1411,7 @@ final class MainTabGroupViewController: NSViewController {
             case diff(staged: Bool)
             case compareFiles
             case commitDiff
+            case turnDiff
             case pushPreview
             case terminal(activity: TerminalActivityState, agentKind: AgentResumeKind?)
         }
@@ -1254,6 +1490,7 @@ final class MainTabGroupViewController: NSViewController {
         showActiveGroupBorder: Bool,
         canCloseGroup: Bool,
         needsTrafficLightsClearance: Bool,
+        showMoreActions: Bool,
         agentTouchedPaths: Set<String>,
         showAgentStatus: Bool,
         agents: [AgentPreset],
@@ -1274,13 +1511,28 @@ final class MainTabGroupViewController: NSViewController {
         tabsLeadingExpandedConstraint?.isActive = !needsTrafficLightsClearance
         tabsLeadingCollapsedConstraint?.isActive = needsTrafficLightsClearance
 
+        moreActionsButton.isHidden = !showMoreActions
+
         let showClosePane = canCloseGroup && group.tabs.isEmpty
         closePaneButton.isHidden = !showClosePane
+
+        splitDownTrailingToHeaderConstraint?.isActive = false
+        splitDownTrailingToClosePaneConstraint?.isActive = false
+        splitDownTrailingToMoreActionsConstraint?.isActive = false
+        moreActionsTrailingToHeaderConstraint?.isActive = false
+        moreActionsTrailingToClosePaneConstraint?.isActive = false
+
         if showClosePane {
-            splitDownTrailingToHeaderConstraint?.isActive = false
+            moreActionsTrailingToClosePaneConstraint?.isActive = true
+        } else {
+            moreActionsTrailingToHeaderConstraint?.isActive = true
+        }
+
+        if showMoreActions {
+            splitDownTrailingToMoreActionsConstraint?.isActive = true
+        } else if showClosePane {
             splitDownTrailingToClosePaneConstraint?.isActive = true
         } else {
-            splitDownTrailingToClosePaneConstraint?.isActive = false
             splitDownTrailingToHeaderConstraint?.isActive = true
         }
 
@@ -1397,6 +1649,12 @@ final class MainTabGroupViewController: NSViewController {
         splitDownButton.action = #selector(splitDownTapped)
         splitDownButton.setContentCompressionResistancePriority(.required, for: .horizontal)
 
+        moreActionsButton.target = self
+        moreActionsButton.action = #selector(moreActionsTapped)
+        moreActionsButton.setContentHuggingPriority(.required, for: .horizontal)
+        moreActionsButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+        moreActionsButton.isHidden = true
+
         closePaneButton.target = self
         closePaneButton.action = #selector(closePaneTapped)
         closePaneButton.setContentCompressionResistancePriority(.required, for: .horizontal)
@@ -1407,6 +1665,7 @@ final class MainTabGroupViewController: NSViewController {
         headerBar.addSubview(addTabButton)
         headerBar.addSubview(splitRightButton)
         headerBar.addSubview(splitDownButton)
+        headerBar.addSubview(moreActionsButton)
         headerBar.addSubview(closePaneButton)
         headerBar.addSubview(dropIndicatorView)
 
@@ -1423,8 +1682,24 @@ final class MainTabGroupViewController: NSViewController {
             equalTo: closePaneButton.leadingAnchor,
             constant: -2
         )
+        let splitDownToMoreActions = splitDownButton.trailingAnchor.constraint(
+            equalTo: moreActionsButton.leadingAnchor,
+            constant: -PhasmSpacing.xs
+        )
         splitDownTrailingToHeaderConstraint = splitDownToHeader
         splitDownTrailingToClosePaneConstraint = splitDownToClosePane
+        splitDownTrailingToMoreActionsConstraint = splitDownToMoreActions
+
+        let moreActionsToHeader = moreActionsButton.trailingAnchor.constraint(
+            equalTo: headerBar.trailingAnchor,
+            constant: -PhasmSpacing.s
+        )
+        let moreActionsToClosePane = moreActionsButton.trailingAnchor.constraint(
+            equalTo: closePaneButton.leadingAnchor,
+            constant: -2
+        )
+        moreActionsTrailingToHeaderConstraint = moreActionsToHeader
+        moreActionsTrailingToClosePaneConstraint = moreActionsToClosePane
 
         let scrollPreferredWidth = tabsScrollView.widthAnchor.constraint(equalToConstant: 0)
         scrollPreferredWidth.priority = .defaultLow
@@ -1470,6 +1745,11 @@ final class MainTabGroupViewController: NSViewController {
             splitDownButton.widthAnchor.constraint(equalToConstant: 26),
             splitDownButton.heightAnchor.constraint(equalToConstant: 26),
             splitDownToHeader,
+
+            moreActionsButton.centerYAnchor.constraint(equalTo: headerBar.centerYAnchor),
+            moreActionsButton.widthAnchor.constraint(equalToConstant: 26),
+            moreActionsButton.heightAnchor.constraint(equalToConstant: 26),
+            moreActionsToHeader,
 
             closePaneButton.centerYAnchor.constraint(equalTo: headerBar.centerYAnchor),
             closePaneButton.widthAnchor.constraint(equalToConstant: 26),
@@ -1534,6 +1814,11 @@ final class MainTabGroupViewController: NSViewController {
                 agentStatus = nil
                 tabToolTip = nil
                 kindTag = .commitDiff
+            case .turnDiff:
+                isAgentBadge = false
+                agentStatus = nil
+                tabToolTip = nil
+                kindTag = .turnDiff
             case .pushPreview:
                 isAgentBadge = false
                 agentStatus = nil
@@ -1836,11 +2121,15 @@ final class MainTabGroupViewController: NSViewController {
         onToggleSidebar?()
     }
 
+    @objc private func moreActionsTapped() {
+        onMoreActionsClicked?(moreActionsButton)
+    }
+
     private func associatedFileURL(for tab: MainTabItem) -> URL? {
         switch tab.kind {
         case .file, .diff:
             return tab.fileURL
-        case .compareFiles, .commitDiff, .pushPreview, .projectTree, .terminal:
+        case .compareFiles, .commitDiff, .turnDiff, .pushPreview, .projectTree, .terminal:
             return nil
         }
     }
@@ -2466,6 +2755,9 @@ private final class MainTabPillView: NSControl, NSDraggingSource, PhasmThemeRefr
         case .commitDiff:
             kindIcon.image = PhasmIcons.lucide("git-commit-horizontal", size: 13, fallbackSymbol: "point.topleft.down.curvedto.point.bottomright.up")
             kindIcon.contentTintColor = PhasmColors.accentBlue
+        case .turnDiff:
+            kindIcon.image = PhasmIcons.lucide("git-compare", size: 13, fallbackSymbol: "arrow.triangle.branch")
+            kindIcon.contentTintColor = PhasmColors.gitModified
         case .pushPreview:
             kindIcon.image = PhasmIcons.lucide("upload", size: 13, fallbackSymbol: "arrow.up.circle")
             kindIcon.contentTintColor = PhasmColors.accentBlue

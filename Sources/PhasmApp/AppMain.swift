@@ -86,6 +86,7 @@ final class PhasmAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidat
         notificationManager.onSelectTerminal = { [weak self] workspaceID, tabID in
             self?.focusTerminalFromNotification(workspaceID: workspaceID, tabID: tabID)
         }
+        notificationManager.activateIfSupported()
         syncAgentControlServer()
         refreshInstalledHooksIfNeeded()
 
@@ -420,6 +421,9 @@ final class PhasmAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidat
         controller.onRequestApplyTheme = { [weak self] theme in
             self?.applyAppTheme(theme)
         }
+        controller.onRequestSetNotificationsEnabled = { [weak self] enabled in
+            self?.setNotificationsEnabled(enabled)
+        }
         controller.onPostNotification = { [weak self] title, body, workspaceID, tabID in
             self?.notificationManager.post(
                 title: title,
@@ -646,6 +650,7 @@ final class PhasmAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidat
         globalConfig.tabLimit = clampedTabLimit
         globalConfig.formatOnSave = editable.formatOnSave
         globalConfig.enableAgentControl = editable.enableAgentControl
+        globalConfig.enableNotifications = editable.enableNotifications
         globalConfig.restoreTerminals = editable.restoreTerminals
         globalConfig.checkForUpdatesAutomatically = editable.checkForUpdatesAutomatically
         globalConfig.gitStagingMode = editable.gitStagingMode
@@ -667,6 +672,13 @@ final class PhasmAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidat
                 }
             }
         }
+    }
+
+    private func setNotificationsEnabled(_ enabled: Bool) {
+        guard globalConfig.enableNotifications != enabled else { return }
+        var editable = PhasmConfigWriter.EditableSettings(config: globalConfig)
+        editable.enableNotifications = enabled
+        applyGlobalSettingsUpdate(editable)
     }
 
     private func applyGlobalAgentsUpdate(_ agents: [AgentPreset]) {
@@ -1379,6 +1391,14 @@ final class PhasmAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidat
         activeWindowController?.jumpToNextAttentionTerminal()
     }
 
+    @objc private func navigateFocusBack(_ sender: Any?) {
+        activeWindowController?.navigateFocusBack()
+    }
+
+    @objc private func navigateFocusForward(_ sender: Any?) {
+        activeWindowController?.navigateFocusForward()
+    }
+
     @objc private func showSettings(_ sender: Any?) {
         if let existing = settingsController {
             existing.update(state: makeSettingsState())
@@ -1927,6 +1947,9 @@ final class PhasmAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidat
         )
         toggleMarkdownPreviewItem.keyEquivalentModifierMask = [.command, .shift]
         viewMenu.addItem(.separator())
+        viewMenu.addItem(withTitle: "Navigate Back", action: #selector(navigateFocusBack(_:)), keyEquivalent: "[")
+        viewMenu.addItem(withTitle: "Navigate Forward", action: #selector(navigateFocusForward(_:)), keyEquivalent: "]")
+        viewMenu.addItem(.separator())
         viewMenu.addItem(withTitle: "Project Files", action: #selector(openProjectTree(_:)), keyEquivalent: "1")
         viewMenu.addItem(withTitle: "Workspaces", action: #selector(toggleWorkspacesSidebar(_:)), keyEquivalent: "2")
         viewMenu.addItem(withTitle: "Git Changes", action: #selector(toggleGitSidebar(_:)), keyEquivalent: "9")
@@ -2099,6 +2122,12 @@ final class PhasmAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidat
         if menuItem.action == #selector(gitBlameLine(_:)) {
             return activeWindowController?.canGitBlameLine ?? false
         }
+        if menuItem.action == #selector(navigateFocusBack(_:)) {
+            return activeWindowController?.canNavigateFocusBack ?? false
+        }
+        if menuItem.action == #selector(navigateFocusForward(_:)) {
+            return activeWindowController?.canNavigateFocusForward ?? false
+        }
         if menuItem.action == #selector(gitHistoryForActiveFile(_:)) {
             return activeWindowController?.canShowGitHistoryForActiveFile ?? false
         }
@@ -2246,6 +2275,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     var cookbookIndexProvider: (() -> CookbookIndex)?
     var onRequestSelectTheme: ((PhasmTheme) -> Void)?
     var onRequestApplyTheme: ((PhasmTheme) -> Void)?
+    var onRequestSetNotificationsEnabled: ((Bool) -> Void)?
     var onPostNotification: ((String, String?, UUID?, UUID?) -> Void)?
 
     private let projectStore: PhasmProjectStore
@@ -2260,6 +2290,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     private var quickOpenIndexTask: Task<Void, Never>?
     private var searchEverywhereIndexTask: Task<Void, Never>?
     private var shiftEventMonitor: Any?
+    private var notificationOutsideClickMonitor: Any?
     private var shiftPressInProgress = false
     private var lastShiftTapTime: TimeInterval = 0
     private var hasFinishedInit = false
@@ -2273,6 +2304,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     private var gitRemoteBranches: [UUID: [String]] = [:]
     private var gitRecentBranches: [UUID: [String]] = [:]
     private var gitStashes: [UUID: [GitStashEntry]] = [:]
+    private var turnDiffTrackers: [UUID: WorkspaceTurnDiffTracker] = [:]
+    private var turnDiffBaselineGenerations: [UUID: UInt64] = [:]
+    private var turnDiffCaptureGenerations: [UUID: UInt64] = [:]
     private var gitWorktrees: [UUID: [WorkspaceWorktreeSummary]] = [:]
     private var activeGitTab: GitPanelTab = .changes
     private var gitHistoryStates: [UUID: GitHistoryViewState] = [:]
@@ -2298,14 +2332,18 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 
     private var rootController: RootContainerViewController?
     private let toolRail = ToolRailView()
-    private let gitToastOverlay = GitToastOverlayView()
     private let splitViewController = PhasmSplitViewController()
     private let leftController = LeftSidebarViewController()
     private let mainAreaController = MainAreaViewController()
     private let quickOpenController = QuickOpenPanelController()
     private let searchEverywhereController = SearchEverywherePanelController()
     private let findInFilesController = FindInFilesPanelController()
+    private let notificationBus: NotificationEventBus
+    private var notificationBusToken: UUID?
+    private let notificationOverlay = NotificationCenterOverlayView()
     private let commandPaletteController = CommandPalettePanelController()
+    private var focusHistory = FocusHistory()
+    private var isReplayingFocusHistory = false
 
     private lazy var leftItem: NSSplitViewItem = {
         let item = NSSplitViewItem(viewController: leftController)
@@ -2359,6 +2397,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         self.windowID = windowID
         self.projectStore = projectStore
         self.globalConfig = globalConfig
+        self.notificationBus = NotificationEventBus(isEnabled: globalConfig.enableNotifications)
         self.controlSocketPathProvider = controlSocketPathProvider
         self.gitService = GitService(onCommandExecuted: onGitCommandExecuted)
 
@@ -2497,6 +2536,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         }
     }
 
+    func windowDidResignKey(_ notification: Notification) {
+        guard hasFinishedInit else { return }
+        notificationOverlay.collapse(animated: false)
+    }
+
     func windowDidMove(_ notification: Notification) {
         guard hasFinishedInit else { return }
         onDidChangeFrame?()
@@ -2615,6 +2659,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             NSEvent.removeMonitor(monitor)
             shiftEventMonitor = nil
         }
+        if let monitor = notificationOutsideClickMonitor {
+            NSEvent.removeMonitor(monitor)
+            notificationOutsideClickMonitor = nil
+        }
 
         for task in pendingWatchedChangeTasks.values {
             task.cancel()
@@ -2627,6 +2675,13 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         }
         fileWatchers.removeAll()
         mainAreaController.tearDownAll()
+        notificationOverlay.collapse(animated: false)
+        if let token = notificationBusToken {
+            notificationBus.unsubscribe(token)
+            notificationBusToken = nil
+        }
+        notificationBus.invalidate()
+        focusHistory.reset()
         cleanupTemporaryHookSettings()
     }
 
@@ -2791,6 +2846,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         }
 
         postAgentStatusNotificationIfNeeded(transition: transition)
+        handleTurnDiffTransition(
+            workspaceID: transition.workspaceID,
+            previousStatus: transition.previousStatus,
+            newStatus: transition.newStatus
+        )
         syncUI()
         return true
     }
@@ -2803,7 +2863,103 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             return
         }
         postAgentStatusNotificationIfNeeded(transition: transition)
+        handleTurnDiffTransition(
+            workspaceID: transition.workspaceID,
+            previousStatus: transition.previousStatus,
+            newStatus: transition.newStatus
+        )
         syncUI()
+    }
+
+    private func handleTurnDiffTransition(
+        workspaceID: UUID,
+        previousStatus: AgentSessionStatus,
+        newStatus: AgentSessionStatus
+    ) {
+        guard let workspace = appState.workspaces.first(where: { $0.id == workspaceID }) else {
+            return
+        }
+        let rootURL = workspace.rootURL
+        guard gitStatuses[workspaceID] != nil
+            || FileManager.default.fileExists(atPath: rootURL.appendingPathComponent(".git").path)
+        else {
+            return
+        }
+        var tracker = turnDiffTrackers[workspaceID] ?? WorkspaceTurnDiffTracker()
+        let action = tracker.handleStatusTransition(from: previousStatus, to: newStatus)
+        turnDiffTrackers[workspaceID] = tracker
+        executeTurnDiffAction(action, workspaceID: workspaceID, rootURL: rootURL)
+    }
+
+    private func executeTurnDiffAction(
+        _ action: WorkspaceTurnDiffAction,
+        workspaceID: UUID,
+        rootURL: URL
+    ) {
+        let service = gitService
+        switch action {
+        case .none:
+            return
+
+        case .captureBaseline:
+            let generation = (turnDiffBaselineGenerations[workspaceID] ?? 0) &+ 1
+            turnDiffBaselineGenerations[workspaceID] = generation
+            Task { [weak self] in
+                let treeSHA: String? = await Task.detached(priority: .utility) {
+                    try? await service.captureWorkingTreeSnapshot(in: rootURL)
+                }.value
+                guard let self,
+                      !self.isTerminating,
+                      self.turnDiffBaselineGenerations[workspaceID] == generation,
+                      self.appState.workspaces.contains(where: { $0.id == workspaceID })
+                else {
+                    return
+                }
+                var tracker = self.turnDiffTrackers[workspaceID] ?? WorkspaceTurnDiffTracker()
+                let nextAction = tracker.completeBaselineCapture(treeSHA: treeSHA)
+                self.turnDiffTrackers[workspaceID] = tracker
+                self.executeTurnDiffAction(nextAction, workspaceID: workspaceID, rootURL: rootURL)
+            }
+
+        case .captureAfter(let baselineTreeSHA, let finalize):
+            let generation = (turnDiffCaptureGenerations[workspaceID] ?? 0) &+ 1
+            turnDiffCaptureGenerations[workspaceID] = generation
+            Task { [weak self] in
+                let snapshot: GitTurnSnapshot? = await Task.detached(priority: .utility) {
+                    guard let afterTreeSHA = try? await service.captureWorkingTreeSnapshot(in: rootURL) else {
+                        return nil
+                    }
+                    guard let files = try? await service.treeDiffFiles(
+                        in: rootURL,
+                        from: baselineTreeSHA,
+                        to: afterTreeSHA
+                    ) else {
+                        return nil
+                    }
+                    return GitTurnSnapshot(
+                        baselineTreeSHA: baselineTreeSHA,
+                        afterTreeSHA: afterTreeSHA,
+                        files: files,
+                        isInProgress: !finalize
+                    )
+                }.value
+                guard let self,
+                      !self.isTerminating,
+                      self.turnDiffCaptureGenerations[workspaceID] == generation,
+                      self.appState.workspaces.contains(where: { $0.id == workspaceID }),
+                      let snapshot
+                else {
+                    return
+                }
+                var tracker = self.turnDiffTrackers[workspaceID] ?? WorkspaceTurnDiffTracker()
+                let previous = tracker.lastNonEmptySnapshot
+                tracker.applyCapturedSnapshot(snapshot)
+                self.turnDiffTrackers[workspaceID] = tracker
+                if tracker.lastNonEmptySnapshot != previous {
+                    self.syncUI()
+                }
+            }
+        }
     }
 
     private func postAgentStatusNotificationIfNeeded(
@@ -2892,6 +3048,107 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             return
         }
         focusTerminalWork(workspaceID: next.workspaceID, tabID: next.tabID)
+    }
+
+    var canNavigateFocusBack: Bool {
+        focusHistory.canGoBack { appState.isFocusTargetAlive($0) }
+    }
+
+    var canNavigateFocusForward: Bool {
+        focusHistory.canGoForward { appState.isFocusTargetAlive($0) }
+    }
+
+    func navigateFocusBack() {
+        guard let target = focusHistory.goBack(isAlive: { appState.isFocusTargetAlive($0) }) else {
+            return
+        }
+        applyFocusHistoryEntry(target)
+    }
+
+    func navigateFocusForward() {
+        guard let target = focusHistory.goForward(isAlive: { appState.isFocusTargetAlive($0) }) else {
+            return
+        }
+        applyFocusHistoryEntry(target)
+    }
+
+    private func recordCurrentFocusIfNeeded() {
+        guard hasFinishedInit,
+              !isReplayingFocusHistory,
+              let workspace = appState.activeWorkspace,
+              let activeTab = workspace.activeTab else {
+            return
+        }
+        let leafID: UUID?
+        if case .terminal(let session) = activeTab.kind {
+            leafID = mainAreaController.activeLeafID(forTerminalTab: activeTab.id)
+                ?? session.splitRoot.leafSessionIDs.first
+        } else {
+            leafID = nil
+        }
+        focusHistory.record(
+            FocusHistoryEntry(
+                workspaceID: workspace.id,
+                tabID: activeTab.id,
+                terminalLeafID: leafID
+            )
+        )
+    }
+
+    private func applyFocusHistoryEntry(_ entry: FocusHistoryEntry) {
+        guard let wsIndex = appState.workspaces.firstIndex(where: { $0.id == entry.workspaceID }) else {
+            return
+        }
+        isReplayingFocusHistory = true
+        defer { isReplayingFocusHistory = false }
+
+        appState.selectWorkspace(id: entry.workspaceID)
+        var targetTab: MainTabItem?
+        for group in appState.workspaces[wsIndex].mainPaneRoot.allTabGroups {
+            if let tab = group.tabs.first(where: { $0.id == entry.tabID }) {
+                appState.workspaces[wsIndex].mainPaneRoot.selectTab(id: entry.tabID, in: group.id)
+                appState.workspaces[wsIndex].activeGroupID = group.id
+                targetTab = tab
+                break
+            }
+        }
+        guard let targetTab else { return }
+
+        if case .terminal = targetTab.kind {
+            appState.workspaces[wsIndex].recordFocusedTerminal(tabID: targetTab.id)
+            _ = appState.clearDoneAgentStatus(tabID: targetTab.id)
+            clearTerminalBell(tabID: targetTab.id, syncAfter: false)
+        }
+
+        applyTheme(activeConfig.theme)
+        syncUI()
+
+        switch targetTab.kind {
+        case .terminal(let session):
+            let resolvedLeafID = entry.terminalLeafID
+                ?? mainAreaController.activeLeafID(forTerminalTab: targetTab.id)
+                ?? session.splitRoot.leafSessionIDs.first
+            if entry.terminalLeafID == nil, let resolvedLeafID {
+                focusHistory.replaceCurrent(
+                    FocusHistoryEntry(
+                        workspaceID: entry.workspaceID,
+                        tabID: targetTab.id,
+                        terminalLeafID: resolvedLeafID
+                    )
+                )
+            }
+            if let resolvedLeafID {
+                mainAreaController.requestTerminalFocus(tabID: targetTab.id, leafID: resolvedLeafID)
+            } else if let workspace = appState.activeWorkspace {
+                mainAreaController.focusActiveTerminal(in: workspace)
+            }
+        case .file:
+            mainAreaController.focusEditor(for: targetTab.id)
+        default:
+            if mainAreaController.isTerminalFirstResponder {
+                window?.makeFirstResponder(window)
+            }
+        }
     }
 
     private func dirtyFileTabs(in workspaceID: UUID? = nil) -> [(workspaceID: UUID, tabID: UUID, fileURL: URL)] {
@@ -3323,6 +3580,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             themes: availableThemePalettes,
             activeTheme: currentTheme,
             includeGitFileCommands: canShowGitHistoryForActiveFile,
+            canNavigateBack: canNavigateFocusBack,
+            canNavigateForward: canNavigateFocusForward,
             cookbookIndex: cookbookIndexProvider?()
         )
     }
@@ -3536,7 +3795,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         }
         if let activeTab = workspace.activeTab, activeTab.fileURL != nil {
             switch activeTab.kind {
-            case .file, .diff, .commitDiff:
+            case .file, .diff, .commitDiff, .turnDiff:
                 return true
             case .compareFiles, .pushPreview, .projectTree, .terminal:
                 return false
@@ -4303,6 +4562,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         gitRemoteBranches.removeValue(forKey: workspaceID)
         gitRecentBranches.removeValue(forKey: workspaceID)
         gitStashes.removeValue(forKey: workspaceID)
+        turnDiffTrackers.removeValue(forKey: workspaceID)
+        turnDiffBaselineGenerations.removeValue(forKey: workspaceID)
+        turnDiffCaptureGenerations.removeValue(forKey: workspaceID)
         gitWorktrees.removeValue(forKey: workspaceID)
         gitHistoryStates.removeValue(forKey: workspaceID)
         gitHistoryGenerations.removeValue(forKey: workspaceID)
@@ -4660,6 +4922,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         globalConfig.tabLimit = clampedTabLimit
         globalConfig.formatOnSave = editable.formatOnSave
         globalConfig.enableAgentControl = editable.enableAgentControl
+        globalConfig.enableNotifications = editable.enableNotifications
         globalConfig.restoreTerminals = editable.restoreTerminals
         globalConfig.checkForUpdatesAutomatically = editable.checkForUpdatesAutomatically
         globalConfig.gitStagingMode = editable.gitStagingMode
@@ -4676,6 +4939,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             wsConfig.tabLimit = clampedTabLimit
             wsConfig.formatOnSave = editable.formatOnSave
             wsConfig.enableAgentControl = editable.enableAgentControl
+            wsConfig.enableNotifications = editable.enableNotifications
             wsConfig.restoreTerminals = editable.restoreTerminals
             wsConfig.gitStagingMode = editable.gitStagingMode
             configs[wsID] = wsConfig
@@ -4683,6 +4947,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             mainAreaController.applyConfig(wsConfig, to: appState.workspaces[index])
         }
 
+        notificationBus.setEnabled(editable.enableNotifications)
         syncUI()
     }
 
@@ -4829,6 +5094,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         searchEverywhereController.refreshTheme()
         findInFilesController.refreshTheme()
         commandPaletteController.refreshTheme()
+        notificationOverlay.refreshTheme()
     }
 
     func openProjectConfigFile() {
@@ -4865,7 +5131,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         switch sourceTab.kind {
         case .file, .diff:
             break
-        case .compareFiles, .commitDiff, .pushPreview, .projectTree, .terminal:
+        case .compareFiles, .commitDiff, .turnDiff, .pushPreview, .projectTree, .terminal:
             return
         }
 
@@ -5007,6 +5273,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         gitRemoteBranches.removeAll()
         gitRecentBranches.removeAll()
         gitStashes.removeAll()
+        turnDiffTrackers.removeAll()
+        turnDiffBaselineGenerations.removeAll()
+        turnDiffCaptureGenerations.removeAll()
         gitWorktrees.removeAll()
         gitHistoryStates.removeAll()
         gitHistoryGenerations.removeAll()
@@ -5021,6 +5290,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         pendingSaveTabIDs.removeAll()
 
         mainAreaController.tearDownAll()
+        notificationOverlay.collapse(animated: false)
+        notificationBus.clearAll()
+        focusHistory.reset()
         cleanupTemporaryHookSettings()
 
         let restored = project.restoreAppState(restoreTerminals: globalConfig.restoreTerminals)
@@ -5246,7 +5518,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         let root = RootContainerViewController(
             toolRail: toolRail,
             splitViewController: splitViewController,
-            toastOverlay: gitToastOverlay
+            notificationOverlay: notificationOverlay
         )
         root.onDropURLs = { [weak self] urls in
             self?.openDroppedURLs(urls)
@@ -5495,6 +5767,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         leftController.onOpenCommitFileDiff = { [weak self] commit, file in
             self?.openCommitFileDiff(commit: commit, file: file)
         }
+        leftController.onOpenTurnDiffFile = { [weak self] snapshot, file in
+            self?.openTurnDiffFile(snapshot: snapshot, file: file)
+        }
         leftController.onSendCommitToAgent = { [weak self] commit in
             self?.sendCommitToAgent(shortHash: commit.shortHash, subject: commit.subject)
         }
@@ -5541,7 +5816,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             self.syncUI()
             if let tab = self.appState.activeWorkspace?.mainPaneRoot.tab(withID: tabID) {
                 switch tab.kind {
-                case .diff, .compareFiles, .commitDiff:
+                case .diff, .compareFiles, .commitDiff, .turnDiff:
                     self.loadDiff(for: tab, in: wsID)
                 case .pushPreview:
                     if self.pushPreviewStates[tab.id] == nil {
@@ -5789,16 +6064,96 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         mainAreaController.onTerminalProgramStatusReported = { [weak self] tabID, report in
             self?.handleProgramStatus(report, tabID: tabID)
         }
-        mainAreaController.onTerminalLeafFocused = { [weak self] tabID, _ in
+        mainAreaController.onTerminalLeafFocused = { [weak self] tabID, leafID in
             guard let self else { return }
             self.appState.updateActiveWorkspace { context in
+                if let group = context.mainPaneRoot.allTabGroups.first(where: { $0.tabs.contains(where: { $0.id == tabID }) }) {
+                    context.activeGroupID = group.id
+                    context.mainPaneRoot.selectTab(id: tabID, in: group.id)
+                }
                 context.recordFocusedTerminal(tabID: tabID)
+            }
+            if self.hasFinishedInit,
+               !self.isReplayingFocusHistory,
+               let workspaceID = self.appState.activeWorkspaceID {
+                self.focusHistory.record(
+                    FocusHistoryEntry(
+                        workspaceID: workspaceID,
+                        tabID: tabID,
+                        terminalLeafID: leafID
+                    )
+                )
             }
             let clearedDone = self.appState.clearDoneAgentStatus(tabID: tabID)
             self.clearTerminalBell(tabID: tabID, syncAfter: !clearedDone)
             if clearedDone {
                 self.syncUI()
             }
+        }
+        notificationBusToken = notificationBus.subscribe { [weak self] store in
+            guard let self else { return }
+            self.notificationOverlay.update(from: store)
+        }
+        notificationOverlay.update(from: notificationBus.store)
+
+        mainAreaController.moreActionsStateProvider = { [weak self] in
+            guard let self else {
+                return MainHeaderMoreActionsState(
+                    notificationsEnabled: true,
+                    hasNotifications: false,
+                    hasAttentionTerminal: false,
+                    canNavigateBack: false,
+                    canNavigateForward: false
+                )
+            }
+            let currentTabID = self.appState.activeWorkspace?.activeTab?.id
+            let hasAttention = self.appState.nextAttentionTerminal(
+                after: currentTabID,
+                includeHookStatuses: self.isAgentControlEnabled
+            ) != nil
+            return MainHeaderMoreActionsState(
+                notificationsEnabled: self.notificationBus.isEnabled,
+                hasNotifications: !self.notificationBus.isEmpty,
+                hasAttentionTerminal: hasAttention,
+                canNavigateBack: self.canNavigateFocusBack,
+                canNavigateForward: self.canNavigateFocusForward
+            )
+        }
+        mainAreaController.onToggleInAppNotifications = { [weak self] in
+            guard let self else { return }
+            self.notificationOverlay.collapse(animated: false)
+            self.onRequestSetNotificationsEnabled?(!self.notificationBus.isEnabled)
+        }
+        mainAreaController.onClearAllNotifications = { [weak self] in
+            self?.notificationOverlay.collapse(animated: false)
+            self?.notificationBus.clearAll()
+        }
+        mainAreaController.onShowCommandPalette = { [weak self] in
+            self?.showCommandPalette()
+        }
+        mainAreaController.onShowSearchEverywhere = { [weak self] in
+            self?.showSearchEverywhere()
+        }
+        mainAreaController.onJumpToNextAttentionTerminal = { [weak self] in
+            self?.jumpToNextAttentionTerminal()
+        }
+        mainAreaController.onNavigateBack = { [weak self] in
+            self?.navigateFocusBack()
+        }
+        mainAreaController.onNavigateForward = { [weak self] in
+            self?.navigateFocusForward()
+        }
+        notificationOverlay.onActivateNotification = { [weak self] notification in
+            self?.handleNotificationActivation(notification)
+        }
+        notificationOverlay.onDismissNotification = { [weak self] id in
+            self?.notificationBus.dismiss(id: id)
+        }
+        notificationOverlay.onClearAll = { [weak self] in
+            self?.notificationBus.clearAll()
+        }
+        notificationOverlay.onExpandedChanged = { [weak self] isExpanded in
+            self?.updateNotificationOutsideClickMonitor(isExpanded: isExpanded)
         }
         mainAreaController.onTerminalCloseLeaf = { [weak self] tabID, leafID, processAlive in
             self?.closeTerminalLeaf(tabID: tabID, leafID: leafID, requireConfirmation: processAlive)
@@ -5865,6 +6220,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         }
         commandPaletteController.onGitHistoryForFile = { [weak self] in
             self?.showGitHistoryForActiveFile()
+        }
+        commandPaletteController.onNavigateBack = { [weak self] in
+            self?.navigateFocusBack()
+        }
+        commandPaletteController.onNavigateForward = { [weak self] in
+            self?.navigateFocusForward()
         }
         commandPaletteController.onOpenCookbook = { [weak self] pageID, anchor in
             self?.onOpenCookbook?(pageID, anchor)
@@ -5944,7 +6305,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                         return
                     }
                 }
-            case .diff, .compareFiles, .commitDiff, .pushPreview, .projectTree:
+            case .diff, .compareFiles, .commitDiff, .turnDiff, .pushPreview, .projectTree:
                 break
             }
         }
@@ -6016,7 +6377,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 if let fileURL = tab.fileURL, !ScratchFileStore.isScratchFile(fileURL), tab.isDirty {
                     dirtyNonScratchTabs.append((workspace.id, tab.id, fileURL, tab.title))
                 }
-            case .diff, .compareFiles, .commitDiff, .pushPreview, .projectTree:
+            case .diff, .compareFiles, .commitDiff, .turnDiff, .pushPreview, .projectTree:
                 break
             }
         }
@@ -6947,6 +7308,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             gitRemoteBranches.removeValue(forKey: workspaceID)
             gitRecentBranches.removeValue(forKey: workspaceID)
             gitStashes.removeValue(forKey: workspaceID)
+            turnDiffTrackers.removeValue(forKey: workspaceID)
+            turnDiffBaselineGenerations.removeValue(forKey: workspaceID)
+            turnDiffCaptureGenerations.removeValue(forKey: workspaceID)
             gitWorktrees.removeValue(forKey: workspaceID)
             gitHistoryStates.removeValue(forKey: workspaceID)
             gitHistoryGenerations.removeValue(forKey: workspaceID)
@@ -7133,7 +7497,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 switch tab.kind {
                 case .diff, .compareFiles:
                     loadDiff(for: tab, in: workspace.id)
-                case .commitDiff, .pushPreview, .file, .projectTree, .terminal:
+                case .commitDiff, .turnDiff, .pushPreview, .file, .projectTree, .terminal:
                     break
                 }
             }
@@ -7179,50 +7543,112 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         }
     }
 
+    private func openTurnDiffFile(snapshot: GitTurnSnapshot, file: GitTurnDiffFile) {
+        guard let wsID = appState.activeWorkspaceID else { return }
+        var openedTab: MainTabItem?
+        appState.updateActiveWorkspace { context in
+            openedTab = context.openTurnDiff(
+                baselineTreeSHA: snapshot.baselineTreeSHA,
+                afterTreeSHA: snapshot.afterTreeSHA,
+                path: file.path
+            )
+        }
+        syncUI()
+        if let openedTab {
+            loadDiff(for: openedTab, in: wsID)
+        }
+    }
+
     private func navigateDiffFile(tabID: UUID, delta: Int) {
         guard let wsIndex = appState.workspaces.firstIndex(where: { $0.mainPaneRoot.tab(withID: tabID) != nil }) else {
             return
         }
         let workspace = appState.workspaces[wsIndex]
-        guard let tab = workspace.mainPaneRoot.tab(withID: tabID),
-              case .diff(let staged) = tab.kind,
-              let fileURL = tab.fileURL,
-              let targetEntry = gitStatuses[workspace.id]?.adjacentDiffEntry(
-                  for: fileURL,
-                  rootURL: workspace.rootURL,
-                  staged: staged,
-                  delta: delta
-              )
-        else { return }
+        guard let tab = workspace.mainPaneRoot.tab(withID: tabID) else { return }
 
-        let targetURL = workspace.rootURL.appendingPathComponent(targetEntry.path).standardizedFileURL
-        let targetResolvedPath = targetURL.resolvingSymlinksInPath().path
+        switch tab.kind {
+        case .diff(let staged):
+            guard let fileURL = tab.fileURL,
+                  let targetEntry = gitStatuses[workspace.id]?.adjacentDiffEntry(
+                      for: fileURL,
+                      rootURL: workspace.rootURL,
+                      staged: staged,
+                      delta: delta
+                  )
+            else { return }
 
-        if let group = workspace.mainPaneRoot.allTabGroups.first(where: { $0.tabs.contains(where: { $0.id == tabID }) }),
-           let existing = group.tabs.first(where: {
-               $0.id != tabID
-                   && $0.resolvedFilePath == targetResolvedPath
-                   && $0.kind == .diff(staged: staged)
-           }) {
-            appState.workspaces[wsIndex].activeGroupID = group.id
-            appState.workspaces[wsIndex].mainPaneRoot.selectTab(id: existing.id, in: group.id)
-            syncUI()
-            if diffCache[existing.id] == nil {
-                loadDiff(for: existing, in: workspace.id)
+            let targetURL = workspace.rootURL.appendingPathComponent(targetEntry.path).standardizedFileURL
+            let targetResolvedPath = targetURL.resolvingSymlinksInPath().path
+
+            if let group = workspace.mainPaneRoot.allTabGroups.first(where: { $0.tabs.contains(where: { $0.id == tabID }) }),
+               let existing = group.tabs.first(where: {
+                   $0.id != tabID
+                       && $0.resolvedFilePath == targetResolvedPath
+                       && $0.kind == .diff(staged: staged)
+               }) {
+                appState.workspaces[wsIndex].activeGroupID = group.id
+                appState.workspaces[wsIndex].mainPaneRoot.selectTab(id: existing.id, in: group.id)
+                syncUI()
+                if diffCache[existing.id] == nil {
+                    loadDiff(for: existing, in: workspace.id)
+                }
+                return
             }
-            return
-        }
 
-        var updatedTab: MainTabItem?
-        appState.workspaces[wsIndex].mainPaneRoot.updateTab(id: tabID) { item in
-            item.fileURL = targetURL
-            item.title = MainTabItem.defaultTitle(for: item.kind, fileURL: targetURL)
-            updatedTab = item
-        }
-        diffCache.removeValue(forKey: tabID)
-        syncUI()
-        if let updatedTab {
-            loadDiff(for: updatedTab, in: workspace.id)
+            var updatedTab: MainTabItem?
+            appState.workspaces[wsIndex].mainPaneRoot.updateTab(id: tabID) { item in
+                item.fileURL = targetURL
+                item.title = MainTabItem.defaultTitle(for: item.kind, fileURL: targetURL)
+                updatedTab = item
+            }
+            diffCache.removeValue(forKey: tabID)
+            syncUI()
+            if let updatedTab {
+                loadDiff(for: updatedTab, in: workspace.id)
+            }
+
+        case .turnDiff(let baselineTreeSHA, let afterTreeSHA, let path):
+            guard let snapshot = turnDiffTrackers[workspace.id]?.lastNonEmptySnapshot,
+                  snapshot.baselineTreeSHA == baselineTreeSHA,
+                  snapshot.afterTreeSHA == afterTreeSHA,
+                  let targetFile = snapshot.adjacentFile(for: path, delta: delta)
+            else { return }
+
+            let targetURL = workspace.rootURL.appendingPathComponent(targetFile.path).standardizedFileURL
+            let targetKind: MainTabKind = .turnDiff(
+                baselineTreeSHA: baselineTreeSHA,
+                afterTreeSHA: afterTreeSHA,
+                path: targetFile.path
+            )
+
+            if let group = workspace.mainPaneRoot.allTabGroups.first(where: { $0.tabs.contains(where: { $0.id == tabID }) }),
+               let existing = group.tabs.first(where: {
+                   $0.id != tabID && $0.kind == targetKind
+               }) {
+                appState.workspaces[wsIndex].activeGroupID = group.id
+                appState.workspaces[wsIndex].mainPaneRoot.selectTab(id: existing.id, in: group.id)
+                syncUI()
+                if diffCache[existing.id] == nil {
+                    loadDiff(for: existing, in: workspace.id)
+                }
+                return
+            }
+
+            var updatedTab: MainTabItem?
+            appState.workspaces[wsIndex].mainPaneRoot.updateTab(id: tabID) { item in
+                item.kind = targetKind
+                item.fileURL = targetURL
+                item.title = MainTabItem.defaultTitle(for: targetKind, fileURL: targetURL)
+                updatedTab = item
+            }
+            diffCache.removeValue(forKey: tabID)
+            syncUI()
+            if let updatedTab {
+                loadDiff(for: updatedTab, in: workspace.id)
+            }
+
+        case .compareFiles, .commitDiff, .pushPreview, .file, .projectTree, .terminal:
+            return
         }
     }
 
@@ -7357,6 +7783,39 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                         return CachedDiffEntry(
                             diff: nil,
                             errorMessage: "Unable to load commit diff: \(error.localizedDescription)"
+                        )
+                    }
+                }.value
+                guard let self,
+                      self.diffLoadGenerations[tabID] == generation,
+                      self.appState.workspaces.first(where: { $0.id == workspaceID })?.mainPaneRoot.tab(withID: tabID) != nil
+                else { return }
+                self.diffCache[tabID] = entry
+                self.syncUI()
+            }
+
+        case .turnDiff(let baselineTreeSHA, let afterTreeSHA, let path):
+            let generation = (diffLoadGenerations[tabID] ?? 0) &+ 1
+            diffLoadGenerations[tabID] = generation
+            let previousPath = turnDiffTrackers[workspaceID]?.lastNonEmptySnapshot?.files
+                .first(where: { $0.path == path })?.previousPath
+
+            Task { [weak self] in
+                let entry: CachedDiffEntry = await Task.detached(priority: .userInitiated) {
+                    do {
+                        let rawDiff = try await service.treeFileDiff(
+                            in: rootURL,
+                            from: baselineTreeSHA,
+                            to: afterTreeSHA,
+                            path: path,
+                            previousPath: previousPath
+                        )
+                        let parsed = GitDiffParser.parseSingle(rawDiff)
+                        return CachedDiffEntry(diff: parsed)
+                    } catch {
+                        return CachedDiffEntry(
+                            diff: nil,
+                            errorMessage: "Unable to load turn diff: \(error.localizedDescription)"
                         )
                     }
                 }.value
@@ -7717,6 +8176,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         let activeRemoteBranches = activeWorkspace.flatMap { gitRemoteBranches[$0.id] } ?? []
         let activeRecentBranches = activeWorkspace.flatMap { gitRecentBranches[$0.id] } ?? []
         let activeStashes = activeWorkspace.flatMap { gitStashes[$0.id] } ?? []
+        let activeLastTurnSnapshot = activeWorkspace.flatMap { turnDiffTrackers[$0.id]?.lastNonEmptySnapshot }
         let activeHistory = activeWorkspace.flatMap { gitHistoryStates[$0.id] } ?? GitHistoryViewState()
         let isGitRemoteBusy = activeWorkspace.map { busyGitRemoteWorkspaces.contains($0.id) } ?? false
         let gitChangesCount = activeGitStatus?.entries.count ?? 0
@@ -7742,6 +8202,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             remoteBranches: activeRemoteBranches,
             recentBranches: activeRecentBranches,
             stashes: activeStashes,
+            lastTurnSnapshot: activeLastTurnSnapshot,
             gitHistory: activeHistory,
             activeGitTab: activeGitTab,
             isGitRemoteBusy: isGitRemoteBusy,
@@ -7752,6 +8213,16 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             agents: activeConfig.agents
         )
 
+        let agentSourceLabels = AppNotificationStore.workspaceSourceLabels(
+            for: appState.workspaces,
+            gitStatuses: gitStatuses,
+            worktreesByWorkspace: gitWorktrees
+        )
+        notificationBus.syncAgentNotifications(
+            from: appState,
+            includeHookStatuses: agentControlEnabled,
+            workspaceSourceLabels: agentSourceLabels
+        )
         mainAreaController.update(
             appState: appState,
             configs: configs,
@@ -7759,6 +8230,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             gitStatuses: gitStatuses,
             diffCache: diffCache,
             pushPreviewStates: pushPreviewStates,
+            lastTurnSnapshot: activeLastTurnSnapshot,
             terminalEnvProvider: { [weak self] workspace, session in
                 self?.terminalControlEnvironment(for: workspace, session: session) ?? [:]
             },
@@ -7767,17 +8239,84 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             }
         )
 
+        recordCurrentFocusIfNeeded()
         scheduleProjectSave()
     }
 
+    private func handleNotificationActivation(_ notification: AppNotification) {
+        notificationOverlay.collapse(animated: false)
+        notificationBus.dismiss(id: notification.id)
+        switch notification.action {
+        case .focusTerminal(let workspaceID, let tabID):
+            focusTerminalWork(workspaceID: workspaceID, tabID: tabID)
+        case .openFile(let url):
+            openFileInMainWindow(url)
+        case .openGitConsole:
+            onOpenGitConsole?()
+        case .none:
+            break
+        }
+    }
+
+    private func updateNotificationOutsideClickMonitor(isExpanded: Bool) {
+        if !isExpanded {
+            if let monitor = notificationOutsideClickMonitor {
+                NSEvent.removeMonitor(monitor)
+                notificationOutsideClickMonitor = nil
+            }
+            return
+        }
+        guard notificationOutsideClickMonitor == nil else { return }
+        notificationOutsideClickMonitor = NSEvent.addLocalMonitorForEvents(
+            matching: [.leftMouseDown, .rightMouseDown]
+        ) { [weak self] event in
+            guard let self, self.notificationOverlay.isExpanded else { return event }
+            guard let window = self.window, event.window === window else {
+                self.notificationOverlay.collapse(animated: false)
+                return event
+            }
+            let pointInWindow = event.locationInWindow
+            if self.notificationOverlay.containsWindowPoint(pointInWindow) {
+                return event
+            }
+            self.notificationOverlay.collapse(animated: true)
+            return event
+        }
+    }
+
+    private func gitNotificationSourceLabel() -> String {
+        if let workspaceName = appState.activeWorkspace?.name, !workspaceName.isEmpty {
+            return "Git · \(workspaceName)"
+        }
+        return "Git"
+    }
+
     private func showGitSuccessToast(title: String, subtitle: String? = nil) {
-        gitToastOverlay.showSuccess(title: title, subtitle: subtitle)
+        notificationBus.publish(
+            AppNotification(
+                title: title,
+                body: subtitle,
+                sourceLabel: gitNotificationSourceLabel(),
+                source: .git,
+                severity: .success,
+                kind: .temporary,
+                action: .none
+            )
+        )
     }
 
     private func showGitErrorToast(title: String, message: String) {
-        gitToastOverlay.showError(title: title, message: message) { [weak self] in
-            self?.onOpenGitConsole?()
-        }
+        notificationBus.publish(
+            AppNotification(
+                title: title,
+                body: message,
+                sourceLabel: gitNotificationSourceLabel(),
+                source: .git,
+                severity: .error,
+                kind: .persistent,
+                action: .openGitConsole
+            )
+        )
     }
 
     private func showAlert(
@@ -7837,17 +8376,17 @@ private final class RootContainerViewController: NSViewController {
 
     private let toolRail: ToolRailView
     private let splitViewController: NSSplitViewController
-    private let toastOverlay: GitToastOverlayView
+    private let notificationOverlay: NotificationCenterOverlayView
     private var hasAppeared = false
 
     init(
         toolRail: ToolRailView,
         splitViewController: NSSplitViewController,
-        toastOverlay: GitToastOverlayView
+        notificationOverlay: NotificationCenterOverlayView
     ) {
         self.toolRail = toolRail
         self.splitViewController = splitViewController
-        self.toastOverlay = toastOverlay
+        self.notificationOverlay = notificationOverlay
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -7874,7 +8413,7 @@ private final class RootContainerViewController: NSViewController {
 
         view.addSubview(toolRail)
         view.addSubview(splitView)
-        view.addSubview(toastOverlay)
+        view.addSubview(notificationOverlay)
 
         NSLayoutConstraint.activate([
             toolRail.topAnchor.constraint(equalTo: view.topAnchor),
@@ -7886,10 +8425,18 @@ private final class RootContainerViewController: NSViewController {
             splitView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             splitView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
 
-            toastOverlay.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -PhasmSpacing.m),
-            toastOverlay.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -PhasmSpacing.m),
-            toastOverlay.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: PhasmSpacing.m),
-            toastOverlay.topAnchor.constraint(greaterThanOrEqualTo: view.topAnchor, constant: PhasmSpacing.m),
+            notificationOverlay.topAnchor.constraint(
+                equalTo: view.topAnchor,
+                constant: PhasmDesign.titlebarHeight + PhasmSpacing.s
+            ),
+            notificationOverlay.trailingAnchor.constraint(
+                equalTo: view.trailingAnchor,
+                constant: -PhasmSpacing.m
+            ),
+            notificationOverlay.bottomAnchor.constraint(
+                lessThanOrEqualTo: view.bottomAnchor,
+                constant: -PhasmSpacing.m
+            ),
         ])
     }
 

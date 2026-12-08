@@ -629,6 +629,67 @@ public actor GitService {
         return result.stdout
     }
 
+    public func captureWorkingTreeSnapshot(in repoURL: URL) async throws -> String {
+        let tempIndexURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("phasm-turn-index-\(UUID().uuidString)", isDirectory: false)
+        let lockURL = URL(fileURLWithPath: tempIndexURL.path + ".lock")
+        defer {
+            try? FileManager.default.removeItem(at: tempIndexURL)
+            try? FileManager.default.removeItem(at: lockURL)
+        }
+
+        let env = ["GIT_INDEX_FILE": tempIndexURL.path]
+        _ = try await runGit(["add", "-A"], in: repoURL, extraEnvironment: env)
+        let writeResult = try await runGit(["write-tree"], in: repoURL, extraEnvironment: env)
+        let sha = writeResult.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !sha.isEmpty else {
+            throw GitServiceError.invalidOutput("git write-tree returned an empty tree SHA.")
+        }
+        return sha
+    }
+
+    public func treeDiffFiles(
+        in repoURL: URL,
+        from baselineTreeSHA: String,
+        to afterTreeSHA: String
+    ) async throws -> [GitTurnDiffFile] {
+        let baseline = try validateCommitHash(baselineTreeSHA)
+        let after = try validateCommitHash(afterTreeSHA)
+        if baseline == after {
+            return []
+        }
+        let nameStatus = try await runGit(
+            ["diff", "--name-status", "-M", "-z", baseline, after],
+            in: repoURL
+        )
+        if nameStatus.stdout.isEmpty {
+            return []
+        }
+        let numstat = try await runGit(
+            ["diff", "--numstat", "-M", "-z", baseline, after],
+            in: repoURL
+        )
+        return GitTurnDiffParser.parse(nameStatusZ: nameStatus.stdout, numstatZ: numstat.stdout)
+    }
+
+    public func treeFileDiff(
+        in repoURL: URL,
+        from baselineTreeSHA: String,
+        to afterTreeSHA: String,
+        path: String,
+        previousPath: String? = nil
+    ) async throws -> String {
+        let baseline = try validateCommitHash(baselineTreeSHA)
+        let after = try validateCommitHash(afterTreeSHA)
+        var args = ["diff", "--no-color", "-M", baseline, after, "--"]
+        if let previousPath, !previousPath.isEmpty, previousPath != path {
+            args.append(previousPath)
+        }
+        args.append(path)
+        let result = try await runGit(args, in: repoURL)
+        return result.stdout
+    }
+
     public func blameLine(
         in repoURL: URL,
         path: String,
@@ -848,7 +909,8 @@ public actor GitService {
         in repoURL: URL,
         stdinData: Data? = nil,
         acceptedExitCodes: Set<Int32> = [0],
-        logOutput: Bool = false
+        logOutput: Bool = false,
+        extraEnvironment: [String: String] = [:]
     ) async throws -> CommandOutput {
         let executableURL = gitExecutableURL
         let workingDir = repoURL.standardizedFileURL
@@ -862,6 +924,9 @@ public actor GitService {
             var env = ProcessInfo.processInfo.environment
             env["GIT_TERMINAL_PROMPT"] = "0"
             env["LC_ALL"] = "C"
+            for (key, value) in extraEnvironment {
+                env[key] = value
+            }
             process.environment = env
 
             let stdoutPipe = Pipe()

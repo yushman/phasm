@@ -7,6 +7,7 @@ final class GitPanelCallbacks {
     var onSelectTab: ((GitPanelTab) -> Void)?
 
     var onOpenDiff: ((URL, Bool) -> Void)?
+    var onOpenTurnDiffFile: ((GitTurnSnapshot, GitTurnDiffFile) -> Void)?
     var onOpenFile: ((URL) -> Void)?
     var openTerminalTargetsProvider: (() -> [(tabID: UUID, title: String)])?
     var onSendFileToTerminal: ((URL, UUID) -> Void)?

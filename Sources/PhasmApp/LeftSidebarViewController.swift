@@ -70,6 +70,7 @@ final class LeftSidebarViewController: NSViewController {
     var onLoadMoreHistory: (() -> Void)?
     var onToggleExpandCommit: ((GitCommitSummary) -> Void)?
     var onOpenCommitFileDiff: ((GitCommitSummary, GitCommitFileChange) -> Void)?
+    var onOpenTurnDiffFile: ((GitTurnSnapshot, GitTurnDiffFile) -> Void)?
     var onSendCommitToAgent: ((GitCommitSummary) -> Void)?
     var onClearHistoryFileFilter: (() -> Void)?
     var onShowFileHistory: ((URL) -> Void)?
@@ -231,6 +232,7 @@ final class LeftSidebarViewController: NSViewController {
         remoteBranches: [String] = [],
         recentBranches: [String] = [],
         stashes: [GitStashEntry] = [],
+        lastTurnSnapshot: GitTurnSnapshot? = nil,
         gitHistory: GitHistoryViewState = GitHistoryViewState(),
         activeGitTab: GitPanelTab? = nil,
         isGitRemoteBusy: Bool = false,
@@ -286,6 +288,7 @@ final class LeftSidebarViewController: NSViewController {
             remoteBranches: remoteBranches,
             recentBranches: recentBranches,
             stashes: stashes,
+            lastTurnSnapshot: lastTurnSnapshot,
             isRemoteBusy: isGitRemoteBusy
         )
         gitPanelView.updateHistory(gitHistory)
@@ -784,6 +787,9 @@ final class LeftSidebarViewController: NSViewController {
         }
         gitPanelCallbacks.onOpenCommitFileDiff = { [weak self] commit, file in
             self?.onOpenCommitFileDiff?(commit, file)
+        }
+        gitPanelCallbacks.onOpenTurnDiffFile = { [weak self] snapshot, file in
+            self?.onOpenTurnDiffFile?(snapshot, file)
         }
         gitPanelCallbacks.onSendCommitToAgent = { [weak self] commit in
             self?.onSendCommitToAgent?(commit)

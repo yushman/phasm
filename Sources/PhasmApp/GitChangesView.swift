@@ -49,10 +49,12 @@ final class GitChangesView: NSView, PhasmThemeRefreshable {
     private var lastRepoRootURL: URL?
     private var currentGitStatus: GitRepositoryStatus?
     private var stashes: [GitStashEntry] = []
+    private var lastTurnSnapshot: GitTurnSnapshot?
     private var isRemoteBusy = false
     private var filterQuery = ""
     private var isTreeMode = true
     private var collapsedDirectoryKeys: Set<String> = []
+    private var isLastTurnCollapsed = false
     private var isStashesCollapsed = false
 
     private var rows: [GitChangesRow] = []
@@ -82,18 +84,21 @@ final class GitChangesView: NSView, PhasmThemeRefreshable {
         rootURL: URL?,
         gitStatus: GitRepositoryStatus?,
         stashes: [GitStashEntry],
+        lastTurnSnapshot: GitTurnSnapshot? = nil,
         isRemoteBusy: Bool
     ) {
         let standardizedRoot = rootURL?.standardizedFileURL
         if standardizedRoot != lastRepoRootURL {
             lastRepoRootURL = standardizedRoot
             collapsedDirectoryKeys.removeAll()
+            isLastTurnCollapsed = false
             isStashesCollapsed = false
         }
 
         activeWorkspaceRootURL = rootURL
         currentGitStatus = gitStatus
         self.stashes = (rootURL != nil && gitStatus != nil) ? stashes : []
+        self.lastTurnSnapshot = (rootURL != nil && gitStatus != nil) ? lastTurnSnapshot : nil
         self.isRemoteBusy = isRemoteBusy
 
         guard gitStatus != nil else {
@@ -388,9 +393,11 @@ final class GitChangesView: NSView, PhasmThemeRefreshable {
         let input = GitChangesRowsInput(
             entries: gitStatus.entries,
             stashes: stashes,
+            lastTurnSnapshot: lastTurnSnapshot,
             filterQuery: filterQuery.trimmingCharacters(in: .whitespacesAndNewlines),
             isTreeMode: isTreeMode,
             collapsedDirectoryKeys: collapsedDirectoryKeys,
+            isLastTurnCollapsed: isLastTurnCollapsed,
             isStashesCollapsed: isStashesCollapsed,
             stagingMode: gitStagingMode
         )
@@ -430,6 +437,34 @@ final class GitChangesView: NSView, PhasmThemeRefreshable {
     nonisolated private static func buildRows(for input: GitChangesRowsInput) -> [GitChangesRow] {
         var result: [GitChangesRow] = []
         let isFiltering = !input.filterQuery.isEmpty
+
+        if let snapshot = input.lastTurnSnapshot, !snapshot.isEmpty {
+            let filteredTurnFiles: [GitTurnDiffFile]
+            if isFiltering {
+                let needle = input.filterQuery.lowercased()
+                filteredTurnFiles = snapshot.files.filter { $0.path.lowercased().contains(needle) }
+            } else {
+                filteredTurnFiles = snapshot.files
+            }
+            if !isFiltering || !filteredTurnFiles.isEmpty {
+                let turnTitle = isFiltering
+                    ? "Last Turn (\(filteredTurnFiles.count)/\(snapshot.files.count))"
+                    : "Last Turn (\(snapshot.files.count))"
+                let turnAdditions = filteredTurnFiles.reduce(0) { $0 + $1.additions }
+                let turnDeletions = filteredTurnFiles.reduce(0) { $0 + $1.deletions }
+                result.append(
+                    .lastTurnHeader(
+                        title: turnTitle,
+                        additions: turnAdditions,
+                        deletions: turnDeletions,
+                        isCollapsed: input.isLastTurnCollapsed
+                    )
+                )
+                if !input.isLastTurnCollapsed {
+                    result.append(contentsOf: filteredTurnFiles.map { .lastTurnFile($0) })
+                }
+            }
+        }
 
         switch input.stagingMode {
         case .multiFile:
@@ -661,8 +696,15 @@ final class GitChangesView: NSView, PhasmThemeRefreshable {
         switch rows[row] {
         case .directory(let key, _, _, _, _, _, _, _, _):
             toggleDirectoryCollapsed(key: key)
+        case .lastTurnHeader:
+            isLastTurnCollapsed.toggle()
+            rebuildRowsAndReload()
         case .stashesHeader:
             toggleStashesCollapsed()
+        case .lastTurnFile(let file):
+            guard tableView.selectedRowIndexes.count <= 1 else { return }
+            guard let snapshot = lastTurnSnapshot else { return }
+            callbacks.onOpenTurnDiffFile?(snapshot, file)
         case .entry(let entry, _, _):
             guard tableView.selectedRowIndexes.count <= 1 else { return }
             guard let rootURL = activeWorkspaceRootURL else { return }
@@ -687,7 +729,7 @@ final class GitChangesView: NSView, PhasmThemeRefreshable {
                 selectedUnified.append(entry)
             case .classicEntry(let entry, let staged, _, _):
                 selectedClassic.append((entry, staged))
-            case .header, .changesHeader, .stashesHeader, .directory, .stash:
+            case .header, .changesHeader, .lastTurnHeader, .stashesHeader, .directory, .lastTurnFile, .stash:
                 break
             }
         }
@@ -820,6 +862,11 @@ final class GitChangesView: NSView, PhasmThemeRefreshable {
         callbacks.onOpenDiff?(payload.fileURL, payload.staged)
     }
 
+    @objc private func contextOpenTurnDiffTapped(_ sender: NSMenuItem) {
+        guard let payload = sender.representedObject as? GitChangesTurnFileContextPayload else { return }
+        callbacks.onOpenTurnDiffFile?(payload.snapshot, payload.file)
+    }
+
     @objc private func contextOpenFileTapped(_ sender: NSMenuItem) {
         guard let fileURL = sender.representedObject as? URL else { return }
         callbacks.onOpenFile?(fileURL)
@@ -945,11 +992,11 @@ extension GitChangesView: NSTableViewDataSource, NSTableViewDelegate {
     func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
         guard rows.indices.contains(row) else { return PhasmRoundedSelectionRowView() }
         switch rows[row] {
-        case .header, .changesHeader, .stashesHeader, .directory:
+        case .header, .changesHeader, .lastTurnHeader, .stashesHeader, .directory:
             let rowView = NSTableRowView()
             rowView.selectionHighlightStyle = .none
             return rowView
-        case .entry, .classicEntry, .stash:
+        case .entry, .classicEntry, .lastTurnFile, .stash:
             return PhasmRoundedSelectionRowView()
         }
     }
@@ -985,6 +1032,20 @@ extension GitChangesView: NSTableViewDataSource, NSTableViewDelegate {
                     }
                 }
             }
+            return cell
+
+        case .lastTurnHeader(let title, let additions, let deletions, let isCollapsed):
+            let id = NSUserInterfaceItemIdentifier("GitChangesLastTurnHeaderCell")
+            let cell = (tableView.makeView(withIdentifier: id, owner: self) as? GitChangesLastTurnHeaderCellView)
+                ?? GitChangesLastTurnHeaderCellView(identifier: id)
+            cell.configure(title: title, additions: additions, deletions: deletions, isCollapsed: isCollapsed)
+            return cell
+
+        case .lastTurnFile(let file):
+            let id = NSUserInterfaceItemIdentifier("GitChangesLastTurnFileCell")
+            let cell = (tableView.makeView(withIdentifier: id, owner: self) as? GitChangesLastTurnFileCellView)
+                ?? GitChangesLastTurnFileCellView(identifier: id)
+            cell.configure(file: file)
             return cell
 
         case .stashesHeader(let count, let isCollapsed):
@@ -1077,9 +1138,9 @@ extension GitChangesView: NSTableViewDataSource, NSTableViewDelegate {
     func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool {
         guard rows.indices.contains(row) else { return false }
         switch rows[row] {
-        case .header, .changesHeader, .stashesHeader, .directory:
+        case .header, .changesHeader, .lastTurnHeader, .stashesHeader, .directory:
             return false
-        case .entry, .classicEntry, .stash:
+        case .entry, .classicEntry, .lastTurnFile, .stash:
             return true
         }
     }
@@ -1106,7 +1167,12 @@ extension GitChangesView: NSTableViewDataSource, NSTableViewDelegate {
             callbacks.onFocusGitSection?()
             let fileURL = rootURL.appendingPathComponent(entry.path).standardizedFileURL
             callbacks.onOpenDiff?(fileURL, staged)
-        case .header, .changesHeader, .stashesHeader, .directory, .stash:
+        case .lastTurnFile(let file):
+            guard let snapshot = lastTurnSnapshot else { return }
+            recordSelectionHandled(row: row)
+            callbacks.onFocusGitSection?()
+            callbacks.onOpenTurnDiffFile?(snapshot, file)
+        case .header, .changesHeader, .lastTurnHeader, .stashesHeader, .directory, .stash:
             return
         }
     }
@@ -1121,8 +1187,33 @@ extension GitChangesView: NSMenuDelegate {
         guard rows.indices.contains(row) else { return }
 
         switch rows[row] {
-        case .header, .changesHeader, .stashesHeader:
+        case .header, .changesHeader, .lastTurnHeader, .stashesHeader:
             return
+
+        case .lastTurnFile(let file):
+            guard let rootURL = activeWorkspaceRootURL, let snapshot = lastTurnSnapshot else { return }
+            let fileURL = rootURL.appendingPathComponent(file.path).standardizedFileURL
+
+            let openDiffItem = NSMenuItem(
+                title: "Open Diff",
+                action: #selector(contextOpenTurnDiffTapped(_:)),
+                keyEquivalent: ""
+            )
+            openDiffItem.target = self
+            openDiffItem.representedObject = GitChangesTurnFileContextPayload(snapshot: snapshot, file: file)
+            menu.addItem(openDiffItem)
+
+            let openFileItem = NSMenuItem(
+                title: "Open File",
+                action: #selector(contextOpenFileTapped(_:)),
+                keyEquivalent: ""
+            )
+            openFileItem.target = self
+            openFileItem.representedObject = fileURL
+            openFileItem.isEnabled = FileManager.default.fileExists(atPath: fileURL.path)
+            menu.addItem(openFileItem)
+
+            menu.addItem(makeSendToTerminalMenuItem(for: fileURL))
 
         case .directory(_, _, let fullPath, _, _, _, _, _, let actions):
             guard let rootURL = activeWorkspaceRootURL else { return }
@@ -1410,9 +1501,11 @@ extension GitChangesView: NSMenuDelegate {
 private struct GitChangesRowsInput: Equatable, Sendable {
     let entries: [GitStatusEntry]
     let stashes: [GitStashEntry]
+    let lastTurnSnapshot: GitTurnSnapshot?
     let filterQuery: String
     let isTreeMode: Bool
     let collapsedDirectoryKeys: Set<String>
+    let isLastTurnCollapsed: Bool
     let isStashesCollapsed: Bool
     let stagingMode: GitStagingMode
 }
@@ -1420,6 +1513,8 @@ private struct GitChangesRowsInput: Equatable, Sendable {
 private enum GitChangesRow: Equatable, Sendable {
     case header(String)
     case changesHeader(title: String, checkState: GitCheckState, paths: [String], isFiltered: Bool)
+    case lastTurnHeader(title: String, additions: Int, deletions: Int, isCollapsed: Bool)
+    case lastTurnFile(GitTurnDiffFile)
     case stashesHeader(count: Int, isCollapsed: Bool)
     case directory(
         key: String,
@@ -1444,6 +1539,16 @@ private final class GitChangesEntryContextPayload: NSObject {
     init(fileURL: URL, staged: Bool) {
         self.fileURL = fileURL
         self.staged = staged
+    }
+}
+
+private final class GitChangesTurnFileContextPayload: NSObject {
+    let snapshot: GitTurnSnapshot
+    let file: GitTurnDiffFile
+
+    init(snapshot: GitTurnSnapshot, file: GitTurnDiffFile) {
+        self.snapshot = snapshot
+        self.file = file
     }
 }
 
@@ -1579,6 +1684,198 @@ private final class GitChangesStashesHeaderCellView: NSView, PhasmThemeRefreshab
     func refreshTheme() {
         chevronView.contentTintColor = PhasmColors.textTertiary
         label.textColor = PhasmColors.textSecondary
+    }
+}
+
+@MainActor
+private final class GitChangesLastTurnHeaderCellView: NSView, PhasmThemeRefreshable {
+    private let chevronView = NSImageView()
+    private let label = NSTextField(labelWithString: "")
+    private let statsLabel = NSTextField(labelWithString: "")
+    private var additions: Int = 0
+    private var deletions: Int = 0
+
+    init(identifier: NSUserInterfaceItemIdentifier) {
+        super.init(frame: .zero)
+        self.identifier = identifier
+
+        chevronView.imageScaling = .scaleProportionallyDown
+        chevronView.contentTintColor = PhasmColors.textTertiary
+        chevronView.translatesAutoresizingMaskIntoConstraints = false
+
+        label.font = .systemFont(ofSize: 11, weight: .medium)
+        label.textColor = PhasmColors.textSecondary
+        label.lineBreakMode = .byTruncatingTail
+        label.usesSingleLineMode = true
+        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        label.translatesAutoresizingMaskIntoConstraints = false
+
+        statsLabel.font = .monospacedDigitSystemFont(ofSize: 10.5, weight: .medium)
+        statsLabel.lineBreakMode = .byClipping
+        statsLabel.usesSingleLineMode = true
+        statsLabel.setContentHuggingPriority(.required, for: .horizontal)
+        statsLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+        statsLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        addSubview(chevronView)
+        addSubview(label)
+        addSubview(statsLabel)
+
+        NSLayoutConstraint.activate([
+            chevronView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: PhasmSpacing.sm),
+            chevronView.centerYAnchor.constraint(equalTo: centerYAnchor),
+            chevronView.widthAnchor.constraint(equalToConstant: 10),
+            chevronView.heightAnchor.constraint(equalToConstant: 10),
+
+            label.leadingAnchor.constraint(equalTo: chevronView.trailingAnchor, constant: 4),
+            label.trailingAnchor.constraint(lessThanOrEqualTo: statsLabel.leadingAnchor, constant: -6),
+            label.centerYAnchor.constraint(equalTo: centerYAnchor),
+
+            statsLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -PhasmSpacing.sm),
+            statsLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    func configure(title: String, additions: Int, deletions: Int, isCollapsed: Bool) {
+        self.additions = additions
+        self.deletions = deletions
+        let chevronLucide = isCollapsed ? "chevron-right" : "chevron-down"
+        let chevronSymbol = isCollapsed ? "chevron.right" : "chevron.down"
+        chevronView.image = PhasmIcons.lucide(chevronLucide, size: 10, fallbackSymbol: chevronSymbol)
+        label.stringValue = title
+        refreshTheme()
+    }
+
+    func refreshTheme() {
+        chevronView.contentTintColor = PhasmColors.textTertiary
+        label.textColor = PhasmColors.textSecondary
+        statsLabel.attributedStringValue = Self.makeStatsString(additions: additions, deletions: deletions)
+    }
+
+    fileprivate static func makeStatsString(additions: Int, deletions: Int) -> NSAttributedString {
+        let font = NSFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .medium)
+        let result = NSMutableAttributedString()
+        if additions > 0 {
+            result.append(NSAttributedString(
+                string: "+\(additions)",
+                attributes: [.font: font, .foregroundColor: PhasmColors.gitAdded]
+            ))
+        }
+        if deletions > 0 {
+            if result.length > 0 {
+                result.append(NSAttributedString(string: " ", attributes: [.font: font]))
+            }
+            result.append(NSAttributedString(
+                string: "-\(deletions)",
+                attributes: [.font: font, .foregroundColor: PhasmColors.gitDeleted]
+            ))
+        }
+        return result
+    }
+}
+
+@MainActor
+private final class GitChangesLastTurnFileCellView: NSView, PhasmThemeRefreshable {
+    private let badgeLabel = NSTextField(labelWithString: "")
+    private let nameLabel = NSTextField(labelWithString: "")
+    private let dirLabel = NSTextField(labelWithString: "")
+    private let statsLabel = NSTextField(labelWithString: "")
+    private var currentFile: GitTurnDiffFile?
+
+    init(identifier: NSUserInterfaceItemIdentifier) {
+        super.init(frame: .zero)
+        self.identifier = identifier
+
+        badgeLabel.font = .monospacedSystemFont(ofSize: 10.5, weight: .semibold)
+        badgeLabel.alignment = .center
+        badgeLabel.setContentHuggingPriority(.required, for: .horizontal)
+        badgeLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+        badgeLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        nameLabel.font = .systemFont(ofSize: 12)
+        nameLabel.lineBreakMode = .byTruncatingMiddle
+        nameLabel.usesSingleLineMode = true
+        nameLabel.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
+        nameLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        dirLabel.font = .systemFont(ofSize: 11)
+        dirLabel.lineBreakMode = .byTruncatingHead
+        dirLabel.usesSingleLineMode = true
+        dirLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        dirLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        statsLabel.font = .monospacedDigitSystemFont(ofSize: 10.5, weight: .medium)
+        statsLabel.lineBreakMode = .byClipping
+        statsLabel.usesSingleLineMode = true
+        statsLabel.setContentHuggingPriority(.required, for: .horizontal)
+        statsLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+        statsLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        addSubview(badgeLabel)
+        addSubview(nameLabel)
+        addSubview(dirLabel)
+        addSubview(statsLabel)
+
+        NSLayoutConstraint.activate([
+            badgeLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: PhasmSpacing.sm + 8),
+            badgeLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
+            badgeLabel.widthAnchor.constraint(equalToConstant: 14),
+
+            nameLabel.leadingAnchor.constraint(equalTo: badgeLabel.trailingAnchor, constant: 4),
+            nameLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
+
+            dirLabel.leadingAnchor.constraint(equalTo: nameLabel.trailingAnchor, constant: 5),
+            dirLabel.trailingAnchor.constraint(lessThanOrEqualTo: statsLabel.leadingAnchor, constant: -6),
+            dirLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
+
+            statsLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -PhasmSpacing.sm),
+            statsLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    func configure(file: GitTurnDiffFile) {
+        currentFile = file
+        let url = URL(fileURLWithPath: file.path)
+        nameLabel.stringValue = url.lastPathComponent
+        let dir = url.deletingLastPathComponent().path
+        let normalizedDir = (dir == "/" || dir == "." || dir.isEmpty) ? "" : dir.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        dirLabel.stringValue = normalizedDir
+        dirLabel.isHidden = normalizedDir.isEmpty
+        toolTip = file.previousPath.map { "\($0) → \(file.path)" } ?? file.path
+        refreshTheme()
+    }
+
+    func refreshTheme() {
+        guard let file = currentFile else { return }
+        let style = GitStatusBadgeStyle.style(for: file.status)
+        badgeLabel.stringValue = style.letter
+        badgeLabel.textColor = style.color
+        nameLabel.textColor = PhasmColors.textPrimary
+        dirLabel.textColor = PhasmColors.textTertiary
+        if file.isBinary {
+            statsLabel.attributedStringValue = NSAttributedString(
+                string: "bin",
+                attributes: [
+                    .font: NSFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .medium),
+                    .foregroundColor: PhasmColors.textTertiary,
+                ]
+            )
+        } else {
+            statsLabel.attributedStringValue = GitChangesLastTurnHeaderCellView.makeStatsString(
+                additions: file.additions,
+                deletions: file.deletions
+            )
+        }
     }
 }
 

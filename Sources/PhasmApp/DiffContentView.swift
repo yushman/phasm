@@ -176,11 +176,13 @@ final class DiffContentView: NSView, PhasmThemeRefreshable {
     private var preferredTerminalTabID: UUID?
     private var currentReadOnlyOverride: Bool = false
     private var currentAllowFileNavigationInReadOnly: Bool = false
+    private var currentAllowInlineReviewInReadOnly: Bool = false
     private var currentCustomHeaderTitle: String?
     private var currentCustomHeaderToolTip: String?
 
     private var isCompareMode: Bool { currentCompareLeftURL != nil }
     private var isReadOnlyMode: Bool { isCompareMode || currentCommitContext != nil || currentReadOnlyOverride }
+    private var isInlineReviewEnabled: Bool { !isReadOnlyMode || currentAllowInlineReviewInReadOnly }
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -410,6 +412,7 @@ final class DiffContentView: NSView, PhasmThemeRefreshable {
         commitContext: DiffCommitContext? = nil,
         isReadOnlyOverride: Bool = false,
         allowFileNavigationInReadOnly: Bool = false,
+        allowInlineReviewInReadOnly: Bool = false,
         customHeaderTitle: String? = nil,
         customHeaderToolTip: String? = nil,
         isLoaded: Bool = true,
@@ -437,6 +440,7 @@ final class DiffContentView: NSView, PhasmThemeRefreshable {
             || currentErrorMessage != errorMessage
             || currentFileComments != fileReviewComments
             || currentReadOnlyOverride != isReadOnlyOverride
+            || currentAllowInlineReviewInReadOnly != allowInlineReviewInReadOnly
             || currentCustomHeaderToolTip != customHeaderToolTip
 
         currentTabID = tabID
@@ -446,6 +450,7 @@ final class DiffContentView: NSView, PhasmThemeRefreshable {
         currentCommitContext = commitContext
         currentReadOnlyOverride = isReadOnlyOverride
         currentAllowFileNavigationInReadOnly = allowFileNavigationInReadOnly
+        currentAllowInlineReviewInReadOnly = allowInlineReviewInReadOnly
         currentCustomHeaderTitle = customHeaderTitle
         currentCustomHeaderToolTip = customHeaderToolTip
         currentFileName = fileName
@@ -530,6 +535,7 @@ final class DiffContentView: NSView, PhasmThemeRefreshable {
         let compareMode = compareLeftURL != nil
         let commitContext = currentCommitContext
         let readOnlyMode = isReadOnlyMode
+        let inlineReviewEnabled = isInlineReviewEnabled
         if let customHeaderTitle = currentCustomHeaderTitle {
             headerLabel.stringValue = customHeaderTitle
             headerLabel.toolTip = currentCustomHeaderToolTip ?? customHeaderTitle
@@ -572,7 +578,7 @@ final class DiffContentView: NSView, PhasmThemeRefreshable {
             } else {
                 emptyLabel.stringValue = "No diff hunks"
             }
-            if readOnlyMode || currentFileComments.isEmpty {
+            if !inlineReviewEnabled || currentFileComments.isEmpty {
                 emptyLabel.isHidden = false
             } else {
                 emptyLabel.isHidden = true
@@ -654,12 +660,13 @@ final class DiffContentView: NSView, PhasmThemeRefreshable {
                 staged: staged,
                 isUntracked: isUntracked,
                 isReadOnlyCompare: readOnlyMode,
+                allowInlineReview: inlineReviewEnabled,
                 viewMode: viewMode,
-                fileComments: readOnlyMode ? [] : fileComments,
+                fileComments: inlineReviewEnabled ? fileComments : [],
                 sideBySideRowsByHunk: sideBySideRowsByHunk,
                 tokenStreamsByHunk: tokenStreamsByHunk,
-                savedNewCommentDraft: readOnlyMode ? nil : savedNewCommentDraft,
-                savedEditCommentDraft: readOnlyMode ? nil : savedEditCommentDraft
+                savedNewCommentDraft: inlineReviewEnabled ? savedNewCommentDraft : nil,
+                savedEditCommentDraft: inlineReviewEnabled ? savedEditCommentDraft : nil
             )
         }
     }
@@ -673,6 +680,7 @@ final class DiffContentView: NSView, PhasmThemeRefreshable {
         staged: Bool,
         isUntracked: Bool,
         isReadOnlyCompare: Bool,
+        allowInlineReview: Bool,
         viewMode: DiffViewMode,
         fileComments: [InlineReviewComment],
         sideBySideRowsByHunk: [[GitSideBySideRow]],
@@ -713,6 +721,7 @@ final class DiffContentView: NSView, PhasmThemeRefreshable {
                 staged: staged,
                 isUntracked: isUntracked,
                 isReadOnlyCompare: isReadOnlyCompare,
+                allowInlineReview: allowInlineReview,
                 viewMode: viewMode,
                 sideBySideRows: sideBySideRows,
                 tokenStreams: tokenStreams,
@@ -852,7 +861,7 @@ final class DiffContentView: NSView, PhasmThemeRefreshable {
     }
 
     private func updateReviewBar() {
-        let hasComments = !isReadOnlyMode && totalWorkspaceCommentCount > 0
+        let hasComments = isInlineReviewEnabled && totalWorkspaceCommentCount > 0
         reviewBar.isHidden = !hasComments
         reviewBarSeparator.isHidden = !hasComments
         reviewBarHeightConstraint?.constant = hasComments ? 32 : 0
@@ -1059,6 +1068,7 @@ private final class DiffHunkCardView: NSView, PhasmThemeRefreshable {
     private let staged: Bool
     private let isUntracked: Bool
     private let isReadOnlyCompare: Bool
+    private let allowInlineReview: Bool
     private let viewMode: DiffViewMode
     private let sideBySideRows: [GitSideBySideRow]
     private let tokenStreams: DiffHunkTokenStreams?
@@ -1097,6 +1107,7 @@ private final class DiffHunkCardView: NSView, PhasmThemeRefreshable {
         staged: Bool,
         isUntracked: Bool,
         isReadOnlyCompare: Bool = false,
+        allowInlineReview: Bool? = nil,
         viewMode: DiffViewMode,
         sideBySideRows: [GitSideBySideRow],
         tokenStreams: DiffHunkTokenStreams?,
@@ -1121,6 +1132,7 @@ private final class DiffHunkCardView: NSView, PhasmThemeRefreshable {
         self.staged = staged
         self.isUntracked = isUntracked
         self.isReadOnlyCompare = isReadOnlyCompare
+        self.allowInlineReview = allowInlineReview ?? !isReadOnlyCompare
         self.viewMode = viewMode
         self.sideBySideRows = sideBySideRows
         self.tokenStreams = tokenStreams
@@ -1209,7 +1221,7 @@ private final class DiffHunkCardView: NSView, PhasmThemeRefreshable {
             }
         }
 
-        if !isReadOnlyCompare {
+        if self.allowInlineReview {
             let commentButton = PhasmPillButton(
                 title: "Comment",
                 fontSize: 11,
@@ -1932,7 +1944,7 @@ private final class DiffHunkCardView: NSView, PhasmThemeRefreshable {
         sendItem.submenu = sendSubmenu
         menu.addItem(sendItem)
 
-        if !isReadOnlyCompare {
+        if allowInlineReview {
             let addCommentItem = NSMenuItem(
                 title: "Add Review Comment...",
                 action: #selector(contextAddComment),
