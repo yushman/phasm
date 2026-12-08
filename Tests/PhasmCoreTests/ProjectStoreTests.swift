@@ -712,4 +712,134 @@ struct ProjectStoreTests {
         #expect(restoredTerminalsOnly.appState.visibleSections == SidebarSection.defaultVisibleSections)
         #expect(restoredTerminalsOnly.appState.focusedSection == .workspaces)
     }
+
+    @Test("links child worktree WorkspaceContext and clears parentWorkspaceID when parent is removed")
+    func linksChildWorktreeAndClearsParentOnRemoval() {
+        let tempRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("PhasmWorktreeLink-\(UUID().uuidString)", isDirectory: true)
+        let parentURL = tempRoot.appendingPathComponent("repo", isDirectory: true)
+        let otherParentURL = tempRoot.appendingPathComponent("other-repo", isDirectory: true)
+        let wt1URL = tempRoot.appendingPathComponent("repo-worktrees/feat-a", isDirectory: true)
+        let wt2URL = tempRoot.appendingPathComponent("repo-worktrees/feat-b", isDirectory: true)
+        let otherWtURL = tempRoot.appendingPathComponent("other-worktrees/fix-c", isDirectory: true)
+
+        var state = AppWorkspaceState()
+        let parent = state.addOrSelectWorkspace(rootURL: parentURL)
+        #expect(parent.parentWorkspaceID == nil)
+
+        let otherParent = state.addOrSelectWorkspace(rootURL: otherParentURL)
+
+        let child1 = state.addOrSelectWorkspace(
+            rootURL: wt1URL,
+            name: "feat-a",
+            parentWorkspaceID: parent.id
+        )
+        #expect(child1.name == "feat-a")
+        #expect(child1.parentWorkspaceID == parent.id)
+        #expect(state.activeWorkspaceID == child1.id)
+
+        // Re-selecting without parentWorkspaceID preserves existing link
+        let reselected = state.addOrSelectWorkspace(rootURL: wt1URL)
+        #expect(reselected.id == child1.id)
+        #expect(reselected.parentWorkspaceID == parent.id)
+
+        // Linking an already-open standalone workspace attaches parentWorkspaceID
+        let standalone = state.addOrSelectWorkspace(rootURL: wt2URL)
+        #expect(standalone.parentWorkspaceID == nil)
+        let linked = state.addOrSelectWorkspace(
+            rootURL: wt2URL,
+            name: "feat-b",
+            parentWorkspaceID: parent.id
+        )
+        #expect(linked.id == standalone.id)
+        #expect(linked.parentWorkspaceID == parent.id)
+
+        // Unrelated child under otherParent
+        let otherChild = state.addOrSelectWorkspace(
+            rootURL: otherWtURL,
+            parentWorkspaceID: otherParent.id
+        )
+        #expect(otherChild.parentWorkspaceID == otherParent.id)
+
+        // Removing parent clears parentWorkspaceID on its children only
+        state.removeWorkspace(id: parent.id)
+        let remainingChild1 = state.workspaces.first { $0.id == child1.id }
+        let remainingChild2 = state.workspaces.first { $0.id == standalone.id }
+        let remainingOtherChild = state.workspaces.first { $0.id == otherChild.id }
+        #expect(remainingChild1?.parentWorkspaceID == nil)
+        #expect(remainingChild2?.parentWorkspaceID == nil)
+        #expect(remainingOtherChild?.parentWorkspaceID == otherParent.id)
+    }
+
+    @Test("round-trips parentWorkspaceID in SavedWorkspaceSnapshot and decodes legacy snapshots without it")
+    func roundTripsParentWorkspaceIDAndDecodesLegacySnapshots() throws {
+        let tempRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("PhasmProjectStoreWorktree-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempRoot) }
+
+        let store = PhasmProjectStore(baseDirectory: tempRoot)
+        let parentURL = tempRoot.appendingPathComponent("repo", isDirectory: true)
+        let wtURL = tempRoot.appendingPathComponent("repo-worktrees/feat-x", isDirectory: true)
+        let orphanURL = tempRoot.appendingPathComponent("repo-worktrees/orphan", isDirectory: true)
+
+        let parentWs = WorkspaceContext(rootURL: parentURL, name: "repo")
+        let childWs = WorkspaceContext(rootURL: wtURL, name: "feat-x", parentWorkspaceID: parentWs.id)
+        let missingParentID = UUID()
+        let orphanWs = WorkspaceContext(rootURL: orphanURL, name: "orphan", parentWorkspaceID: missingParentID)
+
+        let state = AppWorkspaceState(
+            workspaces: [parentWs, childWs, orphanWs],
+            activeWorkspaceID: childWs.id
+        )
+        let project = PhasmProject.snapshot(
+            name: "Worktree Project",
+            appState: state,
+            sectionHeightRatios: [:],
+            updatedAt: Date(timeIntervalSince1970: 1_700_000_000)
+        )
+
+        #expect(project.workspaces[0].parentWorkspaceID == nil)
+        #expect(project.workspaces[1].parentWorkspaceID == parentWs.id)
+        #expect(project.workspaces[2].parentWorkspaceID == missingParentID)
+
+        try store.saveProject(project)
+        let loaded = try #require(store.loadProject(id: project.id))
+        #expect(loaded == project)
+        #expect(loaded.workspaces[1].parentWorkspaceID == parentWs.id)
+
+        let restored = loaded.restoreAppState().appState
+        #expect(restored.workspaces.count == 3)
+        #expect(restored.workspaces[0].parentWorkspaceID == nil)
+        #expect(restored.workspaces[1].parentWorkspaceID == parentWs.id)
+        // Dangling parentWorkspaceID whose parent is absent is cleared on restore
+        #expect(restored.workspaces[2].parentWorkspaceID == nil)
+
+        // Legacy SavedWorkspaceSnapshot JSON without parentWorkspaceID decodes cleanly with nil
+        let legacyWsID = UUID()
+        let legacyGroupID = UUID()
+        let legacySnapshotJSON = """
+        {
+          "activeGroupID" : "\(legacyGroupID.uuidString)",
+          "id" : "\(legacyWsID.uuidString)",
+          "mainPaneRoot" : {
+            "tabs" : {
+              "_0" : {
+                "id" : "\(legacyGroupID.uuidString)",
+                "tabs" : []
+              }
+            }
+          },
+          "name" : "Legacy Repo",
+          "recentFilePaths" : [],
+          "rootPath" : "/tmp/legacy"
+        }
+        """
+        let decodedLegacy = try JSONDecoder().decode(
+            SavedWorkspaceSnapshot.self,
+            from: Data(legacySnapshotJSON.utf8)
+        )
+        #expect(decodedLegacy.id == legacyWsID)
+        #expect(decodedLegacy.parentWorkspaceID == nil)
+        #expect(decodedLegacy.toWorkspaceContext().parentWorkspaceID == nil)
+    }
 }

@@ -14,6 +14,18 @@ Meanwhile, the **Workspaces** sidebar (`⌘2` / `⌥F12`) gives you a live overv
 
 Use **File → New Window** when you want a separate macOS window.
 
+## Git Worktrees
+
+Phasm automatically discovers linked Git worktrees for any open Git workspace via `git worktree list` — including worktrees created externally by CLI agents in `.claude/worktrees` or `$CODEX_HOME/worktrees`:
+
+- **Nested Sidebar Rows** — Worktrees appear nested directly under their parent repository in the **Workspaces** sidebar (`⌘2` / `⌥F12`) with branch name, dirty file count, ahead/behind (`↑`/`↓`) counters, and locked/prunable indicators.
+- **Lazy Workspace Open** — Worktrees do not consume editor tabs or terminals until you click one, which opens (or focuses) it as a linked child workspace with its own file tree, Git sidebar, and terminals.
+- **Create (`New Worktree…`)** — Right-click a parent Git workspace and choose **New Worktree…** to create a branch and worktree under `../<repo>-worktrees/<branch>` from a chosen base branch, with an option to immediately launch an agent preset or a shell-only terminal.
+- **Worktree Actions** — Right-click any worktree row for **Open Terminal**, **Launch Agent**, **Merge into `<parent-branch>` & Remove** (requires a clean worktree; aborts the merge and keeps the worktree intact on conflict), **Remove Worktree** (prompts before force-removing dirty or locked worktrees; keeps the Git branch), and **Reveal in Finder**.
+- **Cleanup (`Prune Stale Worktrees`)** — Right-click the parent workspace and choose **Prune Stale Worktrees** (`git worktree prune`) when a worktree directory has been deleted on disk.
+
+> Note: `.phasm.toml` `worktree_setup` / `worktree_teardown` lifecycle hooks are not yet implemented.
+
 ## Unified Tab Bar & Pane Splits
 
 Code files, Git diffs, Ghostty terminals, and AI agent sessions all open as tabs in the main area:

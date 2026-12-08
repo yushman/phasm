@@ -70,4 +70,4 @@ You can pick which open terminal tab receives the review batch when multiple age
 
 ---
 
-See also: [CLI AI Agents & Hooks](agents.md) · [Keyboard Shortcuts](shortcuts.md)
+See also: [Git Worktrees](workspaces-and-tabs.md#git-worktrees) · [CLI AI Agents & Hooks](agents.md) · [Keyboard Shortcuts](shortcuts.md)

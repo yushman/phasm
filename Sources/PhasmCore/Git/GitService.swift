@@ -649,6 +649,161 @@ public actor GitService {
         return GitHistoryParser.parseBlamePorcelain(result.stdout)
     }
 
+    public func worktrees(in repoURL: URL) async throws -> [GitWorktree] {
+        let result = try await runGit(["worktree", "list", "--porcelain"], in: repoURL)
+        return GitWorktreeParser.parse(result.stdout)
+    }
+
+    public func discoverWorktreeSummaries(
+        in repoURL: URL,
+        maxConcurrency: Int = 4
+    ) async throws -> [WorkspaceWorktreeSummary] {
+        let all = try await worktrees(in: repoURL)
+        let resolvedRepoPath = repoURL.resolvingSymlinksInPath().standardizedFileURL.path
+        let linked = all.filter { wt in
+            !wt.isMain
+                && !wt.isBare
+                && wt.path.resolvingSymlinksInPath().standardizedFileURL.path != resolvedRepoPath
+        }
+        guard !linked.isEmpty else { return [] }
+
+        let limit = max(1, maxConcurrency)
+        var indexedSummaries: [(Int, WorkspaceWorktreeSummary)] = []
+        indexedSummaries.reserveCapacity(linked.count)
+
+        await withTaskGroup(of: (Int, WorkspaceWorktreeSummary).self) { group in
+            var nextIndex = 0
+
+            func enqueue(_ index: Int) {
+                let wt = linked[index]
+                group.addTask {
+                    let summary = await self.worktreeSummary(for: wt)
+                    return (index, summary)
+                }
+            }
+
+            while nextIndex < min(limit, linked.count) {
+                enqueue(nextIndex)
+                nextIndex += 1
+            }
+
+            for await result in group {
+                indexedSummaries.append(result)
+                if nextIndex < linked.count {
+                    enqueue(nextIndex)
+                    nextIndex += 1
+                }
+            }
+        }
+
+        return indexedSummaries
+            .sorted { $0.0 < $1.0 }
+            .map(\.1)
+    }
+
+    private func worktreeSummary(for wt: GitWorktree) async -> WorkspaceWorktreeSummary {
+        if wt.isPrunable || !FileManager.default.fileExists(atPath: wt.path.path) {
+            return WorkspaceWorktreeSummary(
+                path: wt.path,
+                branch: wt.branch,
+                head: wt.head,
+                isDetached: wt.isDetached,
+                isLocked: wt.isLocked,
+                lockReason: wt.lockReason,
+                isPrunable: wt.isPrunable,
+                prunableReason: wt.prunableReason,
+                dirtyCount: 0,
+                ahead: 0,
+                behind: 0
+            )
+        }
+
+        let repoStatus = try? await status(in: wt.path)
+        let resolvedBranch = wt.branch ?? (repoStatus?.branch.isDetached == true ? nil : repoStatus?.branch.head)
+        return WorkspaceWorktreeSummary(
+            path: wt.path,
+            branch: resolvedBranch,
+            head: wt.head ?? repoStatus?.branch.oid,
+            isDetached: wt.isDetached || (repoStatus?.branch.isDetached ?? false),
+            isLocked: wt.isLocked,
+            lockReason: wt.lockReason,
+            isPrunable: wt.isPrunable,
+            prunableReason: wt.prunableReason,
+            dirtyCount: repoStatus?.totalChangesCount ?? 0,
+            ahead: repoStatus?.branch.ahead ?? 0,
+            behind: repoStatus?.branch.behind ?? 0
+        )
+    }
+
+    public func addWorktree(
+        in repoURL: URL,
+        path: URL,
+        branch: String,
+        baseBranch: String? = nil
+    ) async throws {
+        let validatedBranch = try validateBranchName(branch)
+        let validatedBase: String?
+        if let baseBranch {
+            let trimmed = baseBranch.trimmingCharacters(in: .whitespacesAndNewlines)
+            validatedBase = trimmed.isEmpty ? nil : try validateBranchName(trimmed)
+        } else {
+            validatedBase = nil
+        }
+
+        let targetURL = path.standardizedFileURL
+        try FileManager.default.createDirectory(
+            at: targetURL.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
+
+        var args = ["worktree", "add", "-b", validatedBranch, targetURL.path]
+        if let validatedBase {
+            args.append(validatedBase)
+        }
+        _ = try await runGit(args, in: repoURL, logOutput: true)
+    }
+
+    public func removeWorktree(
+        in repoURL: URL,
+        path: URL,
+        force: Bool = false
+    ) async throws {
+        var args = ["worktree", "remove"]
+        if force {
+            args.append(contentsOf: ["--force", "--force"])
+        }
+        args.append(path.standardizedFileURL.path)
+        _ = try await runGit(args, in: repoURL, logOutput: true)
+        try await pruneWorktrees(in: repoURL)
+    }
+
+    public func pruneWorktrees(in repoURL: URL) async throws {
+        _ = try await runGit(["worktree", "prune"], in: repoURL, logOutput: true)
+    }
+
+    public func mergeAndRemoveWorktree(
+        in repoURL: URL,
+        worktreeURL: URL,
+        branch: String
+    ) async throws {
+        let validatedBranch = try validateBranchName(branch)
+        let worktreeStatus = try await status(in: worktreeURL)
+        guard worktreeStatus.totalChangesCount == 0 else {
+            throw GitServiceError.invalidOutput(
+                "Worktree has uncommitted changes. Commit, stash, or discard them before merging."
+            )
+        }
+
+        do {
+            _ = try await runGit(["merge", "--no-edit", validatedBranch], in: repoURL, logOutput: true)
+        } catch {
+            _ = try? await runGit(["merge", "--abort"], in: repoURL)
+            throw error
+        }
+
+        try await removeWorktree(in: repoURL, path: worktreeURL, force: false)
+    }
+
     private func validateCommitHash(_ hash: String) throws -> String {
         let trimmed = hash.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {

@@ -5,7 +5,7 @@ Practical recipes and technical reference for Phasm — the native macOS 15+ App
 ## Recipes
 
 - [CLI AI Agents & Hooks](agents.md) — Connect Claude Code, Codex, Antigravity, OpenCode, or custom CLI agents; configure native hooks, live activity states, attention jumping (`⌘J`), context sharing (`⌘⇧L`), and the local `phasm` CLI.
-- [Workspaces, Tabs & Splits](workspaces-and-tabs.md) — Manage multiple repositories in one window, use the unified tab bar, split panes (`⌘\`, `⌘⇧\`), drag tabs across panes, tune LRU tab cleanup, use Markdown preview (`⌘⇧V`) and Scratch files (`⌘⇧N`), restore terminals, and apply `.phasm.toml` overrides.
+- [Workspaces, Tabs & Splits](workspaces-and-tabs.md) — Manage multiple repositories and [Git worktrees](workspaces-and-tabs.md#git-worktrees) in one window, use the unified tab bar, split panes (`⌘\`, `⌘⇧\`), drag tabs across panes, tune LRU tab cleanup, use Markdown preview (`⌘⇧V`) and Scratch files (`⌘⇧N`), restore terminals, and apply `.phasm.toml` overrides.
 - [Git & Inline Diff Review](git-and-review.md) — Use the unified Git sidebar (`⌘9`), unified and side-by-side syntax-highlighted diffs, Compare Files, hunk and folder staging/reverting, Git Blame (`⌥⌘B`), Push Preview, stashes, branches, history, Git toasts & Console, and inline review comments dispatched to agents.
 - [Themes, Formatters & Plugins](themes-and-plugins.md) — Switch built-in themes, build custom palettes with `Custom...`, sync with Ghostty, run CLI formatters on save, author declarative plugins, and set default macOS file associations.
 

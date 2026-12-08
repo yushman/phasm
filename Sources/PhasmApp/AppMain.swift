@@ -2273,6 +2273,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     private var gitRemoteBranches: [UUID: [String]] = [:]
     private var gitRecentBranches: [UUID: [String]] = [:]
     private var gitStashes: [UUID: [GitStashEntry]] = [:]
+    private var gitWorktrees: [UUID: [WorkspaceWorktreeSummary]] = [:]
     private var activeGitTab: GitPanelTab = .changes
     private var gitHistoryStates: [UUID: GitHistoryViewState] = [:]
     private var gitHistoryGenerations: [UUID: UInt64] = [:]
@@ -4240,9 +4241,16 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         closeGroup(groupID: workspace.activeGroupID)
     }
 
-    private func openOrSelectWorkspace(_ url: URL, openDefaultTreeIfEmpty: Bool) -> WorkspaceContext {
+    private func openOrSelectWorkspace(
+        _ url: URL,
+        openDefaultTreeIfEmpty: Bool,
+        parentWorkspaceID: UUID? = nil
+    ) -> WorkspaceContext {
         let normalized = url.standardizedFileURL
-        let context = appState.addOrSelectWorkspace(rootURL: normalized)
+        let context = appState.addOrSelectWorkspace(
+            rootURL: normalized,
+            parentWorkspaceID: parentWorkspaceID
+        )
         let immediateConfig = configs[context.id] ?? globalConfig
         configs[context.id] = immediateConfig
         appState.updateWorkspace(id: context.id) { ws in
@@ -4271,6 +4279,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 
     private func closeWorkspace(id workspaceID: UUID) {
         guard confirmCloseWorkspace(id: workspaceID) else { return }
+        closeWorkspaceWithoutConfirmation(id: workspaceID)
+    }
+
+    private func closeWorkspaceWithoutConfirmation(id workspaceID: UUID) {
         pendingWatchedChangeTasks.removeValue(forKey: workspaceID)?.cancel()
         pendingWatchedChanges.removeValue(forKey: workspaceID)
         if let watcher = fileWatchers.removeValue(forKey: workspaceID) {
@@ -4291,6 +4303,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         gitRemoteBranches.removeValue(forKey: workspaceID)
         gitRecentBranches.removeValue(forKey: workspaceID)
         gitStashes.removeValue(forKey: workspaceID)
+        gitWorktrees.removeValue(forKey: workspaceID)
         gitHistoryStates.removeValue(forKey: workspaceID)
         gitHistoryGenerations.removeValue(forKey: workspaceID)
         gitCommitFilesGenerations.removeValue(forKey: workspaceID)
@@ -4302,6 +4315,303 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         applyTheme(activeConfig.theme)
         onAgentControlConfigChanged?()
         syncUI()
+    }
+
+    private func openWorktreeWorkspaceID(for worktree: WorktreeRowSnapshot) -> UUID? {
+        if let workspaceID = worktree.workspaceID,
+           appState.workspaces.contains(where: { $0.id == workspaceID }) {
+            return workspaceID
+        }
+        let resolvedPath = WorkspaceSidebarBuilder.canonicalPath(for: worktree.rootURL)
+        return appState.workspaces.first(where: {
+            $0.resolvedRootPath == resolvedPath
+                || WorkspaceSidebarBuilder.canonicalPath(for: $0.rootURL) == resolvedPath
+                || $0.rootURL.standardizedFileURL.path == worktree.rootURL.standardizedFileURL.path
+        })?.id
+    }
+
+    @discardableResult
+    private func openOrSelectWorktree(
+        _ worktree: WorktreeRowSnapshot,
+        openDefaultTreeIfEmpty: Bool = true
+    ) -> WorkspaceContext? {
+        if worktree.isPrunable || !FileManager.default.fileExists(atPath: worktree.rootPath) {
+            showAlert(
+                title: "Worktree Directory Missing",
+                message: "The worktree at \"\(worktree.rootPath)\" no longer exists on disk. Right-click the parent workspace and choose \"Prune Stale Worktrees\" to clean it up.",
+                style: .informational
+            )
+            return nil
+        }
+
+        if let existingID = openWorktreeWorkspaceID(for: worktree) {
+            if let existing = appState.workspaces.first(where: { $0.id == existingID }),
+               existing.parentWorkspaceID == worktree.parentWorkspaceID {
+                selectWorkspace(id: existingID)
+                return appState.workspaces.first(where: { $0.id == existingID })
+            }
+            gitWorktrees.removeValue(forKey: existingID)
+        }
+
+        let context = openOrSelectWorkspace(
+            worktree.rootURL,
+            openDefaultTreeIfEmpty: openDefaultTreeIfEmpty,
+            parentWorkspaceID: worktree.parentWorkspaceID
+        )
+        syncUI()
+        return context
+    }
+
+    private func selectWorktree(_ worktree: WorktreeRowSnapshot) {
+        _ = openOrSelectWorktree(worktree, openDefaultTreeIfEmpty: true)
+    }
+
+    private func openTerminalInWorktree(_ worktree: WorktreeRowSnapshot) {
+        guard openOrSelectWorktree(worktree, openDefaultTreeIfEmpty: false) != nil else { return }
+        addTerminalSession(workingDirectory: worktree.rootURL)
+    }
+
+    private func launchAgentInWorktree(_ worktree: WorktreeRowSnapshot, agent: AgentPreset) {
+        guard openOrSelectWorktree(worktree, openDefaultTreeIfEmpty: false) != nil else { return }
+        launchAgent(agent)
+    }
+
+    private func promptNewWorktree(parentWorkspaceID: UUID) {
+        guard let parent = appState.workspaces.first(where: { $0.id == parentWorkspaceID }) else { return }
+        let parentBranchInfo = gitStatuses[parentWorkspaceID]?.branch
+        let currentBranch = parentBranchInfo?.isDetached == true ? nil : parentBranchInfo?.head
+        let availableBranches = gitBranches[parentWorkspaceID] ?? []
+        let agents = (configs[parentWorkspaceID] ?? activeConfig).agents
+
+        guard let result = WorktreeCreationPanel.run(
+            repoURL: parent.rootURL,
+            currentBranch: currentBranch,
+            availableBranches: availableBranches,
+            agents: agents,
+            relativeTo: window
+        ) else {
+            return
+        }
+
+        let repoURL = parent.rootURL
+        let service = gitService
+        Task { [weak self] in
+            let outcome: Result<Void, Error> = await Task.detached(priority: .userInitiated) {
+                do {
+                    try await service.addWorktree(
+                        in: repoURL,
+                        path: result.worktreeURL,
+                        branch: result.branchName,
+                        baseBranch: result.baseBranch
+                    )
+                    return .success(())
+                } catch {
+                    return .failure(error)
+                }
+            }.value
+            guard let self else { return }
+            switch outcome {
+            case .success:
+                self.refreshGitState(for: parentWorkspaceID)
+                let context = self.openOrSelectWorkspace(
+                    result.worktreeURL,
+                    openDefaultTreeIfEmpty: true,
+                    parentWorkspaceID: parentWorkspaceID
+                )
+                if let agent = result.agent {
+                    self.launchAgent(agent)
+                } else {
+                    self.addTerminalSession(workingDirectory: context.rootURL)
+                }
+                self.showGitSuccessToast(title: "Worktree Created", subtitle: result.branchName)
+            case .failure(let error):
+                self.refreshGitState(for: parentWorkspaceID)
+                self.showAlert(
+                    title: "Create Worktree Failed",
+                    message: error.localizedDescription,
+                    style: .warning
+                )
+            }
+        }
+    }
+
+    private func mergeAndRemoveWorktree(_ worktree: WorktreeRowSnapshot) {
+        guard let parent = appState.workspaces.first(where: { $0.id == worktree.parentWorkspaceID }) else { return }
+        guard let branch = worktree.branch?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !branch.isEmpty
+        else { return }
+
+        let parentBranchInfo = gitStatuses[worktree.parentWorkspaceID]?.branch
+        let parentBranch = (parentBranchInfo?.isDetached == true ? nil : parentBranchInfo?.head) ?? "current branch"
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "Merge \"\(branch)\" into \"\(parentBranch)\" and remove worktree?"
+        alert.informativeText = "This merges branch \"\(branch)\" into \"\(parentBranch)\", then removes the worktree at \(worktree.rootPath). If a merge conflict occurs, the merge is aborted and the worktree is kept intact."
+        alert.addButton(withTitle: "Merge & Remove")
+        alert.addButton(withTitle: "Cancel").keyEquivalent = "\u{1b}"
+        alert.hideAppIcon()
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+
+        let openID = openWorktreeWorkspaceID(for: worktree)
+        if let openID, !confirmCloseWorkspace(id: openID) {
+            return
+        }
+
+        let parentWorkspaceID = parent.id
+        let parentRepoURL = parent.rootURL
+        let worktreeURL = worktree.rootURL
+        let service = gitService
+
+        Task { [weak self] in
+            let outcome: Result<Void, Error> = await Task.detached(priority: .userInitiated) {
+                do {
+                    try await service.mergeAndRemoveWorktree(
+                        in: parentRepoURL,
+                        worktreeURL: worktreeURL,
+                        branch: branch
+                    )
+                    return .success(())
+                } catch {
+                    return .failure(error)
+                }
+            }.value
+            guard let self else { return }
+            switch outcome {
+            case .success:
+                if let openID = self.openWorktreeWorkspaceID(for: worktree) {
+                    self.closeWorkspaceWithoutConfirmation(id: openID)
+                }
+                if let ws = self.appState.workspaces.first(where: { $0.id == parentWorkspaceID }) {
+                    self.mainAreaController.refreshProjectTrees(in: ws)
+                    self.refreshOpenDiffTabs(in: ws)
+                    self.reloadCleanOpenFiles(in: ws)
+                }
+                self.refreshGitState(for: parentWorkspaceID)
+                self.showGitSuccessToast(title: "Merged & Removed Worktree", subtitle: branch)
+            case .failure(let error):
+                self.refreshGitState(for: parentWorkspaceID)
+                self.showAlert(
+                    title: "Merge & Remove Failed",
+                    message: error.localizedDescription,
+                    style: .warning
+                )
+            }
+        }
+    }
+
+    private func removeWorktree(_ worktree: WorktreeRowSnapshot) {
+        guard let parent = appState.workspaces.first(where: { $0.id == worktree.parentWorkspaceID }) else { return }
+        let parentBranchInfo = gitStatuses[worktree.parentWorkspaceID]?.branch
+        let model = WorktreeContextMenuModel(
+            worktree: worktree,
+            parentBranch: parentBranchInfo?.isDetached == true ? nil : parentBranchInfo?.head
+        )
+        let requiresForce = model.requiresForceRemovalConfirmation
+
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        if requiresForce {
+            alert.messageText = "Force remove worktree \"\(worktree.displayName)\"?"
+            var reasons: [String] = []
+            if worktree.dirtyCount > 0 {
+                reasons.append("has \(worktree.dirtyCount) uncommitted change(s)")
+            }
+            if worktree.isLocked {
+                reasons.append("is locked")
+            }
+            let detail = reasons.isEmpty ? "requires force removal" : reasons.joined(separator: " and ")
+            alert.informativeText = "This worktree \(detail). Force removing it permanently discards any uncommitted changes at \(worktree.rootPath). The Git branch itself is not deleted."
+            alert.addButton(withTitle: "Force Remove")
+        } else {
+            alert.messageText = "Remove worktree \"\(worktree.displayName)\"?"
+            alert.informativeText = "This removes the worktree directory at \(worktree.rootPath). The Git branch itself is not deleted."
+            alert.addButton(withTitle: "Remove")
+        }
+        alert.addButton(withTitle: "Cancel").keyEquivalent = "\u{1b}"
+        alert.hideAppIcon()
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+
+        if let openID = openWorktreeWorkspaceID(for: worktree) {
+            guard confirmCloseWorkspace(id: openID) else { return }
+            closeWorkspaceWithoutConfirmation(id: openID)
+        }
+
+        let parentWorkspaceID = parent.id
+        let parentRepoURL = parent.rootURL
+        let worktreeURL = worktree.rootURL
+        let service = gitService
+
+        Task { [weak self] in
+            let outcome: Result<Void, Error> = await Task.detached(priority: .userInitiated) {
+                do {
+                    try await service.removeWorktree(
+                        in: parentRepoURL,
+                        path: worktreeURL,
+                        force: requiresForce
+                    )
+                    return .success(())
+                } catch {
+                    return .failure(error)
+                }
+            }.value
+            guard let self else { return }
+            switch outcome {
+            case .success:
+                self.refreshGitState(for: parentWorkspaceID)
+                self.showGitSuccessToast(title: "Worktree Removed", subtitle: worktree.displayName)
+            case .failure(let error):
+                self.refreshGitState(for: parentWorkspaceID)
+                self.showAlert(
+                    title: "Remove Worktree Failed",
+                    message: error.localizedDescription,
+                    style: .warning
+                )
+            }
+        }
+    }
+
+    private func pruneWorktrees(parentWorkspaceID: UUID) {
+        guard let parent = appState.workspaces.first(where: { $0.id == parentWorkspaceID }) else { return }
+        let repoURL = parent.rootURL
+        let parentName = parent.name
+        let service = gitService
+
+        Task { [weak self] in
+            let outcome: Result<Void, Error> = await Task.detached(priority: .userInitiated) {
+                do {
+                    try await service.pruneWorktrees(in: repoURL)
+                    return .success(())
+                } catch {
+                    return .failure(error)
+                }
+            }.value
+            guard let self else { return }
+            switch outcome {
+            case .success:
+                let staleChildIDs = self.appState.workspaces
+                    .filter {
+                        $0.parentWorkspaceID == parentWorkspaceID
+                            && !FileManager.default.fileExists(atPath: $0.rootURL.path)
+                    }
+                    .map(\.id)
+                for staleChildID in staleChildIDs {
+                    self.closeWorkspaceWithoutConfirmation(id: staleChildID)
+                }
+                self.refreshGitState(for: parentWorkspaceID)
+                self.showGitSuccessToast(title: "Pruned Stale Worktrees", subtitle: parentName)
+            case .failure(let error):
+                self.refreshGitState(for: parentWorkspaceID)
+                self.showAlert(
+                    title: "Prune Worktrees Failed",
+                    message: error.localizedDescription,
+                    style: .warning
+                )
+            }
+        }
+    }
+
+    private func revealWorktreeInFinder(_ worktree: WorktreeRowSnapshot) {
+        NSWorkspace.shared.activateFileViewerSelecting([worktree.rootURL])
     }
 
     private func selectWorkspace(id workspaceID: UUID) {
@@ -4697,6 +5007,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         gitRemoteBranches.removeAll()
         gitRecentBranches.removeAll()
         gitStashes.removeAll()
+        gitWorktrees.removeAll()
         gitHistoryStates.removeAll()
         gitHistoryGenerations.removeAll()
         gitCommitFilesGenerations.removeAll()
@@ -5019,6 +5330,30 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         }
         leftController.onCloseWorkspace = { [weak self] workspaceID in
             self?.closeWorkspace(id: workspaceID)
+        }
+        leftController.onSelectWorktree = { [weak self] worktree in
+            self?.selectWorktree(worktree)
+        }
+        leftController.onNewWorktree = { [weak self] parentWorkspaceID in
+            self?.promptNewWorktree(parentWorkspaceID: parentWorkspaceID)
+        }
+        leftController.onPruneWorktrees = { [weak self] parentWorkspaceID in
+            self?.pruneWorktrees(parentWorkspaceID: parentWorkspaceID)
+        }
+        leftController.onOpenWorktreeTerminal = { [weak self] worktree in
+            self?.openTerminalInWorktree(worktree)
+        }
+        leftController.onLaunchWorktreeAgent = { [weak self] worktree, agent in
+            self?.launchAgentInWorktree(worktree, agent: agent)
+        }
+        leftController.onMergeAndRemoveWorktree = { [weak self] worktree in
+            self?.mergeAndRemoveWorktree(worktree)
+        }
+        leftController.onRemoveWorktree = { [weak self] worktree in
+            self?.removeWorktree(worktree)
+        }
+        leftController.onRevealWorktreeInFinder = { [weak self] worktree in
+            self?.revealWorktreeInFinder(worktree)
         }
         leftController.onFocusTerminalWork = { [weak self] workspaceID, tabID in
             self?.focusTerminalWork(workspaceID: workspaceID, tabID: tabID)
@@ -6603,6 +6938,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         gitRefreshGenerations[workspaceID] = generation
 
         let rootURL = workspace.rootURL
+        let parentWorkspaceID = workspace.parentWorkspaceID
+        let shouldDiscoverWorktrees = (parentWorkspaceID == nil)
         if !FileWatcher.shouldWatchRoot(rootURL),
            !FileManager.default.fileExists(atPath: rootURL.appendingPathComponent(".git").path) {
             gitStatuses.removeValue(forKey: workspaceID)
@@ -6610,6 +6947,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             gitRemoteBranches.removeValue(forKey: workspaceID)
             gitRecentBranches.removeValue(forKey: workspaceID)
             gitStashes.removeValue(forKey: workspaceID)
+            gitWorktrees.removeValue(forKey: workspaceID)
             gitHistoryStates.removeValue(forKey: workspaceID)
             gitHistoryGenerations.removeValue(forKey: workspaceID)
             gitCommitFilesGenerations.removeValue(forKey: workspaceID)
@@ -6618,6 +6956,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         let service = gitService
 
         Task { [weak self] in
+            let worktreesTask = Task.detached(priority: .utility) { () -> [WorkspaceWorktreeSummary] in
+                guard shouldDiscoverWorktrees else { return [] }
+                return (try? await service.discoverWorktreeSummaries(in: rootURL, maxConcurrency: 4)) ?? []
+            }
             do {
                 async let statusTask = service.status(in: rootURL)
                 async let branchesTask = service.branches(in: rootURL)
@@ -6631,6 +6973,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                     recentBranchesTask,
                     stashesTask
                 )
+                let worktrees = await worktreesTask.value
                 await MainActor.run {
                     guard let self,
                           self.gitRefreshGenerations[workspaceID] == generation
@@ -6640,6 +6983,34 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                     self.gitRemoteBranches[workspaceID] = remoteBranches
                     self.gitRecentBranches[workspaceID] = recentBranches
                     self.gitStashes[workspaceID] = stashes
+                    if shouldDiscoverWorktrees {
+                        self.gitWorktrees[workspaceID] = worktrees
+                    } else {
+                        self.gitWorktrees.removeValue(forKey: workspaceID)
+                    }
+                    if let parentID = parentWorkspaceID,
+                       var summaries = self.gitWorktrees[parentID] {
+                        let resolvedChild = rootURL.standardizedFileURL.resolvingSymlinksInPath().path
+                        if let idx = summaries.firstIndex(where: {
+                            $0.path.standardizedFileURL.resolvingSymlinksInPath().path == resolvedChild
+                        }) {
+                            let existing = summaries[idx]
+                            summaries[idx] = WorkspaceWorktreeSummary(
+                                path: existing.path,
+                                branch: status.branch.isDetached ? nil : status.branch.head,
+                                head: status.branch.oid ?? existing.head,
+                                isDetached: status.branch.isDetached,
+                                isLocked: existing.isLocked,
+                                lockReason: existing.lockReason,
+                                isPrunable: false,
+                                prunableReason: nil,
+                                dirtyCount: status.totalChangesCount,
+                                ahead: status.branch.ahead,
+                                behind: status.branch.behind
+                            )
+                            self.gitWorktrees[parentID] = summaries
+                        }
+                    }
                     if self.appState.activeWorkspaceID == workspaceID && self.isGitHistoryVisible {
                         if var historyState = self.gitHistoryStates[workspaceID] {
                             historyState.commitFilesByHash.removeAll()
@@ -6668,6 +7039,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                     }
                 }
             } catch {
+                worktreesTask.cancel()
                 await MainActor.run {
                     guard let self,
                           self.gitRefreshGenerations[workspaceID] == generation
@@ -6677,6 +7049,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                     self.gitRemoteBranches.removeValue(forKey: workspaceID)
                     self.gitRecentBranches.removeValue(forKey: workspaceID)
                     self.gitStashes.removeValue(forKey: workspaceID)
+                    self.gitWorktrees.removeValue(forKey: workspaceID)
                     self.gitHistoryStates.removeValue(forKey: workspaceID)
                     self.gitHistoryGenerations.removeValue(forKey: workspaceID)
                     self.gitCommitFilesGenerations.removeValue(forKey: workspaceID)
@@ -7373,7 +7746,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             activeGitTab: activeGitTab,
             isGitRemoteBusy: isGitRemoteBusy,
             showAgentStatus: agentControlEnabled,
-            gitStagingMode: activeConfig.gitStagingMode
+            gitStagingMode: activeConfig.gitStagingMode,
+            worktreesByWorkspace: gitWorktrees,
+            workspaceGitStatuses: gitStatuses,
+            agents: activeConfig.agents
         )
 
         mainAreaController.update(

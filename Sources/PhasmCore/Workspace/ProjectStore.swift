@@ -131,7 +131,14 @@ public struct PhasmProject: Codable, Identifiable, Equatable, Sendable {
     public func restoreAppState(
         restoreTerminals: Bool = false
     ) -> (appState: AppWorkspaceState, sectionHeightRatios: [SidebarSection: Double]) {
-        let restoredWorkspaces = workspaces.map { $0.toWorkspaceContext(restoreTerminals: restoreTerminals) }
+        var restoredWorkspaces = workspaces.map { $0.toWorkspaceContext(restoreTerminals: restoreTerminals) }
+        let validWorkspaceIDs = Set(restoredWorkspaces.map(\.id))
+        for index in restoredWorkspaces.indices {
+            if let parentID = restoredWorkspaces[index].parentWorkspaceID,
+               !validWorkspaceIDs.contains(parentID) || parentID == restoredWorkspaces[index].id {
+                restoredWorkspaces[index].parentWorkspaceID = nil
+            }
+        }
         let decodedSections = Set(visibleSections)
         let restoredSections = decodedSections.isEmpty ? SidebarSection.defaultVisibleSections : decodedSections
         let appState = AppWorkspaceState(
@@ -164,6 +171,7 @@ public struct SavedWorkspaceSnapshot: Codable, Identifiable, Equatable, Sendable
     public var mainPaneRoot: SavedPaneNode
     public var activeGroupID: UUID
     public var recentFilePaths: [String]
+    public var parentWorkspaceID: UUID?
 
     public init(
         id: UUID,
@@ -171,7 +179,8 @@ public struct SavedWorkspaceSnapshot: Codable, Identifiable, Equatable, Sendable
         name: String,
         mainPaneRoot: SavedPaneNode,
         activeGroupID: UUID,
-        recentFilePaths: [String] = []
+        recentFilePaths: [String] = [],
+        parentWorkspaceID: UUID? = nil
     ) {
         self.id = id
         self.rootPath = rootPath
@@ -179,6 +188,7 @@ public struct SavedWorkspaceSnapshot: Codable, Identifiable, Equatable, Sendable
         self.mainPaneRoot = mainPaneRoot
         self.activeGroupID = activeGroupID
         self.recentFilePaths = recentFilePaths
+        self.parentWorkspaceID = parentWorkspaceID
     }
 
     public init(workspace: WorkspaceContext) {
@@ -191,6 +201,7 @@ public struct SavedWorkspaceSnapshot: Codable, Identifiable, Equatable, Sendable
             ? workspace.activeGroupID
             : collapsedRoot.firstGroupID
         self.recentFilePaths = workspace.recentFileURLs.map { $0.standardizedFileURL.path }
+        self.parentWorkspaceID = workspace.parentWorkspaceID
     }
 
     public func toWorkspaceContext(restoreTerminals: Bool = false) -> WorkspaceContext {
@@ -210,6 +221,7 @@ public struct SavedWorkspaceSnapshot: Codable, Identifiable, Equatable, Sendable
             id: id,
             rootURL: rootURL,
             name: name,
+            parentWorkspaceID: parentWorkspaceID,
             mainPaneRoot: restoredPaneRoot,
             activeGroupID: resolvedActiveGroupID,
             recentFileURLs: recentURLs

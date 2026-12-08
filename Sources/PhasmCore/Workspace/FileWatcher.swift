@@ -109,6 +109,11 @@ public final class FileWatcher: @unchecked Sendable {
         "REVERT_HEAD",
     ]
 
+    private static let worktreeMetadataFileNames: Set<String> = gitMetadataFileNames.union([
+        "gitdir",
+        "locked",
+    ])
+
     public static func isGitMetadataChange(path: String) -> Bool {
         let components = URL(fileURLWithPath: path).standardizedFileURL.pathComponents
         guard let gitIndex = components.lastIndex(of: ".git") else { return false }
@@ -124,6 +129,13 @@ public final class FileWatcher: @unchecked Sendable {
         }
         if relative.count == 1 {
             return gitMetadataFileNames.contains(first)
+        }
+        if first == "worktrees" {
+            let worktreeRelative = relative.dropFirst(2)
+            guard worktreeRelative.count == 1, let fileName = worktreeRelative.first else {
+                return false
+            }
+            return worktreeMetadataFileNames.contains(fileName)
         }
         return first == "refs"
     }

@@ -533,6 +533,7 @@ public struct WorkspaceContext: Identifiable, Sendable {
     }
     public private(set) var resolvedRootPath: String
     public var name: String
+    public var parentWorkspaceID: UUID?
     public var mainPaneRoot: MainPaneNode
     public var activeGroupID: UUID
     public var recentFileURLs: [URL]
@@ -546,6 +547,7 @@ public struct WorkspaceContext: Identifiable, Sendable {
         id: UUID = UUID(),
         rootURL: URL,
         name: String? = nil,
+        parentWorkspaceID: UUID? = nil,
         mainPaneRoot: MainPaneNode? = nil,
         activeGroupID: UUID? = nil,
         recentFileURLs: [URL] = [],
@@ -559,6 +561,7 @@ public struct WorkspaceContext: Identifiable, Sendable {
         self.rootURL = normalizedRoot
         self.resolvedRootPath = normalizedRoot.resolvingSymlinksInPath().path
         self.name = name ?? (normalizedRoot.lastPathComponent.isEmpty ? normalizedRoot.path : normalizedRoot.lastPathComponent)
+        self.parentWorkspaceID = parentWorkspaceID
 
         if let mainPaneRoot {
             self.mainPaneRoot = mainPaneRoot
@@ -1454,18 +1457,29 @@ public struct AppWorkspaceState: Sendable {
     }
 
     @discardableResult
-    public mutating func addOrSelectWorkspace(rootURL: URL) -> WorkspaceContext {
+    public mutating func addOrSelectWorkspace(
+        rootURL: URL,
+        name: String? = nil,
+        parentWorkspaceID: UUID? = nil
+    ) -> WorkspaceContext {
         let normalized = rootURL.standardizedFileURL
         let resolvedPath = normalized.resolvingSymlinksInPath().path
 
-        if let existing = workspaces.first(where: {
+        if let existingIndex = workspaces.firstIndex(where: {
             $0.resolvedRootPath == resolvedPath
         }) {
-            activeWorkspaceID = existing.id
-            return existing
+            if let parentWorkspaceID, parentWorkspaceID != workspaces[existingIndex].id {
+                workspaces[existingIndex].parentWorkspaceID = parentWorkspaceID
+            }
+            activeWorkspaceID = workspaces[existingIndex].id
+            return workspaces[existingIndex]
         }
 
-        let context = WorkspaceContext(rootURL: normalized)
+        let context = WorkspaceContext(
+            rootURL: normalized,
+            name: name,
+            parentWorkspaceID: parentWorkspaceID
+        )
         workspaces.append(context)
         activeWorkspaceID = context.id
         return context
@@ -1476,6 +1490,9 @@ public struct AppWorkspaceState: Sendable {
             return
         }
         workspaces.remove(at: index)
+        for childIndex in workspaces.indices where workspaces[childIndex].parentWorkspaceID == id {
+            workspaces[childIndex].parentWorkspaceID = nil
+        }
         if activeWorkspaceID == id {
             if workspaces.isEmpty {
                 activeWorkspaceID = nil

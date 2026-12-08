@@ -100,4 +100,23 @@ struct FileWatcherTests {
         #expect(flushedDuringBurst)
         #expect(count >= 1)
     }
+
+    @Test("Recognizes .git/worktrees metadata changes while ignoring lock and object files")
+    func recognizesWorktreeGitMetadataChanges() {
+        #expect(FileWatcher.isGitMetadataChange(path: "/tmp/repo/.git/worktrees/feature-a/HEAD"))
+        #expect(FileWatcher.isGitMetadataChange(path: "/tmp/repo/.git/worktrees/feature-a/index"))
+        #expect(FileWatcher.isGitMetadataChange(path: "/tmp/repo/.git/worktrees/feature-a/gitdir"))
+        #expect(FileWatcher.isGitMetadataChange(path: "/tmp/repo/.git/HEAD"))
+        #expect(FileWatcher.isGitMetadataChange(path: "/tmp/repo/.git/refs/heads/main"))
+
+        #expect(!FileWatcher.isGitMetadataChange(path: "/tmp/repo/.git/worktrees/feature-a/HEAD.lock"))
+        #expect(!FileWatcher.isGitMetadataChange(path: "/tmp/repo/.git/worktrees/feature-a/index.lock"))
+        #expect(!FileWatcher.isGitMetadataChange(path: "/tmp/repo/.git/worktrees/feature-a/gitdir.lock"))
+        #expect(!FileWatcher.isGitMetadataChange(path: "/tmp/repo/.git/worktrees/feature-a/logs/HEAD"))
+        #expect(!FileWatcher.isGitMetadataChange(path: "/tmp/repo/.git/worktrees/feature-a/objects/ab/cdef"))
+        #expect(!FileWatcher.isGitMetadataChange(path: "/tmp/repo/.git/index.lock"))
+        #expect(!FileWatcher.isGitMetadataChange(path: "/tmp/repo/.git/objects/ab/cdef"))
+        #expect(!FileWatcher.isGitMetadataChange(path: "/tmp/repo/.git/logs/HEAD"))
+        #expect(!FileWatcher.isGitMetadataChange(path: "/tmp/repo/Sources/App.swift"))
+    }
 }
