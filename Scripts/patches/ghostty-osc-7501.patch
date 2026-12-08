@@ -2,7 +2,7 @@ diff --git a/include/ghostty.h b/include/ghostty.h
 index 439195c..4c5aceb 100644
 --- a/include/ghostty.h
 +++ b/include/ghostty.h
-@@ -60,14 +60,9 @@
+@@ -60,15 +60,8 @@
  // zero-initialize before libghostty fills it in. GHOSTTY_NONNULL is only needed
  // for nested pointers, which the default doesn't cover.
 -#if defined(__clang__)
@@ -18,6 +18,9 @@ index 439195c..4c5aceb 100644
 +#define GHOSTTY_NONNULL
 +#define GHOSTTY_NULLABLE
 +#define GHOSTTY_NULL_UNSPECIFIED
+ 
+ //-------------------------------------------------------------------
+ // Types
 @@ -938,6 +938,36 @@ typedef struct {
    int8_t progress;
  } ghostty_action_progress_report_s;
