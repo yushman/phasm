@@ -45,7 +45,10 @@ In **Search Everywhere**, press `Tab` or `⌘1`–`⌘3` to switch between **All
 | Split Terminal Vertically | `⌘D` |
 | Split Terminal Horizontally | `⌘⇧D` |
 | Next Attention Terminal | `⌘J` |
+| Toggle Prompt Editor | `⌘⇧E` |
 | Send Selection to Agent (`@path:L10`) | `⌘⇧L` |
+
+Inside the **Agent Prompt Overlay** (`⌘⇧E`), press `⌘↩` to **Send**, `⇧⌘↩` to **Paste** without sending, `⌘V` to attach clipboard images as thumbnail chips, `@` for inline project file mentions, and `Esc` to close.
 
 ## Editor
 

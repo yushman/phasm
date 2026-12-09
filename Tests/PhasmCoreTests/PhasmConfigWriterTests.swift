@@ -902,4 +902,70 @@ struct PhasmConfigWriterTests {
         )
         #expect(loadedFromSections.pinImportantNotifications == true)
     }
+
+    @Test("parses and writes show_prompt_button with default true")
+    func parsesAndWritesShowPromptButton() throws {
+        #expect(PhasmConfig().showPromptButton == true)
+        #expect(PhasmConfigWriter.EditableSettings().showPromptButton == true)
+        #expect(PhasmConfigWriter.EditableSettings(config: PhasmConfig(showPromptButton: false)).showPromptButton == false)
+
+        #expect(PhasmConfigLoader.parse("show_prompt_button = false").showPromptButton == false)
+        #expect(PhasmConfigLoader.parse("show_prompt_button = true").showPromptButton == true)
+        #expect(PhasmConfigLoader.parse("[agents]\nshow_prompt_button = false").showPromptButton == false)
+        #expect(PhasmConfigLoader.parse("[terminal]\nshow_prompt_button = false").showPromptButton == false)
+        #expect(PhasmConfigLoader.parse("[features]\nshow_prompt_button = false").showPromptButton == false)
+
+        let dir = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let configURL = dir.appendingPathComponent("config.toml")
+        var settings = PhasmConfigWriter.EditableSettings()
+        settings.showPromptButton = false
+        try PhasmConfigWriter.updateGlobalSettings(settings, at: configURL)
+
+        let rawFalse = try String(contentsOf: configURL, encoding: .utf8)
+        #expect(rawFalse.contains("show_prompt_button = false"))
+
+        let loadedFalse = PhasmConfigLoader.load(
+            globalURL: configURL,
+            globalPluginsDirectory: nil,
+            projectRoot: nil
+        )
+        #expect(loadedFalse.showPromptButton == false)
+
+        settings.showPromptButton = true
+        try PhasmConfigWriter.updateGlobalSettings(settings, at: configURL)
+
+        let rawTrue = try String(contentsOf: configURL, encoding: .utf8)
+        #expect(rawTrue.contains("show_prompt_button = true"))
+
+        let loadedTrue = PhasmConfigLoader.load(
+            globalURL: configURL,
+            globalPluginsDirectory: nil,
+            projectRoot: nil
+        )
+        #expect(loadedTrue.showPromptButton == true)
+
+        let sectionConfig = """
+        [agents]
+        show_prompt_button = false
+
+        [terminal]
+        show_prompt_button = false
+
+        [features]
+        show_prompt_button = false
+        """
+        try sectionConfig.write(to: configURL, atomically: true, encoding: .utf8)
+
+        settings.showPromptButton = true
+        try PhasmConfigWriter.updateGlobalSettings(settings, at: configURL)
+
+        let loadedFromSections = PhasmConfigLoader.load(
+            globalURL: configURL,
+            globalPluginsDirectory: nil,
+            projectRoot: nil
+        )
+        #expect(loadedFromSections.showPromptButton == true)
+    }
 }

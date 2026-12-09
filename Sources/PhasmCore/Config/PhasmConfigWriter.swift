@@ -14,6 +14,7 @@ public enum PhasmConfigWriter: Sendable {
         public var restoreTerminals: Bool
         public var checkForUpdatesAutomatically: Bool
         public var pinImportantNotifications: Bool
+        public var showPromptButton: Bool
         public var gitStagingMode: GitStagingMode
 
         public init(
@@ -29,6 +30,7 @@ public enum PhasmConfigWriter: Sendable {
             restoreTerminals: Bool = false,
             checkForUpdatesAutomatically: Bool = true,
             pinImportantNotifications: Bool = true,
+            showPromptButton: Bool = true,
             gitStagingMode: GitStagingMode = .multiFile
         ) {
             self.theme = theme
@@ -43,6 +45,7 @@ public enum PhasmConfigWriter: Sendable {
             self.restoreTerminals = restoreTerminals
             self.checkForUpdatesAutomatically = checkForUpdatesAutomatically
             self.pinImportantNotifications = pinImportantNotifications
+            self.showPromptButton = showPromptButton
             self.gitStagingMode = gitStagingMode
         }
 
@@ -59,6 +62,7 @@ public enum PhasmConfigWriter: Sendable {
             self.restoreTerminals = config.restoreTerminals
             self.checkForUpdatesAutomatically = config.checkForUpdatesAutomatically
             self.pinImportantNotifications = config.pinImportantNotifications
+            self.showPromptButton = config.showPromptButton
             self.gitStagingMode = config.gitStagingMode
         }
     }
@@ -147,6 +151,7 @@ public enum PhasmConfigWriter: Sendable {
             ("restoreterminals", "restore_terminals", settings.restoreTerminals ? "true" : "false"),
             ("checkforupdatesautomatically", "check_for_updates_automatically", settings.checkForUpdatesAutomatically ? "true" : "false"),
             ("pinimportantnotifications", "pin_important_notifications", settings.pinImportantNotifications ? "true" : "false"),
+            ("showpromptbutton", "show_prompt_button", settings.showPromptButton ? "true" : "false"),
             ("gitstagingmode", "git_staging_mode", quoteTOMLString(settings.gitStagingMode.rawValue)),
         ]
     }

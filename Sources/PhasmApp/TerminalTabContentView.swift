@@ -160,7 +160,7 @@ final class TerminalControllerPool {
 }
 
 @MainActor
-final class TerminalTabContentView: NSView {
+final class TerminalTabContentView: NSView, PhasmThemeRefreshable {
     var onTitleChanged: ((UUID, String) -> Void)?
     var onDirectoryChanged: ((UUID, URL) -> Void)?
     var onBell: ((UUID) -> Void)?
@@ -174,6 +174,13 @@ final class TerminalTabContentView: NSView {
     let tabID: UUID
 
     private let controller: TerminalController
+    private let splitContainerView = NSView()
+    private let promptFABView = AgentPromptFABView()
+    private let promptPanelController = AgentPromptPanelController()
+    private var promptOverlayView: AgentPromptOverlayView {
+        promptPanelController.overlayView
+    }
+
     private var leafHosts: [UUID: TerminalLeafHost] = [:]
     private var renderedSplitRoot: TerminalSplitNode?
     private var activeLeafIDValue: UUID?
@@ -182,6 +189,13 @@ final class TerminalTabContentView: NSView {
     private var repositoryRoot: URL?
     private var isActiveSurface = false
 
+    private var promptState = TerminalPromptState()
+    private var currentPromptContext: AgentPromptContext?
+    private var showPromptButton = true
+    private var isPromptOverlayOpen = false
+    private var promptOverlayLeafID: UUID?
+    private var pendingEnterTask: Task<Void, Never>?
+
     init(
         tabID: UUID,
         controller: TerminalController = TerminalControllerPool.shared.controller
@@ -189,11 +203,28 @@ final class TerminalTabContentView: NSView {
         self.tabID = tabID
         self.controller = controller
         super.init(frame: .zero)
+        setupHierarchy()
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
+    }
+
+    override func layout() {
+        super.layout()
+        updatePromptOverlaySizing()
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window == nil, isPromptOverlayOpen {
+            dismissPromptOverlay(restoreFocus: false)
+        }
+    }
+
+    func refreshTheme() {
+        promptPanelController.refreshTheme()
     }
 
     var activeLeafID: UUID? {
@@ -208,6 +239,33 @@ final class TerminalTabContentView: NSView {
             return false
         }
         return responder.isDescendant(of: self)
+    }
+
+    var canTogglePromptEditor: Bool {
+        currentPromptContext != nil && activeLeafID != nil
+    }
+
+    func togglePromptEditor() {
+        if isPromptOverlayOpen {
+            dismissPromptOverlay(restoreFocus: true)
+        } else {
+            presentPromptOverlay()
+        }
+    }
+
+    func dismissPromptOverlay(restoreFocus: Bool = true) {
+        guard isPromptOverlayOpen else { return }
+        if let openLeafID = promptOverlayLeafID ?? activeLeafID {
+            promptState.setDraft(promptOverlayView.currentText, for: openLeafID)
+            promptState.setAttachments(promptOverlayView.currentAttachments, for: openLeafID)
+        }
+        isPromptOverlayOpen = false
+        promptOverlayLeafID = nil
+        promptPanelController.dismiss(restoreParentKey: restoreFocus)
+        updatePromptFABVisibility()
+        if restoreFocus {
+            focusActiveLeaf()
+        }
     }
 
     func workingDirectory(forLeaf leafID: UUID) -> URL? {
@@ -254,6 +312,9 @@ final class TerminalTabContentView: NSView {
 
     func setSurfaceActive(_ active: Bool) {
         isActiveSurface = active
+        if !active, isPromptOverlayOpen {
+            dismissPromptOverlay(restoreFocus: false)
+        }
         for host in leafHosts.values {
             host.terminalView.setSurfaceVisible(active)
         }
@@ -263,10 +324,14 @@ final class TerminalTabContentView: NSView {
         session: TerminalSession,
         repositoryRoot: URL?,
         isActive: Bool,
-        envVars: [String: String] = [:]
+        envVars: [String: String] = [:],
+        showAgentStatus: Bool = false,
+        showPromptButton: Bool = true
     ) {
         self.repositoryRoot = repositoryRoot?.standardizedFileURL
+        self.promptOverlayView.repositoryRoot = self.repositoryRoot
         self.isActiveSurface = isActive
+        self.showPromptButton = showPromptButton
 
         let leaves = session.splitRoot.leafSessionIDs
         let validLeafIDs = Set(leaves)
@@ -278,6 +343,7 @@ final class TerminalTabContentView: NSView {
             leafHosts.removeValue(forKey: leafID)
             pendingWorkingDirectories.removeValue(forKey: leafID)
         }
+        promptState.prune(keeping: validLeafIDs)
 
         for leafID in leaves {
             let launchCommand: String? = (leafID == session.id) ? session.initialCommand : nil
@@ -309,6 +375,33 @@ final class TerminalTabContentView: NSView {
             host.terminalView.setSurfaceVisible(isActive)
         }
 
+        currentPromptContext = AgentPromptContext(session: session, showAgentStatus: showAgentStatus)
+        if !isActive {
+            if isPromptOverlayOpen {
+                dismissPromptOverlay(restoreFocus: false)
+            }
+        } else if let context = currentPromptContext {
+            if isPromptOverlayOpen {
+                let targetLeafID = promptOverlayLeafID.flatMap { validLeafIDs.contains($0) ? $0 : nil } ?? activeLeafID
+                if let targetLeafID {
+                    if promptOverlayLeafID != targetLeafID {
+                        promptOverlayLeafID = targetLeafID
+                        promptOverlayView.setDraftText(promptState.draft(for: targetLeafID))
+                        promptOverlayView.setAttachments(promptState.attachments(for: targetLeafID))
+                    }
+                    promptOverlayView.update(
+                        context: context,
+                        history: promptState.history(for: targetLeafID)
+                    )
+                } else {
+                    dismissPromptOverlay(restoreFocus: false)
+                }
+            }
+        } else if isPromptOverlayOpen {
+            dismissPromptOverlay(restoreFocus: false)
+        }
+        updatePromptFABVisibility()
+
         if let focusID = pendingFocusLeafID, let host = leafHosts[focusID] {
             pendingFocusLeafID = nil
             DispatchQueue.main.async {
@@ -318,10 +411,14 @@ final class TerminalTabContentView: NSView {
     }
 
     func tearDown() {
+        pendingEnterTask?.cancel()
+        pendingEnterTask = nil
+        dismissPromptOverlay(restoreFocus: false)
         for host in leafHosts.values {
             host.terminalView.delegate = nil
         }
         leafHosts.removeAll()
+        splitContainerView.subviews.forEach { $0.removeFromSuperview() }
         subviews.forEach { $0.removeFromSuperview() }
     }
 
@@ -381,22 +478,141 @@ final class TerminalTabContentView: NSView {
         return host
     }
 
+    private func setupHierarchy() {
+        splitContainerView.translatesAutoresizingMaskIntoConstraints = false
+
+        promptFABView.isHidden = true
+        promptFABView.onTap = { [weak self] in
+            self?.togglePromptEditor()
+        }
+
+        promptPanelController.onToggleShortcut = { [weak self] in
+            self?.togglePromptEditor()
+        }
+        promptPanelController.onPreferredSizeChanged = { [weak self] in
+            self?.updatePromptOverlaySizing()
+        }
+
+        promptOverlayView.onDismiss = { [weak self] in
+            self?.dismissPromptOverlay(restoreFocus: true)
+        }
+        promptOverlayView.onDraftChanged = { [weak self] draft in
+            guard let self, let leafID = self.promptOverlayLeafID ?? self.activeLeafID else { return }
+            self.promptState.setDraft(draft, for: leafID)
+        }
+        promptOverlayView.onAttachmentsChanged = { [weak self] attachments in
+            guard let self, let leafID = self.promptOverlayLeafID ?? self.activeLeafID else { return }
+            self.promptState.setAttachments(attachments, for: leafID)
+        }
+        promptOverlayView.onSubmit = { [weak self] text in
+            self?.submitPrompt(text, sendEnter: true)
+        }
+        promptOverlayView.onPasteWithoutSending = { [weak self] text in
+            self?.submitPrompt(text, sendEnter: false)
+        }
+
+        addSubview(splitContainerView)
+        addSubview(promptFABView)
+
+        let defaultMargin = CGFloat(PromptOverlaySizing.defaultMargin)
+        NSLayoutConstraint.activate([
+            splitContainerView.topAnchor.constraint(equalTo: topAnchor),
+            splitContainerView.leadingAnchor.constraint(equalTo: leadingAnchor),
+            splitContainerView.trailingAnchor.constraint(equalTo: trailingAnchor),
+            splitContainerView.bottomAnchor.constraint(equalTo: bottomAnchor),
+
+            promptFABView.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -defaultMargin),
+            promptFABView.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -defaultMargin),
+        ])
+    }
+
+    private func presentPromptOverlay() {
+        guard window != nil,
+              bounds.width >= 1,
+              bounds.height >= 1,
+              let context = currentPromptContext,
+              let leafID = activeLeafID
+        else { return }
+
+        promptOverlayLeafID = leafID
+        isPromptOverlayOpen = true
+        promptOverlayView.repositoryRoot = repositoryRoot
+        promptOverlayView.update(
+            context: context,
+            history: promptState.history(for: leafID)
+        )
+        promptOverlayView.setDraftText(promptState.draft(for: leafID))
+        promptOverlayView.setAttachments(promptState.attachments(for: leafID))
+        let sizing = PromptOverlaySizing(
+            containerWidth: Double(bounds.width),
+            containerHeight: Double(bounds.height)
+        )
+        promptPanelController.show(relativeTo: self, sizing: sizing)
+        updatePromptFABVisibility()
+    }
+
+    private func submitPrompt(_ rawText: String, sendEnter: Bool) {
+        let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              let leafID = promptOverlayLeafID ?? activeLeafID,
+              let host = leafHosts[leafID]
+        else { return }
+
+        promptState.recordSubmission(trimmed, for: leafID)
+        promptOverlayView.setDraftText("")
+        promptOverlayView.setAttachments([])
+        isPromptOverlayOpen = false
+        promptOverlayLeafID = nil
+        promptPanelController.dismiss(restoreParentKey: true)
+        updatePromptFABVisibility()
+
+        _ = host.terminalView.acquireProgrammaticFocus()
+        let pasted = host.terminalView.paste(text: trimmed)
+
+        pendingEnterTask?.cancel()
+        pendingEnterTask = nil
+        if sendEnter && pasted {
+            pendingEnterTask = Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(40))
+                guard !Task.isCancelled,
+                      let self,
+                      let targetHost = self.leafHosts[leafID]
+                else { return }
+                _ = targetHost.terminalView.sendKey(.enter)
+            }
+        }
+    }
+
+    private func updatePromptFABVisibility() {
+        promptFABView.isHidden = !(showPromptButton && currentPromptContext != nil)
+        promptFABView.isOpen = isPromptOverlayOpen
+    }
+
+    private func updatePromptOverlaySizing() {
+        guard isPromptOverlayOpen, bounds.width >= 1, bounds.height >= 1 else { return }
+        let sizing = PromptOverlaySizing(
+            containerWidth: Double(bounds.width),
+            containerHeight: Double(bounds.height)
+        )
+        promptPanelController.reposition(relativeTo: self, sizing: sizing)
+    }
+
     private func rebuildSplitHierarchy(for splitRoot: TerminalSplitNode) {
         let existingResponderLeafID: UUID? = {
             guard let responder = window?.firstResponder as? PhasmTerminalSurfaceView else { return nil }
             return leafHosts.values.first { $0.terminalView === responder }?.leafID
         }()
 
-        subviews.forEach { $0.removeFromSuperview() }
+        splitContainerView.subviews.forEach { $0.removeFromSuperview() }
 
         let rootView = buildSplitView(from: splitRoot)
         rootView.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(rootView)
+        splitContainerView.addSubview(rootView)
         NSLayoutConstraint.activate([
-            rootView.topAnchor.constraint(equalTo: topAnchor),
-            rootView.leadingAnchor.constraint(equalTo: leadingAnchor),
-            rootView.trailingAnchor.constraint(equalTo: trailingAnchor),
-            rootView.bottomAnchor.constraint(equalTo: bottomAnchor),
+            rootView.topAnchor.constraint(equalTo: splitContainerView.topAnchor),
+            rootView.leadingAnchor.constraint(equalTo: splitContainerView.leadingAnchor),
+            rootView.trailingAnchor.constraint(equalTo: splitContainerView.trailingAnchor),
+            rootView.bottomAnchor.constraint(equalTo: splitContainerView.bottomAnchor),
         ])
 
         renderedSplitRoot = splitRoot
@@ -450,6 +666,22 @@ final class TerminalTabContentView: NSView {
 
     private func handleFocusChanged(from host: TerminalLeafHost, focused: Bool) {
         guard focused else { return }
+        if isPromptOverlayOpen, promptOverlayLeafID != host.leafID {
+            if let previousLeafID = promptOverlayLeafID {
+                promptState.setDraft(promptOverlayView.currentText, for: previousLeafID)
+                promptState.setAttachments(promptOverlayView.currentAttachments, for: previousLeafID)
+            }
+            promptOverlayView.dismissTransientPopovers()
+            promptOverlayLeafID = host.leafID
+            if let context = currentPromptContext {
+                promptOverlayView.update(
+                    context: context,
+                    history: promptState.history(for: host.leafID)
+                )
+            }
+            promptOverlayView.setDraftText(promptState.draft(for: host.leafID))
+            promptOverlayView.setAttachments(promptState.attachments(for: host.leafID))
+        }
         activeLeafIDValue = host.leafID
         let leaves = renderedSplitRoot?.leafSessionIDs ?? []
         let isMultiPane = leaves.count > 1

@@ -651,6 +651,7 @@ final class PhasmAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidat
         globalConfig.formatOnSave = editable.formatOnSave
         globalConfig.enableAgentControl = editable.enableAgentControl
         globalConfig.pinImportantNotifications = editable.pinImportantNotifications
+        globalConfig.showPromptButton = editable.showPromptButton
         globalConfig.restoreTerminals = editable.restoreTerminals
         globalConfig.checkForUpdatesAutomatically = editable.checkForUpdatesAutomatically
         globalConfig.gitStagingMode = editable.gitStagingMode
@@ -1391,6 +1392,10 @@ final class PhasmAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidat
         activeWindowController?.jumpToNextAttentionTerminal()
     }
 
+    @objc private func togglePromptEditor(_ sender: Any?) {
+        activeWindowController?.togglePromptEditor()
+    }
+
     @objc private func navigateFocusBack(_ sender: Any?) {
         activeWindowController?.navigateFocusBack()
     }
@@ -2021,6 +2026,12 @@ final class PhasmAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidat
         )
         splitHorizItem.keyEquivalentModifierMask = [.command, .shift]
         terminalMenu.addItem(.separator())
+        let togglePromptEditorItem = terminalMenu.addItem(
+            withTitle: "Toggle Prompt Editor",
+            action: #selector(togglePromptEditor(_:)),
+            keyEquivalent: "e"
+        )
+        togglePromptEditorItem.keyEquivalentModifierMask = [.command, .shift]
         terminalMenu.addItem(
             withTitle: "Next Attention Terminal",
             action: #selector(jumpToNextAttentionTerminal(_:)),
@@ -2133,6 +2144,9 @@ final class PhasmAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidat
         }
         if menuItem.action == #selector(closeMainPane(_:)) {
             return activeWindowController?.canCloseActiveMainGroup ?? false
+        }
+        if menuItem.action == #selector(togglePromptEditor(_:)) {
+            return activeWindowController?.canTogglePromptEditor ?? false
         }
         return true
     }
@@ -2284,7 +2298,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     private let controlSocketPathProvider: (() -> String?)?
     private var currentProject: PhasmProject
     private var appState: AppWorkspaceState
-    private var groupTabs: Bool = UserDefaults.standard.bool(forKey: MainWindowController.groupTabsDefaultsKey)
+    private var groupTabs: Bool = (UserDefaults.standard.object(forKey: MainWindowController.groupTabsDefaultsKey) as? Bool) ?? true
     private var sectionHeightRatios: [SidebarSection: Double]
     private var globalConfig: PhasmConfig
     private let gitService: GitService
@@ -4436,6 +4450,22 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         splitActiveTerminal(axis: axis)
     }
 
+    var canTogglePromptEditor: Bool {
+        guard let workspace = appState.activeWorkspace else { return false }
+        return mainAreaController.canTogglePromptEditor(
+            in: workspace,
+            showAgentStatus: activeConfig.enableAgentControl
+        )
+    }
+
+    func togglePromptEditor() {
+        guard let workspace = appState.activeWorkspace else { return }
+        mainAreaController.togglePromptEditor(
+            in: workspace,
+            showAgentStatus: activeConfig.enableAgentControl
+        )
+    }
+
     func openProjectTreeInActiveWorkspace() {
         if appState.activeWorkspace == nil {
             _ = openOrSelectWorkspace(FileManager.default.homeDirectoryForCurrentUser, openDefaultTreeIfEmpty: false)
@@ -4926,6 +4956,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         globalConfig.formatOnSave = editable.formatOnSave
         globalConfig.enableAgentControl = editable.enableAgentControl
         globalConfig.pinImportantNotifications = editable.pinImportantNotifications
+        globalConfig.showPromptButton = editable.showPromptButton
         globalConfig.restoreTerminals = editable.restoreTerminals
         globalConfig.checkForUpdatesAutomatically = editable.checkForUpdatesAutomatically
         globalConfig.gitStagingMode = editable.gitStagingMode
@@ -4943,6 +4974,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             wsConfig.formatOnSave = editable.formatOnSave
             wsConfig.enableAgentControl = editable.enableAgentControl
             wsConfig.pinImportantNotifications = editable.pinImportantNotifications
+            wsConfig.showPromptButton = editable.showPromptButton
             wsConfig.restoreTerminals = editable.restoreTerminals
             wsConfig.gitStagingMode = editable.gitStagingMode
             configs[wsID] = wsConfig
@@ -8295,6 +8327,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             pushPreviewStates: pushPreviewStates,
             lastTurnSnapshot: activeLastTurnSnapshot,
             groupTabs: groupTabs,
+            showPromptButton: activeConfig.showPromptButton,
             terminalEnvProvider: { [weak self] workspace, session in
                 self?.terminalControlEnvironment(for: workspace, session: session) ?? [:]
             },

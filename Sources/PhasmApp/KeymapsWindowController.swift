@@ -109,6 +109,7 @@ final class KeymapsWindowController: NSWindowController, NSWindowDelegate, NSTex
                 ShortcutItem(action: "Split Terminal Vertically", keys: ["⌘D"]),
                 ShortcutItem(action: "Split Terminal Horizontally", keys: ["⌘⇧D"]),
                 ShortcutItem(action: "Next Attention Terminal", keys: ["⌘J"], keywords: "needs input agent bell"),
+                ShortcutItem(action: "Toggle Prompt Editor", keys: ["⌘⇧E"], keywords: "agent prompt composer overlay"),
             ]
         ),
         ShortcutCategory(

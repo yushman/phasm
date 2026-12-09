@@ -83,6 +83,16 @@ When `restore_terminals = true` is enabled in **Settings** (`⌘,`) → **Termin
 - **From the Project Tree** — Right-click one or more files and choose **Send to Terminal** to insert `@relative/path` references into the active terminal.
 - **From Git Diffs** — Click any diff line to attach inline review comments and send the batch to an agent terminal. See [Git & Inline Diff Review](git-and-review.md).
 
+## Agent Prompt Overlay
+
+Agent terminals include a bottom-right floating **Agent Prompt Overlay** HUD for composing longer, multi-paragraph prompts comfortably without fighting single-line TUI input:
+
+- **Open / Toggle** — Click the bottom-right animated Floating Action Button (FAB) in any agent terminal (hidden in regular non-agent shells) or press **`⌘⇧E`** (**Terminal → Toggle Prompt Editor**). The FAB toggles between `sparkles` and `×` and stays visible below the panel. Hide or show the FAB anytime via **Settings** (`⌘,`) → **Agents** → **Show Prompt Button** (`show_prompt_button = true` by default).
+- **Borderless Growing HUD** — Starts at 3 lines and grows upward as you type. The floating panel stays open on focus loss so you can inspect code or copy context from other panes while drafting. Press `Esc`, `⌘⇧E`, or click the `×` FAB button to close; unsent drafts are preserved per terminal pane and focus returns to the terminal.
+- **Recent Prompts** — Displays up to 5 recent in-memory prompts sent in that terminal pane (truncated to 3 lines). Click any entry to fill the editor with its full text before editing or resending.
+- **Inline `@` File Mentions & Attachments** — Type `@` to search project files inline (replacing the history section while picking), click the **`+`** button to attach project files, images, or arbitrary disk files, or paste images directly from the clipboard (`⌘V`) as removable thumbnail chips.
+- **Paste & Send** — Press `Enter` for a newline, click **Paste** (**`⇧⌘↩`**) to insert the prompt into the terminal without submitting, or click **Send** (**`⌘↩`**) to dispatch it immediately.
+
 ## Agent-Edited File Badges
 
 Phasm watches workspace files and distinguishes your own editor saves from external edits made by agents or tools. Files modified externally receive a live badge in the Project Tree and appear at the top of **Recent & Agent Files** (`⌘E`). If an open unmodified tab changes on disk, it reloads; if you have unsaved edits, an inline banner lets you **Reload** or **Keep** your changes.

@@ -106,6 +106,11 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         target: nil,
         action: nil
     )
+    private let showPromptButtonCheckbox = NSButton(
+        checkboxWithTitle: "Show Prompt Button",
+        target: nil,
+        action: nil
+    )
     private let hooksListStack = NSStackView()
     private let cliAgentsListStack = NSStackView()
 
@@ -683,6 +688,33 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         agentsStack.addArrangedSubview(controlCard)
         controlCard.widthAnchor.constraint(equalTo: agentsStack.widthAnchor).isActive = true
 
+        // Prompt Editor card
+        let promptHeader = SettingsSectionHeader(title: "Prompt Editor")
+        let promptCard = SettingsCardView()
+
+        showPromptButtonCheckbox.font = .systemFont(ofSize: 12.5, weight: .medium)
+        showPromptButtonCheckbox.target = self
+        showPromptButtonCheckbox.action = #selector(showPromptButtonToggled)
+        showPromptButtonCheckbox.translatesAutoresizingMaskIntoConstraints = false
+
+        let promptHint = SettingsLabel(
+            text: "Show floating prompt editor button in agent terminals (⌘⇧E).",
+            size: 11.5,
+            weight: .regular,
+            role: .secondary
+        )
+
+        let promptStack = NSStackView(views: [showPromptButtonCheckbox, promptHint])
+        promptStack.orientation = .vertical
+        promptStack.alignment = .leading
+        promptStack.spacing = 4
+        promptStack.translatesAutoresizingMaskIntoConstraints = false
+        promptCard.addRow(promptStack)
+
+        agentsStack.addArrangedSubview(promptHeader)
+        agentsStack.addArrangedSubview(promptCard)
+        promptCard.widthAnchor.constraint(equalTo: agentsStack.widthAnchor).isActive = true
+
         // Agent Hooks card
         let hooksHeader = SettingsSectionHeader(title: "Agent Hooks")
         let hooksCard = SettingsCardView()
@@ -973,6 +1005,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         case .agentsAndHooks:
             // Agent control
             agentControlCheckbox.state = settings.enableAgentControl ? .on : .off
+            showPromptButtonCheckbox.state = settings.showPromptButton ? .on : .off
 
             // Hooks & CLI agents
             rebuildHooksList()
@@ -1488,6 +1521,12 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         state.isAgentControlEffective = enabled
         emitSettingsUpdate()
         rebuildHooksList()
+    }
+
+    @objc private func showPromptButtonToggled() {
+        guard !isSyncingControls else { return }
+        state.editableSettings.showPromptButton = (showPromptButtonCheckbox.state == .on)
+        emitSettingsUpdate()
     }
 
     @objc private func addAgentTapped() {

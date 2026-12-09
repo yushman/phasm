@@ -48,7 +48,7 @@ You can also split inside a single Ghostty terminal tab itself:
 
 Use the header `⋮` menu to organize tabs into five categories in strict order: **Files**, **Agents**, **Terminals**, **CodeEditors**, and **Diffs**.
 
-- **Group Tabs** — Persisted toggle that groups tabs across all workspaces with subtle vertical dividers between non-empty categories, inserts new tabs into their category, clamps drag-and-drop reordering to the tab's category, and automatically re-sorts when a terminal transitions between shell and agent status.
+- **Group Tabs** — Persisted toggle (enabled by default) that groups tabs across all workspaces with subtle vertical dividers between non-empty categories, inserts new tabs into their category, clamps drag-and-drop reordering to the tab's category, and automatically re-sorts when a terminal transitions between shell and agent status.
 - **Sort Tabs** — One-shot action that sorts the active workspace's tabs into the five categories without enabling persistent grouping.
 
 Tab pills cap at `180pt` width with tail truncation and show full title/path tooltips on hover.

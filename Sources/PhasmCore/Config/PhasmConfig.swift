@@ -159,6 +159,7 @@ public struct PhasmConfig: Sendable, Equatable {
     public var restoreTerminals: Bool
     public var checkForUpdatesAutomatically: Bool
     public var pinImportantNotifications: Bool
+    public var showPromptButton: Bool
     public var gitStagingMode: GitStagingMode
     public var formatters: [FormatterPreset]
     public var actions: [PluginAction]
@@ -183,6 +184,7 @@ public struct PhasmConfig: Sendable, Equatable {
         restoreTerminals: Bool = false,
         checkForUpdatesAutomatically: Bool = true,
         pinImportantNotifications: Bool = true,
+        showPromptButton: Bool = true,
         gitStagingMode: GitStagingMode = .multiFile,
         formatters: [FormatterPreset] = [],
         actions: [PluginAction] = [],
@@ -206,6 +208,7 @@ public struct PhasmConfig: Sendable, Equatable {
         self.restoreTerminals = restoreTerminals
         self.checkForUpdatesAutomatically = checkForUpdatesAutomatically
         self.pinImportantNotifications = pinImportantNotifications
+        self.showPromptButton = showPromptButton
         self.gitStagingMode = gitStagingMode
         self.formatters = formatters
         self.actions = actions
@@ -787,6 +790,10 @@ public enum PhasmConfigLoader {
         case "pinimportantnotifications", "enablenotifications":
             if let flag = parseBool(rawValue) {
                 config.pinImportantNotifications = flag
+            }
+        case "showpromptbutton":
+            if let flag = parseBool(rawValue) {
+                config.showPromptButton = flag
             }
         case "gitstagingmode":
             if let str = parseString(rawValue),

@@ -16,7 +16,7 @@ struct MainHeaderMoreActionsState {
         hasAttentionTerminal: Bool,
         canNavigateBack: Bool,
         canNavigateForward: Bool,
-        groupTabs: Bool = false
+        groupTabs: Bool = true
     ) {
         self.pinImportantNotifications = pinImportantNotifications
         self.hasNotifications = hasNotifications
@@ -241,6 +241,9 @@ final class MainAreaViewController: NSViewController {
         for treeController in projectTreeControllers.values where treeController.isViewLoaded && treeController.view.window == nil {
             refreshPhasmThemeHierarchy(in: treeController.view)
         }
+        for terminalView in terminalViews.values where terminalView.window == nil {
+            refreshPhasmThemeHierarchy(in: terminalView)
+        }
         if isViewLoaded {
             refreshPhasmThemeHierarchy(in: view)
         }
@@ -295,7 +298,8 @@ final class MainAreaViewController: NSViewController {
         diffCache: [UUID: CachedDiffEntry],
         pushPreviewStates: [UUID: PushPreviewViewState] = [:],
         lastTurnSnapshot: GitTurnSnapshot? = nil,
-        groupTabs: Bool = false,
+        groupTabs: Bool = true,
+        showPromptButton: Bool = true,
         terminalEnvProvider: ((WorkspaceContext, TerminalSession) -> [String: String])? = nil,
         fileContentProvider: (WorkspaceContext, MainTabItem) -> String?
     ) {
@@ -553,7 +557,9 @@ final class MainAreaViewController: NSViewController {
                         session: session,
                         repositoryRoot: workspace.rootURL,
                         isActive: isTabActiveInGroup,
-                        envVars: envVars
+                        envVars: envVars,
+                        showAgentStatus: config.enableAgentControl,
+                        showPromptButton: showPromptButton
                     )
                     contentViewsByTabID[tab.id] = terminalView
                 }
@@ -883,6 +889,31 @@ final class MainAreaViewController: NSViewController {
     func clearActiveTerminal(in workspace: WorkspaceContext) {
         guard let pair = activeTerminalTabAndLeaf(in: workspace) else { return }
         terminalViews[pair.tabID]?.clearActiveTerminal()
+    }
+
+    func canTogglePromptEditor(in workspace: WorkspaceContext, showAgentStatus: Bool) -> Bool {
+        guard let pair = activeTerminalTabAndLeaf(in: workspace),
+              let tab = workspace.mainPaneRoot.tab(withID: pair.tabID),
+              case .terminal(let session) = tab.kind,
+              session.isAgentSession(showAgentStatus: showAgentStatus),
+              let terminalView = terminalViews[pair.tabID]
+        else {
+            return false
+        }
+        return terminalView.canTogglePromptEditor
+    }
+
+    func togglePromptEditor(in workspace: WorkspaceContext, showAgentStatus: Bool) {
+        guard let pair = activeTerminalTabAndLeaf(in: workspace),
+              let tab = workspace.mainPaneRoot.tab(withID: pair.tabID),
+              case .terminal(let session) = tab.kind,
+              session.isAgentSession(showAgentStatus: showAgentStatus),
+              let terminalView = terminalViews[pair.tabID],
+              terminalView.canTogglePromptEditor
+        else {
+            return
+        }
+        terminalView.togglePromptEditor()
     }
 
     private func rebuildPaneHierarchy(for rootNode: MainPaneNode) {
