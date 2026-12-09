@@ -2278,10 +2278,13 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     var onRequestSetPinImportantNotifications: ((Bool) -> Void)?
     var onPostNotification: ((String, String?, UUID?, UUID?) -> Void)?
 
+    private static let groupTabsDefaultsKey = "phasm.ui.groupTabs"
+
     private let projectStore: PhasmProjectStore
     private let controlSocketPathProvider: (() -> String?)?
     private var currentProject: PhasmProject
     private var appState: AppWorkspaceState
+    private var groupTabs: Bool = UserDefaults.standard.bool(forKey: MainWindowController.groupTabsDefaultsKey)
     private var sectionHeightRatios: [SidebarSection: Double]
     private var globalConfig: PhasmConfig
     private let gitService: GitService
@@ -5603,6 +5606,32 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         leftController.onCloseWorkspace = { [weak self] workspaceID in
             self?.closeWorkspace(id: workspaceID)
         }
+        leftController.onNewTerminalForWorkspace = { [weak self] workspaceID in
+            guard let self else { return }
+            if self.appState.activeWorkspaceID != workspaceID {
+                self.selectWorkspace(id: workspaceID)
+            }
+            self.addTerminalSession()
+        }
+        leftController.onNewFileForWorkspace = { [weak self] workspaceID in
+            guard let self else { return }
+            if self.appState.activeWorkspaceID != workspaceID {
+                self.selectWorkspace(id: workspaceID)
+            }
+            self.promptNewFile()
+        }
+        leftController.onLaunchAgentForWorkspace = { [weak self] workspaceID, agent in
+            guard let self else { return }
+            if self.appState.activeWorkspaceID != workspaceID {
+                self.selectWorkspace(id: workspaceID)
+            }
+            self.launchAgent(agent)
+        }
+        leftController.onRevealWorkspaceInFinder = { [weak self] workspaceID in
+            guard let self,
+                  let workspace = self.appState.workspaces.first(where: { $0.id == workspaceID }) else { return }
+            NSWorkspace.shared.activateFileViewerSelecting([workspace.rootURL])
+        }
         leftController.onSelectWorktree = { [weak self] worktree in
             self?.selectWorktree(worktree)
         }
@@ -6116,8 +6145,15 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 hasNotifications: !self.notificationBus.isEmpty,
                 hasAttentionTerminal: hasAttention,
                 canNavigateBack: self.canNavigateFocusBack,
-                canNavigateForward: self.canNavigateFocusForward
+                canNavigateForward: self.canNavigateFocusForward,
+                groupTabs: self.groupTabs
             )
+        }
+        mainAreaController.onToggleGroupTabs = { [weak self] in
+            self?.toggleGroupTabs()
+        }
+        mainAreaController.onSortTabs = { [weak self] in
+            self?.sortActiveWorkspaceTabs()
         }
         mainAreaController.onTogglePinImportantNotifications = { [weak self] in
             guard let self else { return }
@@ -8158,7 +8194,35 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         syncUI()
     }
 
+    private func syncWorkspaceTabGroupingPreferences() {
+        for index in appState.workspaces.indices {
+            let wsID = appState.workspaces[index].id
+            let showAgentStatus = (configs[wsID] ?? activeConfig).enableAgentControl
+            appState.workspaces[index].groupTabs = groupTabs
+            appState.workspaces[index].showAgentStatus = showAgentStatus
+            if groupTabs && !appState.workspaces[index].isSortedByCategory(showAgentStatus: showAgentStatus) {
+                appState.workspaces[index].sortTabs(showAgentStatus: showAgentStatus)
+            }
+        }
+    }
+
+    private func toggleGroupTabs() {
+        groupTabs.toggle()
+        UserDefaults.standard.set(groupTabs, forKey: Self.groupTabsDefaultsKey)
+        syncWorkspaceTabGroupingPreferences()
+        syncUI()
+    }
+
+    private func sortActiveWorkspaceTabs() {
+        syncWorkspaceTabGroupingPreferences()
+        appState.updateActiveWorkspace { context in
+            context.sortTabs()
+        }
+        syncUI()
+    }
+
     private func syncUI() {
+        syncWorkspaceTabGroupingPreferences()
         let activeWorkspace = appState.activeWorkspace
         window?.title = activeWorkspace.map { "Phasm — \($0.name)" } ?? "Phasm"
 
@@ -8230,6 +8294,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             diffCache: diffCache,
             pushPreviewStates: pushPreviewStates,
             lastTurnSnapshot: activeLastTurnSnapshot,
+            groupTabs: groupTabs,
             terminalEnvProvider: { [weak self] workspace, session in
                 self?.terminalControlEnvironment(for: workspace, session: session) ?? [:]
             },

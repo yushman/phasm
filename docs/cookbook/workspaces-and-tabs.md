@@ -10,7 +10,11 @@ Open multiple repositories in the same window via **File → Open...** (`⌘O`) 
 - **Git sidebar** (`⌘9`) with ToolRail switching across **Branches**, **Changes**, and **History** for branch tree/merge, staging, diffs, stashes, and commit history
 - **Per-project configuration** (`.phasm.toml` and `.phasm/plugins/`)
 
-Meanwhile, the **Workspaces** sidebar (`⌘2` / `⌥F12`) gives you a live overview of all open repositories with their running terminals and AI agent sessions nested directly under each workspace, and `⌘J` jumps to the next terminal needing attention regardless of which workspace owns it.
+Meanwhile, the **Workspaces** sidebar (`⌘2` / `⌥F12`) gives you a live overview of all open repositories with their running terminals and AI agent sessions nested under classic tree connectors, and `⌘J` jumps to the next terminal needing attention regardless of which workspace owns it:
+
+- **Project Switcher & Workspaces `•••` Menu** — Switch projects from the clickable project title in the sidebar header, or open the Workspaces section's `•••` menu for **Open Workspace Folder…** (`⌘O`), **Expand All Workspaces**, **Collapse All Workspaces**, and the persisted **Show Non-Agent Terminals** toggle.
+- **Collapsible Workspaces** — Click a workspace's folder icon to collapse or expand its nested worktrees, terminals, and subagents (collapse state is persisted across launches).
+- **Workspace & Terminal Context Menus** — Right-click any workspace row for **New Terminal**, **New File**, **Launch Agent ▸**, **New Worktree…**, **Prune Stale Worktrees**, **Reveal in Finder**, and **Close Workspace**; right-click any terminal row for **Expand/Collapse Subagents** (when subagents are present), **Close Terminal**, and **Close Other Terminals**.
 
 Use **File → New Window** when you want a separate macOS window.
 
@@ -40,9 +44,18 @@ You can also split inside a single Ghostty terminal tab itself:
 - **Split Terminal Horizontally** — `⌘⇧D`
 - **New Terminal Tab** — `⌘T`
 
+### Tab Grouping & Sorting
+
+Use the header `⋮` menu to organize tabs into five categories in strict order: **Files**, **Agents**, **Terminals**, **CodeEditors**, and **Diffs**.
+
+- **Group Tabs** — Persisted toggle that groups tabs across all workspaces with subtle vertical dividers between non-empty categories, inserts new tabs into their category, clamps drag-and-drop reordering to the tab's category, and automatically re-sorts when a terminal transitions between shell and agent status.
+- **Sort Tabs** — One-shot action that sorts the active workspace's tabs into the five categories without enabling persistent grouping.
+
+Tab pills cap at `180pt` width with tail truncation and show full title/path tooltips on hover.
+
 ### Drag-and-Drop Across Panes
 
-Drag any tab to reorder it within its tab bar or drop it onto another split pane to move it between panes.
+Drag any tab to reorder it within its tab bar (or within its category when **Group Tabs** is enabled) or drop it onto another split pane to move it between panes.
 
 ### Tab Context Menu
 

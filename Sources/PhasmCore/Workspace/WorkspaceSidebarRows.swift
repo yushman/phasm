@@ -5,12 +5,35 @@ public struct WorkspaceRowSnapshot: Sendable, Equatable {
     public let name: String
     public let rootPath: String
     public let isActive: Bool
+    public let isCollapsed: Bool
+    public let hasChildren: Bool
 
-    public init(id: UUID, name: String, rootPath: String, isActive: Bool) {
+    public init(
+        id: UUID,
+        name: String,
+        rootPath: String,
+        isActive: Bool,
+        isCollapsed: Bool = false,
+        hasChildren: Bool = false
+    ) {
         self.id = id
         self.name = name
         self.rootPath = rootPath
         self.isActive = isActive
+        self.isCollapsed = isCollapsed
+        self.hasChildren = hasChildren
+    }
+}
+
+public struct SidebarTreeGuideState: Sendable, Equatable {
+    public let depth: Int
+    public let isLastSibling: Bool
+    public let ancestorContinuations: [Bool]
+
+    public init(depth: Int, isLastSibling: Bool, ancestorContinuations: [Bool]) {
+        self.depth = depth
+        self.isLastSibling = isLastSibling
+        self.ancestorContinuations = ancestorContinuations
     }
 }
 
@@ -129,10 +152,15 @@ public enum WorkspaceSidebarBuilder {
         terminalWorks: [TerminalWorkItem],
         showAgentStatus: Bool = false,
         collapsedTerminalTabIDs: Set<UUID> = [],
-        worktreesByWorkspace: [UUID: [WorkspaceWorktreeSummary]] = [:]
+        worktreesByWorkspace: [UUID: [WorkspaceWorktreeSummary]] = [:],
+        collapsedWorkspaceIDs: Set<UUID> = [],
+        showNonAgentTerminals: Bool = true
     ) -> [WorkspaceSidebarRow] {
         var terminalsByWorkspace: [UUID: [TerminalWorkItem]] = [:]
         for item in terminalWorks {
+            if !showNonAgentTerminals && !item.session.isAgentSession(showAgentStatus: showAgentStatus) {
+                continue
+            }
             terminalsByWorkspace[item.workspaceID, default: []].append(item)
         }
 
@@ -170,14 +198,8 @@ public enum WorkspaceSidebarBuilder {
         rows.reserveCapacity(workspaces.count + terminalWorks.count)
 
         for workspace in topLevelWorkspaces {
-            let snapshot = WorkspaceRowSnapshot(
-                id: workspace.id,
-                name: workspace.name,
-                rootPath: workspace.rootURL.path,
-                isActive: workspace.id == activeWorkspaceID
-            )
-            rows.append(.workspace(snapshot))
-            appendTerminals(for: workspace.id, into: &rows)
+            var childRows: [WorkspaceSidebarRow] = []
+            appendTerminals(for: workspace.id, into: &childRows)
 
             let linkedChildren = linkedChildrenByParent[workspace.id] ?? []
             var consumedChildIDs: Set<UUID> = []
@@ -213,10 +235,10 @@ public enum WorkspaceSidebarBuilder {
                     isPrunable: summary.isPrunable,
                     isActive: openChild != nil && openChild?.id == activeWorkspaceID
                 )
-                rows.append(.worktree(worktreeSnapshot))
+                childRows.append(.worktree(worktreeSnapshot))
 
                 if let openChild {
-                    appendTerminals(for: openChild.id, into: &rows)
+                    appendTerminals(for: openChild.id, into: &childRows)
                 }
             }
 
@@ -234,8 +256,23 @@ public enum WorkspaceSidebarBuilder {
                     isPrunable: false,
                     isActive: child.id == activeWorkspaceID
                 )
-                rows.append(.worktree(worktreeSnapshot))
-                appendTerminals(for: child.id, into: &rows)
+                childRows.append(.worktree(worktreeSnapshot))
+                appendTerminals(for: child.id, into: &childRows)
+            }
+
+            let hasChildren = !childRows.isEmpty
+            let isCollapsed = collapsedWorkspaceIDs.contains(workspace.id)
+            let snapshot = WorkspaceRowSnapshot(
+                id: workspace.id,
+                name: workspace.name,
+                rootPath: workspace.rootURL.path,
+                isActive: workspace.id == activeWorkspaceID,
+                isCollapsed: isCollapsed,
+                hasChildren: hasChildren
+            )
+            rows.append(.workspace(snapshot))
+            if !isCollapsed {
+                rows.append(contentsOf: childRows)
             }
         }
 
@@ -279,6 +316,60 @@ public enum WorkspaceSidebarBuilder {
         }
     }
 
+    public static func rowDepth(
+        at index: Int,
+        in rows: [WorkspaceSidebarRow]
+    ) -> Int {
+        guard rows.indices.contains(index) else { return 0 }
+        switch rows[index] {
+        case .workspace:
+            return 0
+        case .worktree:
+            return 1
+        case .terminal:
+            return isNestedUnderWorktree(at: index, in: rows) ? 2 : 1
+        case .subagent:
+            return isNestedUnderWorktree(at: index, in: rows) ? 3 : 2
+        }
+    }
+
+    public static func treeGuideState(
+        at index: Int,
+        in rows: [WorkspaceSidebarRow]
+    ) -> SidebarTreeGuideState? {
+        let depth = rowDepth(at: index, in: rows)
+        guard depth > 0 else { return nil }
+
+        func hasFollowingSibling(atDepth targetDepth: Int) -> Bool {
+            var cursor = index + 1
+            while cursor < rows.count {
+                let candidateDepth = rowDepth(at: cursor, in: rows)
+                if candidateDepth < targetDepth {
+                    return false
+                }
+                if candidateDepth == targetDepth {
+                    return true
+                }
+                cursor += 1
+            }
+            return false
+        }
+
+        var ancestorContinuations: [Bool] = []
+        if depth > 1 {
+            ancestorContinuations.reserveCapacity(depth - 1)
+            for ancestorDepth in 1..<depth {
+                ancestorContinuations.append(hasFollowingSibling(atDepth: ancestorDepth))
+            }
+        }
+        let isLastSibling = !hasFollowingSibling(atDepth: depth)
+        return SidebarTreeGuideState(
+            depth: depth,
+            isLastSibling: isLastSibling,
+            ancestorContinuations: ancestorContinuations
+        )
+    }
+
     public static func isNestedUnderWorktree(
         at index: Int,
         in rows: [WorkspaceSidebarRow]
@@ -300,6 +391,53 @@ public enum WorkspaceSidebarBuilder {
                 return false
             case .terminal, .subagent:
                 cursor -= 1
+            }
+        }
+        return false
+    }
+
+    public static func isInActiveWorkspace(
+        at index: Int,
+        in rows: [WorkspaceSidebarRow],
+        activeWorkspaceID: UUID?
+    ) -> Bool {
+        guard let activeWorkspaceID, rows.indices.contains(index) else { return false }
+
+        var blockStart = index
+        while blockStart >= 0 {
+            if case .workspace = rows[blockStart] {
+                break
+            }
+            blockStart -= 1
+        }
+        guard blockStart >= 0 else { return false }
+
+        var blockEnd = blockStart
+        while blockEnd + 1 < rows.count {
+            if case .workspace = rows[blockEnd + 1] {
+                break
+            }
+            blockEnd += 1
+        }
+
+        for cursor in blockStart...blockEnd {
+            switch rows[cursor] {
+            case .workspace(let snapshot):
+                if snapshot.id == activeWorkspaceID {
+                    return true
+                }
+            case .worktree(let snapshot):
+                if snapshot.workspaceID == activeWorkspaceID {
+                    return true
+                }
+            case .terminal(let item, _):
+                if item.workspaceID == activeWorkspaceID {
+                    return true
+                }
+            case .subagent(_, let workspaceID, _):
+                if workspaceID == activeWorkspaceID {
+                    return true
+                }
             }
         }
         return false

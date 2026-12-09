@@ -512,7 +512,7 @@ final class PhasmRoundedSelectionRowView: NSTableRowView {
     private var hoverTrackingArea: NSTrackingArea?
 
     init(
-        horizontalInset: CGFloat = PhasmSpacing.s,
+        horizontalInset: CGFloat = 6,
         verticalInset: CGFloat = 1,
         topInset: CGFloat = 0,
         cornerRadius: CGFloat = PhasmRadius.s

@@ -26,6 +26,10 @@ final class LeftSidebarViewController: NSViewController {
 
     var onSelectWorkspace: ((UUID) -> Void)?
     var onCloseWorkspace: ((UUID) -> Void)?
+    var onNewTerminalForWorkspace: ((UUID) -> Void)?
+    var onNewFileForWorkspace: ((UUID) -> Void)?
+    var onLaunchAgentForWorkspace: ((UUID, AgentPreset) -> Void)?
+    var onRevealWorkspaceInFinder: ((UUID) -> Void)?
     var onSelectWorktree: ((WorktreeRowSnapshot) -> Void)?
     var onNewWorktree: ((UUID) -> Void)?
     var onPruneWorktrees: ((UUID) -> Void)?
@@ -80,16 +84,7 @@ final class LeftSidebarViewController: NSViewController {
     var onRevertCommit: ((GitCommitSummary) -> Void)?
 
     private let headerBar = PhasmTitlebarDragView()
-    private let projectTitleLabel = SidebarHeaderTitleLabel(labelText: "Phasm")
-    private let openProjectButton = PhasmHoverButton(
-        symbolName: "ellipsis",
-        lucideName: "ellipsis-vertical",
-        iconSize: 14,
-        pointSize: 13,
-        weight: .medium,
-        cornerRadius: PhasmRadius.s,
-        toolTip: "Project Menu"
-    )
+    private let projectPickerButton = ProjectPickerHeaderButton(title: "Phasm")
     private let sidebarToggleButton = PhasmHoverButton(
         symbolName: "sidebar.left",
         lucideName: "panel-left",
@@ -105,9 +100,9 @@ final class LeftSidebarViewController: NSViewController {
 
     private let workspacesSectionView = SidebarSectionContainerView(
         title: "Workspaces",
-        addSymbolName: "folder.badge.plus",
-        addLucideName: "folder-plus",
-        addToolTip: "Open Workspace Folder... (Cmd+O)"
+        addSymbolName: "ellipsis",
+        addLucideName: "ellipsis",
+        addToolTip: "Workspace Options"
     )
     private let workspacesScrollView = NSScrollView()
     private let workspacesTableView = NSTableView()
@@ -127,13 +122,27 @@ final class LeftSidebarViewController: NSViewController {
     private var worktreesByWorkspace: [UUID: [WorkspaceWorktreeSummary]] = [:]
     private var workspaceGitStatuses: [UUID: GitRepositoryStatus] = [:]
     private var availableAgents: [AgentPreset] = []
+    private static let collapsedWorkspaceIDsDefaultsKey = "phasm.ui.collapsedWorkspaceIDs"
+    private static let showNonAgentTerminalsDefaultsKey = "phasm.ui.showNonAgentTerminals"
+
     private var sidebarRows: [WorkspaceSidebarRow] = []
     private var collapsedTerminalTabIDs: Set<UUID> = []
+    private var collapsedWorkspaceIDs: Set<UUID> = {
+        let raw = UserDefaults.standard.stringArray(forKey: LeftSidebarViewController.collapsedWorkspaceIDsDefaultsKey) ?? []
+        return Set(raw.compactMap(UUID.init(uuidString:)))
+    }()
+    private var showNonAgentTerminals: Bool = {
+        if UserDefaults.standard.object(forKey: LeftSidebarViewController.showNonAgentTerminalsDefaultsKey) == nil {
+            return true
+        }
+        return UserDefaults.standard.bool(forKey: LeftSidebarViewController.showNonAgentTerminalsDefaultsKey)
+    }()
     private var showAgentStatus: Bool = false
     private var isReloadingTables = false
     private var suppressNextClickAction: (tableID: ObjectIdentifier, row: Int)?
     private var contextMenuWorkspaceID: UUID?
     private var contextMenuWorktree: WorktreeRowSnapshot?
+    private var contextMenuTerminal: TerminalWorkItem?
 
     var gitStagingMode: GitStagingMode = .multiFile {
         didSet {
@@ -251,10 +260,11 @@ final class LeftSidebarViewController: NSViewController {
         self.projects = projects
         self.activeProjectID = activeProjectID
         self.activeProjectName = activeProjectName
-        self.projectTitleLabel.stringValue = activeProjectName
+        self.projectPickerButton.setTitle(activeProjectName)
 
         let previousSidebarRows = sidebarRows
         let previousShowAgentStatus = self.showAgentStatus
+        let previousActiveWorkspaceID = self.activeWorkspaceID
         self.workspaces = appState.workspaces
         self.activeWorkspaceID = appState.activeWorkspaceID
         self.activeTabID = appState.activeWorkspace?.activeTab?.id
@@ -272,7 +282,9 @@ final class LeftSidebarViewController: NSViewController {
         gitPanelView.setFocused(appState.focusedSection == .git)
 
         isReloadingTables = true
-        if sidebarRows != previousSidebarRows || self.showAgentStatus != previousShowAgentStatus {
+        if sidebarRows != previousSidebarRows
+            || self.showAgentStatus != previousShowAgentStatus
+            || self.activeWorkspaceID != previousActiveWorkspaceID {
             workspacesTableView.reloadData()
         }
         syncWorkspacesTableSelection()
@@ -354,8 +366,57 @@ final class LeftSidebarViewController: NSViewController {
             terminalWorks: terminalWorks,
             showAgentStatus: showAgentStatus,
             collapsedTerminalTabIDs: collapsedTerminalTabIDs,
-            worktreesByWorkspace: worktreesByWorkspace
+            worktreesByWorkspace: worktreesByWorkspace,
+            collapsedWorkspaceIDs: collapsedWorkspaceIDs,
+            showNonAgentTerminals: showNonAgentTerminals
         )
+    }
+
+    private func reloadWorkspacesSidebar() {
+        rebuildSidebarRows()
+        isReloadingTables = true
+        workspacesTableView.reloadData()
+        syncWorkspacesTableSelection()
+        isReloadingTables = false
+    }
+
+    private func persistCollapsedWorkspaceIDs() {
+        let encoded = collapsedWorkspaceIDs.map(\.uuidString).sorted()
+        UserDefaults.standard.set(encoded, forKey: Self.collapsedWorkspaceIDsDefaultsKey)
+    }
+
+    private func toggleWorkspaceCollapsed(_ workspaceID: UUID) {
+        if collapsedWorkspaceIDs.contains(workspaceID) {
+            collapsedWorkspaceIDs.remove(workspaceID)
+        } else {
+            collapsedWorkspaceIDs.insert(workspaceID)
+        }
+        persistCollapsedWorkspaceIDs()
+        reloadWorkspacesSidebar()
+    }
+
+    private func expandAllWorkspaces() {
+        collapsedWorkspaceIDs.removeAll()
+        persistCollapsedWorkspaceIDs()
+        reloadWorkspacesSidebar()
+    }
+
+    private func collapseAllWorkspaces() {
+        let collapsibleIDs = sidebarRows.compactMap { row -> UUID? in
+            if case .workspace(let snapshot) = row, snapshot.hasChildren {
+                return snapshot.id
+            }
+            return nil
+        }
+        collapsedWorkspaceIDs.formUnion(collapsibleIDs)
+        persistCollapsedWorkspaceIDs()
+        reloadWorkspacesSidebar()
+    }
+
+    private func toggleShowNonAgentTerminals() {
+        showNonAgentTerminals.toggle()
+        UserDefaults.standard.set(showNonAgentTerminals, forKey: Self.showNonAgentTerminalsDefaultsKey)
+        reloadWorkspacesSidebar()
     }
 
     private func syncWorkspacesTableSelection() {
@@ -389,40 +450,23 @@ final class LeftSidebarViewController: NSViewController {
         headerBar.backgroundColor = nil
         headerBar.translatesAutoresizingMaskIntoConstraints = false
 
-        projectTitleLabel.font = .systemFont(ofSize: 12.5, weight: .medium)
-        projectTitleLabel.textColor = PhasmColors.textPrimary
-        projectTitleLabel.alignment = .center
-        projectTitleLabel.lineBreakMode = .byTruncatingTail
-        projectTitleLabel.translatesAutoresizingMaskIntoConstraints = false
-        projectTitleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-
-        openProjectButton.target = self
-        openProjectButton.action = #selector(openProjectButtonTapped)
-        openProjectButton.setContentHuggingPriority(.required, for: .horizontal)
-        openProjectButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+        projectPickerButton.onTap = { [weak self] in
+            self?.openProjectButtonTapped()
+        }
 
         sidebarToggleButton.target = self
         sidebarToggleButton.action = #selector(sidebarToggleButtonTapped)
         sidebarToggleButton.setContentHuggingPriority(.required, for: .horizontal)
         sidebarToggleButton.setContentCompressionResistancePriority(.required, for: .horizontal)
 
-        headerBar.addSubview(projectTitleLabel)
-        headerBar.addSubview(openProjectButton)
+        headerBar.addSubview(projectPickerButton)
         headerBar.addSubview(sidebarToggleButton)
 
-        let centerX = projectTitleLabel.centerXAnchor.constraint(equalTo: headerBar.centerXAnchor)
-        centerX.priority = .defaultHigh
-
         NSLayoutConstraint.activate([
-            centerX,
-            projectTitleLabel.leadingAnchor.constraint(greaterThanOrEqualTo: headerBar.leadingAnchor, constant: 38),
-            projectTitleLabel.trailingAnchor.constraint(lessThanOrEqualTo: openProjectButton.leadingAnchor, constant: -6),
-            projectTitleLabel.centerYAnchor.constraint(equalTo: headerBar.centerYAnchor),
-
-            openProjectButton.trailingAnchor.constraint(equalTo: sidebarToggleButton.leadingAnchor, constant: -2),
-            openProjectButton.centerYAnchor.constraint(equalTo: headerBar.centerYAnchor),
-            openProjectButton.widthAnchor.constraint(equalToConstant: 26),
-            openProjectButton.heightAnchor.constraint(equalToConstant: 26),
+            projectPickerButton.leadingAnchor.constraint(equalTo: headerBar.leadingAnchor, constant: 38),
+            projectPickerButton.trailingAnchor.constraint(lessThanOrEqualTo: sidebarToggleButton.leadingAnchor, constant: -6),
+            projectPickerButton.centerYAnchor.constraint(equalTo: headerBar.centerYAnchor),
+            projectPickerButton.heightAnchor.constraint(equalToConstant: 26),
 
             sidebarToggleButton.trailingAnchor.constraint(equalTo: headerBar.trailingAnchor, constant: -10),
             sidebarToggleButton.centerYAnchor.constraint(equalTo: headerBar.centerYAnchor),
@@ -657,8 +701,11 @@ final class LeftSidebarViewController: NSViewController {
 
     private func setupWorkspacesSection() {
         workspacesSectionView.onAddTapped = { [weak self] in
-            self?.onFocusSection?(.workspaces)
-            self?.onOpenWorkspaceFolder?()
+            guard let self else { return }
+            self.onFocusSection?(.workspaces)
+            if let anchor = self.workspacesSectionView.actionButton {
+                self.showWorkspacesOptionsMenu(anchoredTo: anchor)
+            }
         }
         workspacesSectionView.onSectionClicked = { [weak self] in
             self?.onFocusSection?(.workspaces)
@@ -924,8 +971,8 @@ final class LeftSidebarViewController: NSViewController {
         deleteItem.isEnabled = projects.count > 1
         menu.addItem(deleteItem)
 
-        let anchor = NSPoint(x: 0, y: openProjectButton.bounds.height + 4)
-        menu.popUp(positioning: nil, at: anchor, in: openProjectButton)
+        let anchor = NSPoint(x: 0, y: projectPickerButton.bounds.height + 4)
+        menu.popUp(positioning: nil, at: anchor, in: projectPickerButton)
     }
 
     @objc private func projectMenuSelected(_ sender: NSMenuItem) {
@@ -996,6 +1043,101 @@ final class LeftSidebarViewController: NSViewController {
         dispatchSidebarRowSelection(at: row)
     }
 
+    private func showWorkspacesOptionsMenu(anchoredTo anchorView: NSView) {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+
+        let openFolderItem = NSMenuItem(
+            title: "Open Workspace Folder…",
+            action: #selector(openWorkspaceTapped),
+            keyEquivalent: "o"
+        )
+        openFolderItem.keyEquivalentModifierMask = [.command]
+        openFolderItem.target = self
+        menu.addItem(openFolderItem)
+
+        menu.addItem(.separator())
+
+        let workspaceSnapshots = sidebarRows.compactMap { row -> WorkspaceRowSnapshot? in
+            if case .workspace(let snapshot) = row { return snapshot }
+            return nil
+        }
+        let hasCollapsedWorkspace = workspaceSnapshots.contains { $0.hasChildren && $0.isCollapsed }
+        let hasExpandedWorkspace = workspaceSnapshots.contains { $0.hasChildren && !$0.isCollapsed }
+
+        let expandAllItem = NSMenuItem(
+            title: "Expand All Workspaces",
+            action: #selector(workspacesMenuExpandAllTapped),
+            keyEquivalent: ""
+        )
+        expandAllItem.target = self
+        expandAllItem.isEnabled = hasCollapsedWorkspace
+        menu.addItem(expandAllItem)
+
+        let collapseAllItem = NSMenuItem(
+            title: "Collapse All Workspaces",
+            action: #selector(workspacesMenuCollapseAllTapped),
+            keyEquivalent: ""
+        )
+        collapseAllItem.target = self
+        collapseAllItem.isEnabled = hasExpandedWorkspace
+        menu.addItem(collapseAllItem)
+
+        menu.addItem(.separator())
+
+        let showNonAgentItem = NSMenuItem(
+            title: "Show Non-Agent Terminals",
+            action: #selector(workspacesMenuToggleShowNonAgentTerminalsTapped),
+            keyEquivalent: ""
+        )
+        showNonAgentItem.target = self
+        showNonAgentItem.state = showNonAgentTerminals ? .on : .off
+        menu.addItem(showNonAgentItem)
+
+        let anchor = NSPoint(x: 0, y: anchorView.bounds.height + 4)
+        menu.popUp(positioning: nil, at: anchor, in: anchorView)
+    }
+
+    @objc private func workspacesMenuExpandAllTapped() {
+        expandAllWorkspaces()
+    }
+
+    @objc private func workspacesMenuCollapseAllTapped() {
+        collapseAllWorkspaces()
+    }
+
+    @objc private func workspacesMenuToggleShowNonAgentTerminalsTapped() {
+        toggleShowNonAgentTerminals()
+    }
+
+    @objc private func contextMenuNewTerminalForWorkspace() {
+        guard let workspaceID = contextMenuWorkspaceID else { return }
+        onNewTerminalForWorkspace?(workspaceID)
+    }
+
+    @objc private func contextMenuNewFileForWorkspace() {
+        guard let workspaceID = contextMenuWorkspaceID else { return }
+        onNewFileForWorkspace?(workspaceID)
+    }
+
+    @objc private func contextMenuLaunchWorkspaceAgent(_ sender: NSMenuItem) {
+        guard let workspaceID = contextMenuWorkspaceID,
+              let agentID = sender.representedObject as? String,
+              let agent = availableAgents.first(where: { $0.id == agentID })
+        else { return }
+        onLaunchAgentForWorkspace?(workspaceID, agent)
+    }
+
+    @objc private func contextMenuRevealWorkspaceInFinder() {
+        guard let workspaceID = contextMenuWorkspaceID else { return }
+        onRevealWorkspaceInFinder?(workspaceID)
+    }
+
+    @objc private func contextMenuCloseWorkspace() {
+        guard let workspaceID = contextMenuWorkspaceID else { return }
+        onCloseWorkspace?(workspaceID)
+    }
+
     @objc private func contextMenuNewWorktree() {
         guard let workspaceID = contextMenuWorkspaceID else { return }
         onNewWorktree?(workspaceID)
@@ -1034,10 +1176,71 @@ final class LeftSidebarViewController: NSViewController {
         onRevealWorktreeInFinder?(worktree)
     }
 
+    @objc private func contextMenuToggleTerminalSubagents() {
+        guard let item = contextMenuTerminal else { return }
+        toggleTerminalSubagentsExpanded(tabID: item.tabID)
+    }
+
+    @objc private func contextMenuCloseTerminal() {
+        guard let item = contextMenuTerminal else { return }
+        onCloseTerminalWork?(item.workspaceID, item.tabID)
+    }
+
+    @objc private func contextMenuCloseOtherTerminals() {
+        guard let item = contextMenuTerminal else { return }
+        let otherTabIDs = terminalWorks
+            .filter { $0.workspaceID == item.workspaceID && $0.tabID != item.tabID }
+            .map(\.tabID)
+        for tabID in otherTabIDs {
+            onCloseTerminalWork?(item.workspaceID, tabID)
+        }
+    }
+
     private func populateWorkspaceContextMenu(_ menu: NSMenu, snapshot: WorkspaceRowSnapshot) {
         contextMenuWorkspaceID = snapshot.id
         let isGitRepo = workspaceGitStatuses[snapshot.id] != nil
             || !(worktreesByWorkspace[snapshot.id] ?? []).isEmpty
+
+        let newTerminalItem = NSMenuItem(
+            title: "New Terminal",
+            action: #selector(contextMenuNewTerminalForWorkspace),
+            keyEquivalent: ""
+        )
+        newTerminalItem.target = self
+        menu.addItem(newTerminalItem)
+
+        let newFileItem = NSMenuItem(
+            title: "New File",
+            action: #selector(contextMenuNewFileForWorkspace),
+            keyEquivalent: ""
+        )
+        newFileItem.target = self
+        menu.addItem(newFileItem)
+
+        let launchAgentItem = NSMenuItem(title: "Launch Agent", action: nil, keyEquivalent: "")
+        let agentSubmenu = NSMenu()
+        agentSubmenu.autoenablesItems = false
+        if availableAgents.isEmpty {
+            let emptyItem = NSMenuItem(title: "No Configured Agents", action: nil, keyEquivalent: "")
+            emptyItem.isEnabled = false
+            agentSubmenu.addItem(emptyItem)
+        } else {
+            for agent in availableAgents {
+                let item = NSMenuItem(
+                    title: agent.name,
+                    action: #selector(contextMenuLaunchWorkspaceAgent(_:)),
+                    keyEquivalent: ""
+                )
+                item.target = self
+                item.representedObject = agent.id
+                agentSubmenu.addItem(item)
+            }
+        }
+        launchAgentItem.submenu = agentSubmenu
+        launchAgentItem.isEnabled = !availableAgents.isEmpty
+        menu.addItem(launchAgentItem)
+
+        menu.addItem(.separator())
 
         let newWorktreeItem = NSMenuItem(
             title: "New Worktree…",
@@ -1056,6 +1259,24 @@ final class LeftSidebarViewController: NSViewController {
         pruneItem.target = self
         pruneItem.isEnabled = isGitRepo
         menu.addItem(pruneItem)
+
+        menu.addItem(.separator())
+
+        let revealItem = NSMenuItem(
+            title: "Reveal in Finder",
+            action: #selector(contextMenuRevealWorkspaceInFinder),
+            keyEquivalent: ""
+        )
+        revealItem.target = self
+        menu.addItem(revealItem)
+
+        let closeItem = NSMenuItem(
+            title: "Close Workspace",
+            action: #selector(contextMenuCloseWorkspace),
+            keyEquivalent: ""
+        )
+        closeItem.target = self
+        menu.addItem(closeItem)
     }
 
     private func populateWorktreeContextMenu(_ menu: NSMenu, snapshot: WorktreeRowSnapshot) {
@@ -1128,6 +1349,42 @@ final class LeftSidebarViewController: NSViewController {
         revealItem.isEnabled = model.canRevealInFinder
         menu.addItem(revealItem)
     }
+
+    private func populateTerminalContextMenu(_ menu: NSMenu, item: TerminalWorkItem, isExpanded: Bool) {
+        contextMenuTerminal = item
+
+        let useAgentChrome = item.session.agentState.shouldShowStatusChrome(agentControlEnabled: showAgentStatus)
+        if useAgentChrome && !item.session.agentState.subagents.isEmpty {
+            let toggleSubagentsItem = NSMenuItem(
+                title: isExpanded ? "Collapse Subagents" : "Expand Subagents",
+                action: #selector(contextMenuToggleTerminalSubagents),
+                keyEquivalent: ""
+            )
+            toggleSubagentsItem.target = self
+            menu.addItem(toggleSubagentsItem)
+            menu.addItem(.separator())
+        }
+
+        let closeItem = NSMenuItem(
+            title: "Close Terminal",
+            action: #selector(contextMenuCloseTerminal),
+            keyEquivalent: ""
+        )
+        closeItem.target = self
+        menu.addItem(closeItem)
+
+        let otherTerminalsCount = terminalWorks.filter {
+            $0.workspaceID == item.workspaceID && $0.tabID != item.tabID
+        }.count
+        let closeOthersItem = NSMenuItem(
+            title: "Close Other Terminals",
+            action: #selector(contextMenuCloseOtherTerminals),
+            keyEquivalent: ""
+        )
+        closeOthersItem.target = self
+        closeOthersItem.isEnabled = otherTerminalsCount > 0
+        menu.addItem(closeOthersItem)
+    }
 }
 
 extension LeftSidebarViewController: NSMenuDelegate {
@@ -1136,6 +1393,7 @@ extension LeftSidebarViewController: NSMenuDelegate {
         menu.removeAllItems()
         contextMenuWorkspaceID = nil
         contextMenuWorktree = nil
+        contextMenuTerminal = nil
 
         let row = workspacesTableView.clickedRow
         guard sidebarRows.indices.contains(row) else { return }
@@ -1145,7 +1403,9 @@ extension LeftSidebarViewController: NSMenuDelegate {
             populateWorkspaceContextMenu(menu, snapshot: snapshot)
         case .worktree(let snapshot):
             populateWorktreeContextMenu(menu, snapshot: snapshot)
-        case .terminal, .subagent:
+        case .terminal(let item, let isExpanded):
+            populateTerminalContextMenu(menu, item: item, isExpanded: isExpanded)
+        case .subagent:
             break
         }
     }
@@ -1163,21 +1423,11 @@ extension LeftSidebarViewController: NSTableViewDataSource, NSTableViewDelegate 
         return WorkspaceTreeMetrics.interWorkspaceGap
     }
 
-    private func isLastChildInWorkspace(at row: Int) -> Bool {
-        guard sidebarRows.indices.contains(row) else { return true }
-        let nextRow = row + 1
-        guard sidebarRows.indices.contains(nextRow) else { return true }
-        if case .workspace = sidebarRows[nextRow] {
-            return true
-        }
-        return false
-    }
-
     func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
         guard sidebarRows.indices.contains(row) else { return 28 }
         switch sidebarRows[row] {
         case .workspace:
-            return 28 + workspaceTopInset(at: row)
+            return 30 + workspaceTopInset(at: row)
         case .worktree:
             return 26
         case .terminal(let item, _):
@@ -1192,12 +1442,30 @@ extension LeftSidebarViewController: NSTableViewDataSource, NSTableViewDelegate 
         }
     }
 
+    private func isRowInActiveWorkspace(at row: Int) -> Bool {
+        if WorkspaceSidebarBuilder.isInActiveWorkspace(
+            at: row,
+            in: sidebarRows,
+            activeWorkspaceID: activeWorkspaceID
+        ) {
+            return true
+        }
+        guard sidebarRows.indices.contains(row),
+              case .workspace(let snapshot) = sidebarRows[row],
+              let activeWorkspaceID else {
+            return false
+        }
+        return workspaces.first(where: { $0.id == activeWorkspaceID })?.parentWorkspaceID == snapshot.id
+    }
+
     func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
         PhasmRoundedSelectionRowView(topInset: workspaceTopInset(at: row))
     }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         guard sidebarRows.indices.contains(row) else { return nil }
+        let guideState = WorkspaceSidebarBuilder.treeGuideState(at: row, in: sidebarRows)
+        let isInActiveWorkspace = isRowInActiveWorkspace(at: row)
         switch sidebarRows[row] {
         case .workspace(let snapshot):
             let id = NSUserInterfaceItemIdentifier("WorkspaceRowCell")
@@ -1205,9 +1473,10 @@ extension LeftSidebarViewController: NSTableViewDataSource, NSTableViewDelegate 
                 ?? WorkspaceRowCellView(identifier: id)
             cell.configure(
                 snapshot: snapshot,
+                isActiveWorkspace: isInActiveWorkspace,
                 topInset: workspaceTopInset(at: row),
-                onClose: { [weak self] in
-                    self?.onCloseWorkspace?(snapshot.id)
+                onToggleCollapse: { [weak self] in
+                    self?.toggleWorkspaceCollapsed(snapshot.id)
                 }
             )
             return cell
@@ -1217,7 +1486,8 @@ extension LeftSidebarViewController: NSTableViewDataSource, NSTableViewDelegate 
                 ?? WorktreeRowCellView(identifier: id)
             cell.configure(
                 snapshot: snapshot,
-                isLastInWorkspace: isLastChildInWorkspace(at: row)
+                guideState: guideState,
+                isInActiveWorkspace: isInActiveWorkspace
             )
             return cell
         case .terminal(let item, let isExpanded):
@@ -1228,13 +1498,11 @@ extension LeftSidebarViewController: NSTableViewDataSource, NSTableViewDelegate 
                 item: item,
                 showAgentStatus: showAgentStatus,
                 isExpanded: isExpanded,
-                isLastInWorkspace: isLastChildInWorkspace(at: row),
+                guideState: guideState,
                 isNestedUnderWorktree: WorkspaceSidebarBuilder.isNestedUnderWorktree(at: row, in: sidebarRows),
+                isInActiveWorkspace: isInActiveWorkspace,
                 onToggleExpand: { [weak self] in
                     self?.toggleTerminalSubagentsExpanded(tabID: item.tabID)
-                },
-                onClose: { [weak self] in
-                    self?.onCloseTerminalWork?(item.workspaceID, item.tabID)
                 }
             )
             return cell
@@ -1244,8 +1512,9 @@ extension LeftSidebarViewController: NSTableViewDataSource, NSTableViewDelegate 
                 ?? TerminalSubagentRowCellView(identifier: id)
             cell.configure(
                 subagent: subagent,
-                isLastInWorkspace: isLastChildInWorkspace(at: row),
-                isNestedUnderWorktree: WorkspaceSidebarBuilder.isNestedUnderWorktree(at: row, in: sidebarRows)
+                guideState: guideState,
+                isNestedUnderWorktree: WorkspaceSidebarBuilder.isNestedUnderWorktree(at: row, in: sidebarRows),
+                isInActiveWorkspace: isInActiveWorkspace
             )
             return cell
         }
@@ -1396,27 +1665,122 @@ private final class GitSectionHostView: NSView {
 }
 
 @MainActor
-private final class SidebarHeaderTitleLabel: NSTextField, PhasmThemeRefreshable {
-    convenience init(labelText: String) {
-        self.init(frame: .zero)
-        stringValue = labelText
-        isBezeled = false
-        isBordered = false
-        drawsBackground = false
-        isEditable = false
-        isSelectable = false
-        usesSingleLineMode = true
+private final class ProjectPickerHeaderButton: NSControl, PhasmThemeRefreshable {
+    var onTap: (() -> Void)?
+
+    private let titleLabel = NSTextField(labelWithString: "")
+    private let chevronView = NSImageView()
+    private var isHovered = false
+    private var hoverTrackingArea: NSTrackingArea?
+
+    override var mouseDownCanMoveWindow: Bool { false }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    init(title: String) {
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer?.cornerRadius = PhasmRadius.s
+        translatesAutoresizingMaskIntoConstraints = false
+        toolTip = "Switch Project"
+
+        titleLabel.stringValue = title
+        titleLabel.font = .systemFont(ofSize: 12.5, weight: .medium)
+        titleLabel.lineBreakMode = .byTruncatingTail
+        titleLabel.usesSingleLineMode = true
+        titleLabel.translatesAutoresizingMaskIntoConstraints = false
+        titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        chevronView.image = PhasmIcons.lucide("chevron-down", size: 12, fallbackSymbol: "chevron.down")
+        chevronView.imageScaling = .scaleProportionallyDown
+        chevronView.translatesAutoresizingMaskIntoConstraints = false
+        chevronView.setContentHuggingPriority(.required, for: .horizontal)
+        chevronView.setContentCompressionResistancePriority(.required, for: .horizontal)
+
+        addSubview(titleLabel)
+        addSubview(chevronView)
+
+        NSLayoutConstraint.activate([
+            titleLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 6),
+            titleLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
+
+            chevronView.leadingAnchor.constraint(equalTo: titleLabel.trailingAnchor, constant: 4),
+            chevronView.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
+            chevronView.centerYAnchor.constraint(equalTo: centerYAnchor),
+            chevronView.widthAnchor.constraint(equalToConstant: 12),
+            chevronView.heightAnchor.constraint(equalToConstant: 12),
+        ])
+
+        refreshTheme()
     }
 
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    func setTitle(_ title: String) {
+        if titleLabel.stringValue != title {
+            titleLabel.stringValue = title
+        }
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let local = convert(point, from: superview)
+        return bounds.contains(local) ? self : nil
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let hoverTrackingArea {
+            removeTrackingArea(hoverTrackingArea)
+        }
+        let area = NSTrackingArea(
+            rect: bounds,
+            options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        hoverTrackingArea = area
+
+        if let window {
+            let point = convert(window.mouseLocationOutsideOfEventStream, from: nil)
+            let inside = bounds.contains(point)
+            if isHovered != inside {
+                isHovered = inside
+                refreshTheme()
+            }
+        } else if isHovered {
+            isHovered = false
+            refreshTheme()
+        }
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        isHovered = true
+        refreshTheme()
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        isHovered = false
+        refreshTheme()
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        onTap?()
+    }
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
-        textColor = PhasmColors.textPrimary
+        refreshTheme()
     }
 
     func refreshTheme() {
-        textColor = PhasmColors.textPrimary
+        titleLabel.textColor = PhasmColors.textPrimary
+        chevronView.contentTintColor = isHovered ? PhasmColors.textPrimary : PhasmColors.textSecondary
+        layer?.backgroundColor = isHovered
+            ? PhasmColors.pillHover.resolvedCGColor(in: self)
+            : NSColor.clear.cgColor
     }
 }
 
@@ -1428,6 +1792,7 @@ private final class SidebarSectionContainerView: NSView, PhasmThemeRefreshable {
     var onRefreshTheme: (() -> Void)?
 
     let contentView = NSView()
+    var actionButton: NSView? { addButton }
     private let headerView = NSView()
     private let titleLabel = NSTextField(labelWithString: "")
     private let addButton: PhasmHoverButton?
@@ -1570,70 +1935,235 @@ private final class SidebarSectionContainerView: NSView, PhasmThemeRefreshable {
 }
 
 private enum WorkspaceTreeMetrics {
-    static let folderIconLeading: CGFloat = 14
-    static let folderIconSize: CGFloat = 15
-    static let guideLeading: CGFloat = floor(folderIconLeading + (folderIconSize / 2))
-    static let worktreeIconLeading: CGFloat = 28
-    static let worktreeNestedIndent: CGFloat = 14
+    static let folderButtonLeading: CGFloat = 14
+    static let folderButtonSize: CGFloat = 20
+    static let guideLeading: CGFloat = floor(folderButtonLeading + (folderButtonSize / 2))
+    static let level0GuideX: CGFloat = guideLeading
+    static let depth1ContentLeading: CGFloat = 36
+    static let level1GuideX: CGFloat = floor(depth1ContentLeading + 6.5)
+    static let depth2ContentLeading: CGFloat = 54
+    static let level2GuideX: CGFloat = floor(depth2ContentLeading + 6.5)
+    static let depth3ContentLeading: CGFloat = 70
+    static let guideXByLevel: [CGFloat] = [level0GuideX, level1GuideX, level2GuideX]
     static let interWorkspaceGap: CGFloat = 6
-    static let lastGuideBottomInset: CGFloat = 4
+}
+
+@MainActor
+private final class SidebarTreeConnectorView: NSView, PhasmThemeRefreshable {
+    private var guideState: SidebarTreeGuideState?
+    private var branchEndX: CGFloat = 0
+    private var fixedBranchY: CGFloat?
+
+    override var isFlipped: Bool { true }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        translatesAutoresizingMaskIntoConstraints = false
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
+    }
+
+    func configure(guideState: SidebarTreeGuideState?, branchEndX: CGFloat, fixedBranchY: CGFloat? = nil) {
+        self.guideState = guideState
+        self.branchEndX = branchEndX
+        self.fixedBranchY = fixedBranchY
+        needsDisplay = true
+    }
+
+    func refreshTheme() {
+        needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let guideState, guideState.depth > 0 else { return }
+        let color = PhasmColors.panelBorder
+        color.setStroke()
+
+        let path = NSBezierPath()
+        path.lineWidth = 1
+
+        let height = bounds.height
+        let midY = floor(fixedBranchY ?? (height * 0.5)) + 0.5
+
+        for (level, shouldContinue) in guideState.ancestorContinuations.enumerated() where shouldContinue {
+            guard WorkspaceTreeMetrics.guideXByLevel.indices.contains(level) else { continue }
+            let x = WorkspaceTreeMetrics.guideXByLevel[level] + 0.5
+            path.move(to: NSPoint(x: x, y: 0))
+            path.line(to: NSPoint(x: x, y: height))
+        }
+
+        let ownLevel = guideState.depth - 1
+        if WorkspaceTreeMetrics.guideXByLevel.indices.contains(ownLevel) {
+            let x = WorkspaceTreeMetrics.guideXByLevel[ownLevel] + 0.5
+            let stemBottom = guideState.isLastSibling ? midY : height
+            path.move(to: NSPoint(x: x, y: 0))
+            path.line(to: NSPoint(x: x, y: stemBottom))
+
+            if branchEndX > x {
+                path.move(to: NSPoint(x: x, y: midY))
+                path.line(to: NSPoint(x: branchEndX, y: midY))
+            }
+        }
+
+        path.stroke()
+    }
+}
+
+@MainActor
+private final class WorkspaceFolderToggleButton: NSButton {
+    var isCollapsible = false {
+        didSet {
+            if !isCollapsible && isHovered {
+                isHovered = false
+            }
+            applyAppearance()
+        }
+    }
+
+    var normalTintColor: NSColor = PhasmColors.textSecondary {
+        didSet { applyAppearance() }
+    }
+
+    private var isHovered = false
+    private var hoverTrackingArea: NSTrackingArea?
+
+    override var mouseDownCanMoveWindow: Bool { false }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        title = ""
+        isBordered = false
+        bezelStyle = .regularSquare
+        focusRingType = .none
+        imagePosition = .imageOnly
+        imageScaling = .scaleProportionallyDown
+        wantsLayer = true
+        layer?.cornerRadius = PhasmRadius.xs
+        translatesAutoresizingMaskIntoConstraints = false
+        applyAppearance()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard isCollapsible else { return nil }
+        return super.hitTest(point)
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let hoverTrackingArea {
+            removeTrackingArea(hoverTrackingArea)
+        }
+        let area = NSTrackingArea(
+            rect: bounds,
+            options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        hoverTrackingArea = area
+
+        if isCollapsible, let window {
+            let point = convert(window.mouseLocationOutsideOfEventStream, from: nil)
+            let inside = bounds.contains(point)
+            if isHovered != inside {
+                isHovered = inside
+                applyAppearance()
+            }
+        } else if isHovered {
+            isHovered = false
+            applyAppearance()
+        }
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        guard isCollapsible else { return }
+        isHovered = true
+        applyAppearance()
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        isHovered = false
+        applyAppearance()
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        applyAppearance()
+    }
+
+    func applyAppearance() {
+        contentTintColor = (isCollapsible && isHovered) ? PhasmColors.textPrimary : normalTintColor
+        layer?.backgroundColor = (isCollapsible && isHovered)
+            ? PhasmColors.pillHover.resolvedCGColor(in: self)
+            : NSColor.clear.cgColor
+    }
 }
 
 @MainActor
 private final class WorkspaceRowCellView: NSView, PhasmThemeRefreshable {
-    private let folderIcon = NSImageView()
+    private let activeAccentBar = NSView()
+    private let folderButton = WorkspaceFolderToggleButton()
     private let nameLabel = NSTextField(labelWithString: "")
-    private let closeButton = PhasmHoverButton(
-        symbolName: "xmark",
-        lucideName: "x",
-        iconSize: 11,
-        pointSize: 9.5,
-        weight: .medium,
-        cornerRadius: PhasmRadius.xs,
-        toolTip: "Close Workspace"
-    )
-    private var folderIconCenterYConstraint: NSLayoutConstraint?
+    private var folderButtonCenterYConstraint: NSLayoutConstraint?
     private var isActiveRow = false
-    private var onClose: (() -> Void)?
+    private var hasChildren = false
+    private var onToggleCollapse: (() -> Void)?
 
     init(identifier: NSUserInterfaceItemIdentifier) {
         super.init(frame: .zero)
         self.identifier = identifier
 
-        folderIcon.image = PhasmIcons.lucide("folder", size: 14, fallbackSymbol: "folder")
-        folderIcon.imageScaling = .scaleProportionallyDown
-        folderIcon.translatesAutoresizingMaskIntoConstraints = false
+        activeAccentBar.wantsLayer = true
+        activeAccentBar.layer?.cornerRadius = 1
+        activeAccentBar.translatesAutoresizingMaskIntoConstraints = false
+        activeAccentBar.isHidden = true
 
-        nameLabel.font = .systemFont(ofSize: 13, weight: .regular)
+        folderButton.image = PhasmIcons.lucide("folder", size: 14, fallbackSymbol: "folder")
+        folderButton.target = self
+        folderButton.action = #selector(folderTapped)
+
+        nameLabel.font = .systemFont(ofSize: 14, weight: .regular)
         nameLabel.lineBreakMode = .byTruncatingTail
         nameLabel.translatesAutoresizingMaskIntoConstraints = false
         nameLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
-        closeButton.target = self
-        closeButton.action = #selector(closeTapped)
-        closeButton.normalTintColor = PhasmColors.textTertiary
-
-        addSubview(folderIcon)
+        addSubview(activeAccentBar)
+        addSubview(folderButton)
         addSubview(nameLabel)
-        addSubview(closeButton)
 
-        let centerYConstraint = folderIcon.centerYAnchor.constraint(equalTo: centerYAnchor)
-        folderIconCenterYConstraint = centerYConstraint
+        let centerYConstraint = folderButton.centerYAnchor.constraint(equalTo: centerYAnchor)
+        folderButtonCenterYConstraint = centerYConstraint
 
         NSLayoutConstraint.activate([
-            folderIcon.leadingAnchor.constraint(equalTo: leadingAnchor, constant: WorkspaceTreeMetrics.folderIconLeading),
+            activeAccentBar.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 6),
+            activeAccentBar.centerYAnchor.constraint(equalTo: folderButton.centerYAnchor),
+            activeAccentBar.widthAnchor.constraint(equalToConstant: 2),
+            activeAccentBar.heightAnchor.constraint(equalToConstant: 16),
+
+            folderButton.leadingAnchor.constraint(equalTo: leadingAnchor, constant: WorkspaceTreeMetrics.folderButtonLeading),
             centerYConstraint,
-            folderIcon.widthAnchor.constraint(equalToConstant: WorkspaceTreeMetrics.folderIconSize),
-            folderIcon.heightAnchor.constraint(equalToConstant: WorkspaceTreeMetrics.folderIconSize),
+            folderButton.widthAnchor.constraint(equalToConstant: WorkspaceTreeMetrics.folderButtonSize),
+            folderButton.heightAnchor.constraint(equalToConstant: WorkspaceTreeMetrics.folderButtonSize),
 
-            nameLabel.leadingAnchor.constraint(equalTo: folderIcon.trailingAnchor, constant: 8),
-            nameLabel.trailingAnchor.constraint(lessThanOrEqualTo: closeButton.leadingAnchor, constant: -4),
-            nameLabel.centerYAnchor.constraint(equalTo: folderIcon.centerYAnchor),
-
-            closeButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
-            closeButton.centerYAnchor.constraint(equalTo: folderIcon.centerYAnchor),
-            closeButton.widthAnchor.constraint(equalToConstant: 18),
-            closeButton.heightAnchor.constraint(equalToConstant: 18),
+            nameLabel.leadingAnchor.constraint(equalTo: folderButton.trailingAnchor, constant: 5),
+            nameLabel.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -12),
+            nameLabel.centerYAnchor.constraint(equalTo: folderButton.centerYAnchor),
         ])
     }
 
@@ -1642,25 +2172,47 @@ private final class WorkspaceRowCellView: NSView, PhasmThemeRefreshable {
         fatalError("init(coder:) has not been implemented")
     }
 
-    func configure(snapshot: WorkspaceRowSnapshot, topInset: CGFloat = 0, onClose: @escaping () -> Void) {
-        self.onClose = onClose
-        self.isActiveRow = snapshot.isActive
-        folderIconCenterYConstraint?.constant = topInset / 2
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        refreshTheme()
+    }
+
+    func configure(
+        snapshot: WorkspaceRowSnapshot,
+        isActiveWorkspace: Bool,
+        topInset: CGFloat = 0,
+        onToggleCollapse: @escaping () -> Void
+    ) {
+        self.onToggleCollapse = onToggleCollapse
+        self.isActiveRow = isActiveWorkspace
+        self.hasChildren = snapshot.hasChildren
+        folderButtonCenterYConstraint?.constant = topInset / 2
+
+        let isOpenFolder = snapshot.hasChildren && !snapshot.isCollapsed
+        let iconName = isOpenFolder ? "folder-open" : "folder"
+        folderButton.image = PhasmIcons.lucide(iconName, size: 14, fallbackSymbol: "folder")
+        folderButton.isCollapsible = snapshot.hasChildren
+        folderButton.toolTip = snapshot.hasChildren
+            ? (snapshot.isCollapsed ? "Expand Workspace" : "Collapse Workspace")
+            : nil
+
         nameLabel.stringValue = snapshot.name
-        nameLabel.font = .systemFont(ofSize: 13, weight: snapshot.isActive ? .medium : .regular)
+        nameLabel.font = .systemFont(ofSize: 14, weight: isActiveWorkspace ? .semibold : .regular)
         toolTip = snapshot.rootPath
         refreshTheme()
     }
 
     func refreshTheme() {
-        let color = isActiveRow ? PhasmColors.textPrimary : PhasmColors.textSecondary
-        nameLabel.textColor = color
-        folderIcon.contentTintColor = color
-        closeButton.normalTintColor = PhasmColors.textTertiary
+        nameLabel.textColor = isActiveRow ? PhasmColors.textPrimary : PhasmColors.textSecondary
+        folderButton.normalTintColor = isActiveRow ? PhasmColors.textPrimary : PhasmColors.textTertiary
+        activeAccentBar.isHidden = !isActiveRow
+        activeAccentBar.layer?.backgroundColor = PhasmColors.accentBlue.resolvedCGColor(in: self)
+        alphaValue = isActiveRow ? 1.0 : 0.78
     }
 
-    @objc private func closeTapped() {
-        onClose?()
+    @objc private func folderTapped() {
+        guard hasChildren else { return }
+        onToggleCollapse?()
     }
 }
 
@@ -1723,7 +2275,7 @@ private final class WorktreeBadgePillView: NSView, PhasmThemeRefreshable {
 
 @MainActor
 private final class WorktreeRowCellView: NSView, PhasmThemeRefreshable {
-    private let treeGuide = PhasmHairlineView(orientation: .vertical)
+    private let treeGuide = SidebarTreeConnectorView()
     private let branchIcon = NSImageView()
     private let nameLabel = NSTextField(labelWithString: "")
     private let badgesStack = NSStackView()
@@ -1731,9 +2283,9 @@ private final class WorktreeRowCellView: NSView, PhasmThemeRefreshable {
     private let aheadBehindPill = WorktreeBadgePillView()
     private let stalePill = WorktreeBadgePillView()
 
-    private var treeGuideBottomConstraint: NSLayoutConstraint?
     private var isActiveRow = false
     private var isPrunableRow = false
+    private var isInActiveWorkspaceBlock = true
 
     init(identifier: NSUserInterfaceItemIdentifier) {
         super.init(frame: .zero)
@@ -1768,15 +2320,13 @@ private final class WorktreeRowCellView: NSView, PhasmThemeRefreshable {
         addSubview(nameLabel)
         addSubview(badgesStack)
 
-        let guideBottom = treeGuide.bottomAnchor.constraint(equalTo: bottomAnchor)
-        treeGuideBottomConstraint = guideBottom
-
         NSLayoutConstraint.activate([
-            treeGuide.leadingAnchor.constraint(equalTo: leadingAnchor, constant: WorkspaceTreeMetrics.guideLeading),
+            treeGuide.leadingAnchor.constraint(equalTo: leadingAnchor),
+            treeGuide.trailingAnchor.constraint(equalTo: trailingAnchor),
             treeGuide.topAnchor.constraint(equalTo: topAnchor),
-            guideBottom,
+            treeGuide.bottomAnchor.constraint(equalTo: bottomAnchor),
 
-            branchIcon.leadingAnchor.constraint(equalTo: leadingAnchor, constant: WorkspaceTreeMetrics.worktreeIconLeading),
+            branchIcon.leadingAnchor.constraint(equalTo: leadingAnchor, constant: WorkspaceTreeMetrics.depth1ContentLeading),
             branchIcon.centerYAnchor.constraint(equalTo: centerYAnchor),
             branchIcon.widthAnchor.constraint(equalToConstant: 13),
             branchIcon.heightAnchor.constraint(equalToConstant: 13),
@@ -1800,10 +2350,18 @@ private final class WorktreeRowCellView: NSView, PhasmThemeRefreshable {
         refreshTheme()
     }
 
-    func configure(snapshot: WorktreeRowSnapshot, isLastInWorkspace: Bool = false) {
+    func configure(
+        snapshot: WorktreeRowSnapshot,
+        guideState: SidebarTreeGuideState? = nil,
+        isInActiveWorkspace: Bool = true
+    ) {
         isActiveRow = snapshot.isActive
         isPrunableRow = snapshot.isPrunable
-        treeGuideBottomConstraint?.constant = isLastInWorkspace ? -WorkspaceTreeMetrics.lastGuideBottomInset : 0
+        isInActiveWorkspaceBlock = isInActiveWorkspace
+        treeGuide.configure(
+            guideState: guideState,
+            branchEndX: WorkspaceTreeMetrics.depth1ContentLeading - 3
+        )
 
         nameLabel.stringValue = snapshot.displayName
         nameLabel.font = .systemFont(ofSize: 12, weight: snapshot.isActive ? .medium : .regular)
@@ -1876,12 +2434,13 @@ private final class WorktreeRowCellView: NSView, PhasmThemeRefreshable {
         dirtyPill.refreshTheme()
         aheadBehindPill.refreshTheme()
         stalePill.refreshTheme()
+        alphaValue = isInActiveWorkspaceBlock ? 1.0 : 0.72
     }
 }
 
 @MainActor
 private final class TerminalWorkRowCellView: NSView, PhasmThemeRefreshable {
-    private let treeGuide = PhasmHairlineView(orientation: .vertical)
+    private let treeGuide = SidebarTreeConnectorView()
     private let expandButton = PhasmHoverButton(
         symbolName: "chevron.right",
         lucideName: "chevron-right",
@@ -1897,17 +2456,7 @@ private final class TerminalWorkRowCellView: NSView, PhasmThemeRefreshable {
     private let statusBadgeLabel = NSTextField(labelWithString: "")
     private let taskLabel = NSTextField(labelWithString: "")
     private let statusDot = NSView()
-    private let closeButton = PhasmHoverButton(
-        symbolName: "xmark",
-        lucideName: "x",
-        iconSize: 11,
-        pointSize: 9.5,
-        weight: .medium,
-        cornerRadius: PhasmRadius.xs,
-        toolTip: "Close Terminal"
-    )
 
-    private var treeGuideBottomConstraint: NSLayoutConstraint?
     private var expandButtonLeadingConstraint: NSLayoutConstraint?
     private var iconLeadingDefaultConstraint: NSLayoutConstraint?
     private var iconLeadingWithExpandConstraint: NSLayoutConstraint?
@@ -1920,8 +2469,8 @@ private final class TerminalWorkRowCellView: NSView, PhasmThemeRefreshable {
     private var lastTitleUsesStatusColor = false
     private var lastStatusColor: NSColor?
     private var lastDotColor: NSColor?
+    private var isInActiveWorkspaceBlock = true
     private var onToggleExpand: (() -> Void)?
-    private var onClose: (() -> Void)?
 
     init(identifier: NSUserInterfaceItemIdentifier) {
         super.init(frame: .zero)
@@ -1971,10 +2520,6 @@ private final class TerminalWorkRowCellView: NSView, PhasmThemeRefreshable {
         statusDot.layer?.cornerRadius = 3
         statusDot.translatesAutoresizingMaskIntoConstraints = false
 
-        closeButton.target = self
-        closeButton.action = #selector(closeTapped)
-        closeButton.normalTintColor = PhasmColors.textTertiary
-
         addSubview(treeGuide)
         addSubview(expandButton)
         addSubview(iconView)
@@ -1983,12 +2528,11 @@ private final class TerminalWorkRowCellView: NSView, PhasmThemeRefreshable {
         addSubview(statusBadgeLabel)
         addSubview(taskLabel)
         addSubview(statusDot)
-        addSubview(closeButton)
 
-        let expandLeading = expandButton.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 25)
+        let expandLeading = expandButton.leadingAnchor.constraint(equalTo: leadingAnchor, constant: WorkspaceTreeMetrics.depth1ContentLeading - 3)
         expandButtonLeadingConstraint = expandLeading
 
-        let defaultLeading = iconView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 28)
+        let defaultLeading = iconView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: WorkspaceTreeMetrics.depth1ContentLeading)
         let expandedLeading = iconView.leadingAnchor.constraint(equalTo: expandButton.trailingAnchor, constant: 2)
         iconLeadingDefaultConstraint = defaultLeading
         iconLeadingWithExpandConstraint = expandedLeading
@@ -2005,13 +2549,11 @@ private final class TerminalWorkRowCellView: NSView, PhasmThemeRefreshable {
         subtitleTrailingConstraint = subTrailing
         titleTrailingToBadgeConstraint = titleTrailing
 
-        let guideBottom = treeGuide.bottomAnchor.constraint(equalTo: bottomAnchor)
-        treeGuideBottomConstraint = guideBottom
-
         NSLayoutConstraint.activate([
-            treeGuide.leadingAnchor.constraint(equalTo: leadingAnchor, constant: WorkspaceTreeMetrics.guideLeading),
+            treeGuide.leadingAnchor.constraint(equalTo: leadingAnchor),
+            treeGuide.trailingAnchor.constraint(equalTo: trailingAnchor),
             treeGuide.topAnchor.constraint(equalTo: topAnchor),
-            guideBottom,
+            treeGuide.bottomAnchor.constraint(equalTo: bottomAnchor),
 
             expandLeading,
             expandButton.centerYAnchor.constraint(equalTo: iconView.centerYAnchor),
@@ -2033,18 +2575,13 @@ private final class TerminalWorkRowCellView: NSView, PhasmThemeRefreshable {
             statusBadgeLabel.trailingAnchor.constraint(equalTo: statusDot.leadingAnchor, constant: -5),
             statusBadgeLabel.centerYAnchor.constraint(equalTo: iconView.centerYAnchor),
 
-            statusDot.trailingAnchor.constraint(equalTo: closeButton.leadingAnchor, constant: -6),
+            statusDot.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14),
             statusDot.centerYAnchor.constraint(equalTo: iconView.centerYAnchor),
             statusDot.widthAnchor.constraint(equalToConstant: 6),
             statusDot.heightAnchor.constraint(equalToConstant: 6),
 
-            closeButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
-            closeButton.centerYAnchor.constraint(equalTo: iconView.centerYAnchor),
-            closeButton.widthAnchor.constraint(equalToConstant: 18),
-            closeButton.heightAnchor.constraint(equalToConstant: 18),
-
             taskLabel.leadingAnchor.constraint(equalTo: titleLabel.leadingAnchor),
-            taskLabel.trailingAnchor.constraint(equalTo: closeButton.leadingAnchor, constant: -6),
+            taskLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14),
             taskLabel.topAnchor.constraint(equalTo: iconView.bottomAnchor, constant: 4),
         ])
     }
@@ -2054,28 +2591,39 @@ private final class TerminalWorkRowCellView: NSView, PhasmThemeRefreshable {
         fatalError("init(coder:) has not been implemented")
     }
 
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        refreshTheme()
+    }
+
     func configure(
         item: TerminalWorkItem,
         showAgentStatus: Bool = false,
         isExpanded: Bool = false,
-        isLastInWorkspace: Bool = false,
+        guideState: SidebarTreeGuideState? = nil,
         isNestedUnderWorktree: Bool = false,
-        onToggleExpand: (() -> Void)? = nil,
-        onClose: @escaping () -> Void
+        isInActiveWorkspace: Bool = true,
+        onToggleExpand: (() -> Void)? = nil
     ) {
         self.onToggleExpand = onToggleExpand
-        self.onClose = onClose
-        let indentOffset = isNestedUnderWorktree ? WorkspaceTreeMetrics.worktreeNestedIndent : 0
-        expandButtonLeadingConstraint?.constant = 25 + indentOffset
-        iconLeadingDefaultConstraint?.constant = 28 + indentOffset
-        treeGuideBottomConstraint?.constant = isLastInWorkspace ? -WorkspaceTreeMetrics.lastGuideBottomInset : 0
-        treeGuide.refreshTheme()
-        iconView.image = PhasmIcons.terminalIcon(for: item.session, size: 13)
-
-        let location = WorkspaceSidebarBuilder.terminalLocationDetail(for: item)
+        self.isInActiveWorkspaceBlock = isInActiveWorkspace
+        let contentLeading = isNestedUnderWorktree
+            ? WorkspaceTreeMetrics.depth2ContentLeading
+            : WorkspaceTreeMetrics.depth1ContentLeading
+        expandButtonLeadingConstraint?.constant = contentLeading - 3
+        iconLeadingDefaultConstraint?.constant = contentLeading
 
         let agentState = item.session.agentState
         let useAgentChrome = agentState.shouldShowStatusChrome(agentControlEnabled: showAgentStatus)
+        let hasTwoLineSubtitle = useAgentChrome && !(agentState.displaySubtitle?.isEmpty ?? true)
+        treeGuide.configure(
+            guideState: guideState,
+            branchEndX: contentLeading - 3,
+            fixedBranchY: hasTwoLineSubtitle ? 15 : nil
+        )
+        iconView.image = PhasmIcons.terminalIcon(for: item.session, size: 13)
+
+        let location = WorkspaceSidebarBuilder.terminalLocationDetail(for: item)
 
         if useAgentChrome {
             let hasSubagents = !agentState.subagents.isEmpty
@@ -2155,7 +2703,7 @@ private final class TerminalWorkRowCellView: NSView, PhasmThemeRefreshable {
         iconView.contentTintColor = PhasmColors.textSecondary
         subtitleLabel.textColor = PhasmColors.textSecondary
         expandButton.normalTintColor = PhasmColors.textTertiary
-        closeButton.normalTintColor = PhasmColors.textTertiary
+        refreshTheme()
     }
 
     func refreshTheme() {
@@ -2164,11 +2712,14 @@ private final class TerminalWorkRowCellView: NSView, PhasmThemeRefreshable {
         titleLabel.textColor = lastTitleUsesStatusColor ? (lastStatusColor ?? PhasmColors.textPrimary) : PhasmColors.textPrimary
         subtitleLabel.textColor = PhasmColors.textSecondary
         taskLabel.textColor = PhasmColors.textSecondary
+        if let lastStatusColor {
+            statusBadgeLabel.textColor = lastStatusColor
+        }
         if let lastDotColor {
             statusDot.layer?.backgroundColor = lastDotColor.resolvedCGColor(in: self)
         }
         expandButton.normalTintColor = PhasmColors.textTertiary
-        closeButton.normalTintColor = PhasmColors.textTertiary
+        alphaValue = isInActiveWorkspaceBlock ? 1.0 : 0.72
     }
 
     private func applyCompactOneLineLayout(title: String, location: String?) {
@@ -2216,20 +2767,16 @@ private final class TerminalWorkRowCellView: NSView, PhasmThemeRefreshable {
     @objc private func expandTapped() {
         onToggleExpand?()
     }
-
-    @objc private func closeTapped() {
-        onClose?()
-    }
 }
 
 @MainActor
 private final class TerminalSubagentRowCellView: NSView, PhasmThemeRefreshable {
-    private let treeGuide = PhasmHairlineView(orientation: .vertical)
+    private let treeGuide = SidebarTreeConnectorView()
     private let statusDot = NSView()
     private let nameLabel = NSTextField(labelWithString: "")
-    private var treeGuideBottomConstraint: NSLayoutConstraint?
     private var statusDotLeadingConstraint: NSLayoutConstraint?
     private var lastSubagent: AgentSubagentState?
+    private var isInActiveWorkspaceBlock = true
 
     init(identifier: NSUserInterfaceItemIdentifier) {
         super.init(frame: .zero)
@@ -2250,16 +2797,14 @@ private final class TerminalSubagentRowCellView: NSView, PhasmThemeRefreshable {
         addSubview(statusDot)
         addSubview(nameLabel)
 
-        let guideBottom = treeGuide.bottomAnchor.constraint(equalTo: bottomAnchor)
-        treeGuideBottomConstraint = guideBottom
-
-        let dotLeading = statusDot.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 46)
+        let dotLeading = statusDot.leadingAnchor.constraint(equalTo: leadingAnchor, constant: WorkspaceTreeMetrics.depth2ContentLeading)
         statusDotLeadingConstraint = dotLeading
 
         NSLayoutConstraint.activate([
-            treeGuide.leadingAnchor.constraint(equalTo: leadingAnchor, constant: WorkspaceTreeMetrics.guideLeading),
+            treeGuide.leadingAnchor.constraint(equalTo: leadingAnchor),
+            treeGuide.trailingAnchor.constraint(equalTo: trailingAnchor),
             treeGuide.topAnchor.constraint(equalTo: topAnchor),
-            guideBottom,
+            treeGuide.bottomAnchor.constraint(equalTo: bottomAnchor),
 
             dotLeading,
             statusDot.centerYAnchor.constraint(equalTo: centerYAnchor),
@@ -2277,21 +2822,34 @@ private final class TerminalSubagentRowCellView: NSView, PhasmThemeRefreshable {
         fatalError("init(coder:) has not been implemented")
     }
 
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        refreshTheme()
+    }
+
     func configure(
         subagent: AgentSubagentState,
-        isLastInWorkspace: Bool = false,
-        isNestedUnderWorktree: Bool = false
+        guideState: SidebarTreeGuideState? = nil,
+        isNestedUnderWorktree: Bool = false,
+        isInActiveWorkspace: Bool = true
     ) {
         lastSubagent = subagent
-        let indentOffset = isNestedUnderWorktree ? WorkspaceTreeMetrics.worktreeNestedIndent : 0
-        statusDotLeadingConstraint?.constant = 46 + indentOffset
-        treeGuideBottomConstraint?.constant = isLastInWorkspace ? -WorkspaceTreeMetrics.lastGuideBottomInset : 0
+        isInActiveWorkspaceBlock = isInActiveWorkspace
+        let dotLeading = isNestedUnderWorktree
+            ? WorkspaceTreeMetrics.depth3ContentLeading
+            : WorkspaceTreeMetrics.depth2ContentLeading
+        statusDotLeadingConstraint?.constant = dotLeading
+        treeGuide.configure(
+            guideState: guideState,
+            branchEndX: dotLeading - 3
+        )
         nameLabel.stringValue = subagent.name
         refreshTheme()
     }
 
     func refreshTheme() {
         treeGuide.refreshTheme()
+        alphaValue = isInActiveWorkspaceBlock ? 1.0 : 0.72
         guard let subagent = lastSubagent else { return }
         switch subagent.status {
         case .working:

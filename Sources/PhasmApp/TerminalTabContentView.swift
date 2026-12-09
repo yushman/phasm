@@ -863,10 +863,10 @@ private final class TerminalPaneContainerView: NSView {
 
         addSubview(terminalView)
         NSLayoutConstraint.activate([
-            terminalView.topAnchor.constraint(equalTo: topAnchor, constant: 1),
-            terminalView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 1),
-            terminalView.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -1),
-            terminalView.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -1),
+            terminalView.topAnchor.constraint(equalTo: topAnchor, constant: 4),
+            terminalView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4),
+            terminalView.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
+            terminalView.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -4),
         ])
     }
 

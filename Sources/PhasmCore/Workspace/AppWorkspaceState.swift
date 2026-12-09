@@ -13,6 +13,27 @@ public enum GitPanelTab: String, Sendable, Equatable, Codable, CaseIterable {
     case history
 }
 
+public enum MainTabCategory: Int, CaseIterable, Comparable, Sendable, Equatable {
+    case files = 0
+    case agents = 1
+    case terminals = 2
+    case codeEditors = 3
+    case diffs = 4
+
+    public static func < (lhs: MainTabCategory, rhs: MainTabCategory) -> Bool {
+        lhs.rawValue < rhs.rawValue
+    }
+}
+
+public extension TerminalSession {
+    func isAgentSession(showAgentStatus: Bool) -> Bool {
+        initialCommand != nil
+            || agentState.shouldShowStatusChrome(agentControlEnabled: showAgentStatus)
+            || externalSessionID != nil
+            || detectedAgentKind != nil
+    }
+}
+
 public enum MainTabKind: Sendable, Equatable {
     case file(line: Int? = nil, column: Int? = nil)
     case diff(staged: Bool)
@@ -93,6 +114,19 @@ public struct MainTabItem: Identifiable, Sendable, Equatable {
             return false
         }
     }
+
+    public func category(showAgentStatus: Bool) -> MainTabCategory {
+        switch kind {
+        case .projectTree:
+            return .files
+        case .terminal(let session):
+            return session.isAgentSession(showAgentStatus: showAgentStatus) ? .agents : .terminals
+        case .file:
+            return .codeEditors
+        case .diff, .compareFiles, .commitDiff, .turnDiff, .pushPreview:
+            return .diffs
+        }
+    }
 }
 
 public struct MainTabGroup: Identifiable, Sendable, Equatable {
@@ -166,6 +200,53 @@ public struct MainTabGroup: Identifiable, Sendable, Equatable {
         }
     }
 
+    public func isSortedByCategory(showAgentStatus: Bool) -> Bool {
+        guard tabs.count > 1 else { return true }
+        var previousCategory = tabs[0].category(showAgentStatus: showAgentStatus)
+        for index in 1..<tabs.count {
+            let currentCategory = tabs[index].category(showAgentStatus: showAgentStatus)
+            if currentCategory < previousCategory {
+                return false
+            }
+            previousCategory = currentCategory
+        }
+        return true
+    }
+
+    public mutating func sortTabs(showAgentStatus: Bool) {
+        tabs = tabs
+            .enumerated()
+            .sorted { lhs, rhs in
+                let lhsCategory = lhs.element.category(showAgentStatus: showAgentStatus)
+                let rhsCategory = rhs.element.category(showAgentStatus: showAgentStatus)
+                if lhsCategory != rhsCategory {
+                    return lhsCategory < rhsCategory
+                }
+                return lhs.offset < rhs.offset
+            }
+            .map(\.element)
+    }
+
+    public func categoryBounds(for category: MainTabCategory, showAgentStatus: Bool) -> ClosedRange<Int>? {
+        var firstIndex: Int?
+        var lastIndex: Int?
+        for (index, tab) in tabs.enumerated() where tab.category(showAgentStatus: showAgentStatus) == category {
+            if firstIndex == nil {
+                firstIndex = index
+            }
+            lastIndex = index
+        }
+        guard let firstIndex, let lastIndex else { return nil }
+        return firstIndex...lastIndex
+    }
+
+    public func groupedInsertionIndex(for category: MainTabCategory, showAgentStatus: Bool) -> Int {
+        if let lastMatch = tabs.lastIndex(where: { $0.category(showAgentStatus: showAgentStatus) <= category }) {
+            return lastMatch + 1
+        }
+        return 0
+    }
+
     private func isAutoEvictable(_ tab: MainTabItem) -> Bool {
         guard tab.id != activeTabID, !tab.isDirty, !tab.isPinned else {
             return false
@@ -210,13 +291,45 @@ public indirect enum MainPaneNode: Sendable, Equatable {
         }
     }
 
+    public func isSortedByCategory(showAgentStatus: Bool) -> Bool {
+        switch self {
+        case .tabs(let group):
+            return group.isSortedByCategory(showAgentStatus: showAgentStatus)
+        case .split(_, _, let first, let second):
+            return first.isSortedByCategory(showAgentStatus: showAgentStatus)
+                && second.isSortedByCategory(showAgentStatus: showAgentStatus)
+        }
+    }
+
+    public mutating func sortTabs(showAgentStatus: Bool) {
+        switch self {
+        case .tabs(var group):
+            group.sortTabs(showAgentStatus: showAgentStatus)
+            self = .tabs(group)
+        case .split(let axis, let ratio, var first, var second):
+            first.sortTabs(showAgentStatus: showAgentStatus)
+            second.sortTabs(showAgentStatus: showAgentStatus)
+            self = .split(axis: axis, ratio: ratio, first: first, second: second)
+        }
+    }
+
     @discardableResult
-    public mutating func openTab(_ tab: MainTabItem, in groupID: UUID, tabLimit: Int = 0) -> Bool {
+    public mutating func openTab(
+        _ tab: MainTabItem,
+        in groupID: UUID,
+        tabLimit: Int = 0,
+        groupTabs: Bool = false,
+        showAgentStatus: Bool = false
+    ) -> Bool {
         switch self {
         case .tabs(var group):
             guard group.id == groupID else { return false }
             if let existingIndex = group.tabs.firstIndex(where: { $0.id == tab.id }) {
                 group.tabs[existingIndex] = tab
+            } else if groupTabs {
+                let category = tab.category(showAgentStatus: showAgentStatus)
+                let insertIdx = group.groupedInsertionIndex(for: category, showAgentStatus: showAgentStatus)
+                group.tabs.insert(tab, at: insertIdx)
             } else {
                 group.tabs.append(tab)
             }
@@ -226,11 +339,11 @@ public indirect enum MainPaneNode: Sendable, Equatable {
             self = .tabs(group)
             return true
         case .split(let axis, let ratio, var first, var second):
-            if first.openTab(tab, in: groupID, tabLimit: tabLimit) {
+            if first.openTab(tab, in: groupID, tabLimit: tabLimit, groupTabs: groupTabs, showAgentStatus: showAgentStatus) {
                 self = .split(axis: axis, ratio: ratio, first: first, second: second)
                 return true
             }
-            if second.openTab(tab, in: groupID, tabLimit: tabLimit) {
+            if second.openTab(tab, in: groupID, tabLimit: tabLimit, groupTabs: groupTabs, showAgentStatus: showAgentStatus) {
                 self = .split(axis: axis, ratio: ratio, first: first, second: second)
                 return true
             }
@@ -269,10 +382,18 @@ public indirect enum MainPaneNode: Sendable, Equatable {
         from sourceGroupID: UUID,
         to targetGroupID: UUID,
         at targetIndex: Int?,
-        tabLimit: Int = 0
+        tabLimit: Int = 0,
+        groupTabs: Bool = false,
+        showAgentStatus: Bool = false
     ) -> Bool {
         if sourceGroupID == targetGroupID {
-            return reorderTab(id: tabID, in: sourceGroupID, to: targetIndex)
+            return reorderTab(
+                id: tabID,
+                in: sourceGroupID,
+                to: targetIndex,
+                groupTabs: groupTabs,
+                showAgentStatus: showAgentStatus
+            )
         }
 
         guard let sourceGroup = group(for: sourceGroupID),
@@ -286,7 +407,14 @@ public indirect enum MainPaneNode: Sendable, Equatable {
         guard removed.didClose, var nextNode = removed.node else {
             return false
         }
-        guard nextNode.insertTab(tab, in: targetGroupID, at: targetIndex, tabLimit: tabLimit) else {
+        guard nextNode.insertTab(
+            tab,
+            in: targetGroupID,
+            at: targetIndex,
+            tabLimit: tabLimit,
+            groupTabs: groupTabs,
+            showAgentStatus: showAgentStatus
+        ) else {
             self = original
             return false
         }
@@ -294,14 +422,32 @@ public indirect enum MainPaneNode: Sendable, Equatable {
         return true
     }
 
-    private mutating func reorderTab(id tabID: UUID, in groupID: UUID, to targetIndex: Int?) -> Bool {
+    private mutating func reorderTab(
+        id tabID: UUID,
+        in groupID: UUID,
+        to targetIndex: Int?,
+        groupTabs: Bool = false,
+        showAgentStatus: Bool = false
+    ) -> Bool {
         switch self {
         case .tabs(var group):
             guard group.id == groupID,
                   let oldIndex = group.tabs.firstIndex(where: { $0.id == tabID }) else {
                 return false
             }
-            let clampedRawTarget = targetIndex.map { min(max($0, 0), group.tabs.count) } ?? group.tabs.count
+            let clampedRawTarget: Int
+            if groupTabs {
+                let category = group.tabs[oldIndex].category(showAgentStatus: showAgentStatus)
+                if let bounds = group.categoryBounds(for: category, showAgentStatus: showAgentStatus) {
+                    let minSlot = bounds.lowerBound
+                    let maxSlot = bounds.upperBound + 1
+                    clampedRawTarget = targetIndex.map { min(max($0, minSlot), maxSlot) } ?? maxSlot
+                } else {
+                    clampedRawTarget = targetIndex.map { min(max($0, 0), group.tabs.count) } ?? group.tabs.count
+                }
+            } else {
+                clampedRawTarget = targetIndex.map { min(max($0, 0), group.tabs.count) } ?? group.tabs.count
+            }
             let tab = group.tabs.remove(at: oldIndex)
             let adjustedTarget = clampedRawTarget > oldIndex ? clampedRawTarget - 1 : clampedRawTarget
             let finalIndex = min(max(adjustedTarget, 0), group.tabs.count)
@@ -311,11 +457,11 @@ public indirect enum MainPaneNode: Sendable, Equatable {
             self = .tabs(group)
             return true
         case .split(let axis, let ratio, var first, var second):
-            if first.reorderTab(id: tabID, in: groupID, to: targetIndex) {
+            if first.reorderTab(id: tabID, in: groupID, to: targetIndex, groupTabs: groupTabs, showAgentStatus: showAgentStatus) {
                 self = .split(axis: axis, ratio: ratio, first: first, second: second)
                 return true
             }
-            if second.reorderTab(id: tabID, in: groupID, to: targetIndex) {
+            if second.reorderTab(id: tabID, in: groupID, to: targetIndex, groupTabs: groupTabs, showAgentStatus: showAgentStatus) {
                 self = .split(axis: axis, ratio: ratio, first: first, second: second)
                 return true
             }
@@ -327,13 +473,27 @@ public indirect enum MainPaneNode: Sendable, Equatable {
         _ tab: MainTabItem,
         in groupID: UUID,
         at targetIndex: Int?,
-        tabLimit: Int
+        tabLimit: Int,
+        groupTabs: Bool = false,
+        showAgentStatus: Bool = false
     ) -> Bool {
         switch self {
         case .tabs(var group):
             guard group.id == groupID else { return false }
             group.tabs.removeAll { $0.id == tab.id }
-            let insertIdx = targetIndex.map { min(max($0, 0), group.tabs.count) } ?? group.tabs.count
+            let insertIdx: Int
+            if groupTabs {
+                let category = tab.category(showAgentStatus: showAgentStatus)
+                if let bounds = group.categoryBounds(for: category, showAgentStatus: showAgentStatus) {
+                    let minSlot = bounds.lowerBound
+                    let maxSlot = bounds.upperBound + 1
+                    insertIdx = targetIndex.map { min(max($0, minSlot), maxSlot) } ?? maxSlot
+                } else {
+                    insertIdx = group.groupedInsertionIndex(for: category, showAgentStatus: showAgentStatus)
+                }
+            } else {
+                insertIdx = targetIndex.map { min(max($0, 0), group.tabs.count) } ?? group.tabs.count
+            }
             group.tabs.insert(tab, at: insertIdx)
             group.activeTabID = tab.id
             group.touchTab(tab.id)
@@ -341,11 +501,11 @@ public indirect enum MainPaneNode: Sendable, Equatable {
             self = .tabs(group)
             return true
         case .split(let axis, let ratio, var first, var second):
-            if first.insertTab(tab, in: groupID, at: targetIndex, tabLimit: tabLimit) {
+            if first.insertTab(tab, in: groupID, at: targetIndex, tabLimit: tabLimit, groupTabs: groupTabs, showAgentStatus: showAgentStatus) {
                 self = .split(axis: axis, ratio: ratio, first: first, second: second)
                 return true
             }
-            if second.insertTab(tab, in: groupID, at: targetIndex, tabLimit: tabLimit) {
+            if second.insertTab(tab, in: groupID, at: targetIndex, tabLimit: tabLimit, groupTabs: groupTabs, showAgentStatus: showAgentStatus) {
                 self = .split(axis: axis, ratio: ratio, first: first, second: second)
                 return true
             }
@@ -545,6 +705,8 @@ public struct WorkspaceContext: Identifiable, Sendable {
     public var reviewComments: [InlineReviewComment]
     public var lastFocusedTerminalTabID: UUID?
     public var tabLimit: Int
+    public var groupTabs: Bool
+    public var showAgentStatus: Bool
     private var resolvedPathCache: [URL: String]
 
     public init(
@@ -558,7 +720,9 @@ public struct WorkspaceContext: Identifiable, Sendable {
         agentTracker: AgentChangeTracker = AgentChangeTracker(),
         reviewComments: [InlineReviewComment] = [],
         lastFocusedTerminalTabID: UUID? = nil,
-        tabLimit: Int = 10
+        tabLimit: Int = 10,
+        groupTabs: Bool = false,
+        showAgentStatus: Bool = false
     ) {
         let normalizedRoot = rootURL.standardizedFileURL
         self.id = id
@@ -596,6 +760,16 @@ public struct WorkspaceContext: Identifiable, Sendable {
         self.reviewComments = reviewComments
         self.lastFocusedTerminalTabID = lastFocusedTerminalTabID
         self.tabLimit = max(0, tabLimit)
+        self.groupTabs = groupTabs
+        self.showAgentStatus = showAgentStatus
+    }
+
+    public func isSortedByCategory(showAgentStatus: Bool? = nil) -> Bool {
+        mainPaneRoot.isSortedByCategory(showAgentStatus: showAgentStatus ?? self.showAgentStatus)
+    }
+
+    public mutating func sortTabs(showAgentStatus: Bool? = nil) {
+        mainPaneRoot.sortTabs(showAgentStatus: showAgentStatus ?? self.showAgentStatus)
     }
 
     @discardableResult
@@ -632,7 +806,13 @@ public struct WorkspaceContext: Identifiable, Sendable {
             fileURL: normalized,
             kind: .file(line: line, column: column)
         )
-        mainPaneRoot.openTab(tab, in: targetGroupID, tabLimit: tabLimit)
+        mainPaneRoot.openTab(
+            tab,
+            in: targetGroupID,
+            tabLimit: tabLimit,
+            groupTabs: groupTabs,
+            showAgentStatus: showAgentStatus
+        )
         return tab
     }
 
@@ -668,7 +848,13 @@ public struct WorkspaceContext: Identifiable, Sendable {
             fileURL: normalized,
             kind: .diff(staged: staged)
         )
-        mainPaneRoot.openTab(tab, in: targetGroupID, tabLimit: tabLimit)
+        mainPaneRoot.openTab(
+            tab,
+            in: targetGroupID,
+            tabLimit: tabLimit,
+            groupTabs: groupTabs,
+            showAgentStatus: showAgentStatus
+        )
         return tab
     }
 
@@ -703,7 +889,13 @@ public struct WorkspaceContext: Identifiable, Sendable {
             fileURL: normalizedRight,
             kind: .compareFiles(left: normalizedLeft, right: normalizedRight)
         )
-        mainPaneRoot.openTab(tab, in: targetGroupID, tabLimit: tabLimit)
+        mainPaneRoot.openTab(
+            tab,
+            in: targetGroupID,
+            tabLimit: tabLimit,
+            groupTabs: groupTabs,
+            showAgentStatus: showAgentStatus
+        )
         return tab
     }
 
@@ -740,7 +932,13 @@ public struct WorkspaceContext: Identifiable, Sendable {
                 path: path
             )
         )
-        mainPaneRoot.openTab(tab, in: targetGroupID, tabLimit: tabLimit)
+        mainPaneRoot.openTab(
+            tab,
+            in: targetGroupID,
+            tabLimit: tabLimit,
+            groupTabs: groupTabs,
+            showAgentStatus: showAgentStatus
+        )
         return tab
     }
 
@@ -776,7 +974,13 @@ public struct WorkspaceContext: Identifiable, Sendable {
                 path: path
             )
         )
-        mainPaneRoot.openTab(tab, in: targetGroupID, tabLimit: tabLimit)
+        mainPaneRoot.openTab(
+            tab,
+            in: targetGroupID,
+            tabLimit: tabLimit,
+            groupTabs: groupTabs,
+            showAgentStatus: showAgentStatus
+        )
         return tab
     }
 
@@ -800,7 +1004,13 @@ public struct WorkspaceContext: Identifiable, Sendable {
             fileURL: rootURL,
             kind: .pushPreview
         )
-        mainPaneRoot.openTab(tab, in: targetGroupID, tabLimit: tabLimit)
+        mainPaneRoot.openTab(
+            tab,
+            in: targetGroupID,
+            tabLimit: tabLimit,
+            groupTabs: groupTabs,
+            showAgentStatus: showAgentStatus
+        )
         return tab
     }
 
@@ -839,7 +1049,13 @@ public struct WorkspaceContext: Identifiable, Sendable {
             fileURL: rootURL,
             kind: .projectTree
         )
-        mainPaneRoot.openTab(tab, in: targetGroupID, tabLimit: tabLimit)
+        mainPaneRoot.openTab(
+            tab,
+            in: targetGroupID,
+            tabLimit: tabLimit,
+            groupTabs: groupTabs,
+            showAgentStatus: showAgentStatus
+        )
         return tab
     }
 
@@ -868,7 +1084,13 @@ public struct WorkspaceContext: Identifiable, Sendable {
             fileURL: session.workingDirectory,
             kind: .terminal(session)
         )
-        mainPaneRoot.openTab(tab, in: targetGroupID, tabLimit: tabLimit)
+        mainPaneRoot.openTab(
+            tab,
+            in: targetGroupID,
+            tabLimit: tabLimit,
+            groupTabs: groupTabs,
+            showAgentStatus: showAgentStatus
+        )
         lastFocusedTerminalTabID = tab.id
         return tab
     }
@@ -1058,7 +1280,13 @@ public struct WorkspaceContext: Identifiable, Sendable {
     public mutating func openTab(_ tab: MainTabItem, inGroup groupID: UUID? = nil) {
         let targetGroupID = resolvedGroupID(groupID)
         activeGroupID = targetGroupID
-        mainPaneRoot.openTab(tab, in: targetGroupID, tabLimit: tabLimit)
+        mainPaneRoot.openTab(
+            tab,
+            in: targetGroupID,
+            tabLimit: tabLimit,
+            groupTabs: groupTabs,
+            showAgentStatus: showAgentStatus
+        )
         if case .terminal = tab.kind {
             lastFocusedTerminalTabID = tab.id
         }
@@ -1069,14 +1297,18 @@ public struct WorkspaceContext: Identifiable, Sendable {
         id tabID: UUID,
         from sourceGroupID: UUID,
         to targetGroupID: UUID,
-        at targetIndex: Int?
+        at targetIndex: Int?,
+        groupTabs: Bool? = nil,
+        showAgentStatus: Bool? = nil
     ) -> Bool {
         let moved = mainPaneRoot.moveTab(
             id: tabID,
             from: sourceGroupID,
             to: targetGroupID,
             at: targetIndex,
-            tabLimit: tabLimit
+            tabLimit: tabLimit,
+            groupTabs: groupTabs ?? self.groupTabs,
+            showAgentStatus: showAgentStatus ?? self.showAgentStatus
         )
         if moved {
             if mainPaneRoot.group(for: targetGroupID) != nil {
@@ -1124,8 +1356,11 @@ public struct WorkspaceContext: Identifiable, Sendable {
         tabID: UUID,
         transform: (inout TerminalSession) -> Void
     ) -> Bool {
-        mainPaneRoot.updateTab(id: tabID) { tab in
+        let showAgentStatus = self.showAgentStatus
+        var categoryChanged = false
+        let updated = mainPaneRoot.updateTab(id: tabID) { tab in
             guard case .terminal(var session) = tab.kind else { return }
+            let previousCategory = tab.category(showAgentStatus: showAgentStatus)
             transform(&session)
             tab.kind = .terminal(session)
             tab.title = session.title
@@ -1133,7 +1368,14 @@ public struct WorkspaceContext: Identifiable, Sendable {
             if tab.fileURL != workingDir {
                 tab.fileURL = workingDir
             }
+            if tab.category(showAgentStatus: showAgentStatus) != previousCategory {
+                categoryChanged = true
+            }
         }
+        if updated && groupTabs && categoryChanged {
+            mainPaneRoot.sortTabs(showAgentStatus: showAgentStatus)
+        }
+        return updated
     }
 
     @discardableResult

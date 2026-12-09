@@ -8,6 +8,23 @@ struct MainHeaderMoreActionsState {
     let hasAttentionTerminal: Bool
     let canNavigateBack: Bool
     let canNavigateForward: Bool
+    let groupTabs: Bool
+
+    init(
+        pinImportantNotifications: Bool,
+        hasNotifications: Bool,
+        hasAttentionTerminal: Bool,
+        canNavigateBack: Bool,
+        canNavigateForward: Bool,
+        groupTabs: Bool = false
+    ) {
+        self.pinImportantNotifications = pinImportantNotifications
+        self.hasNotifications = hasNotifications
+        self.hasAttentionTerminal = hasAttentionTerminal
+        self.canNavigateBack = canNavigateBack
+        self.canNavigateForward = canNavigateForward
+        self.groupTabs = groupTabs
+    }
 }
 
 @MainActor
@@ -39,6 +56,8 @@ final class MainAreaViewController: NSViewController {
     var onJumpToNextAttentionTerminal: (() -> Void)?
     var onNavigateBack: (() -> Void)?
     var onNavigateForward: (() -> Void)?
+    var onToggleGroupTabs: (() -> Void)?
+    var onSortTabs: (() -> Void)?
 
     var onOpenFile: ((URL) -> Void)?
     var onCompareFiles: ((URL, URL) -> Void)?
@@ -276,6 +295,7 @@ final class MainAreaViewController: NSViewController {
         diffCache: [UUID: CachedDiffEntry],
         pushPreviewStates: [UUID: PushPreviewViewState] = [:],
         lastTurnSnapshot: GitTurnSnapshot? = nil,
+        groupTabs: Bool = false,
         terminalEnvProvider: ((WorkspaceContext, TerminalSession) -> [String: String])? = nil,
         fileContentProvider: (WorkspaceContext, MainTabItem) -> String?
     ) {
@@ -550,6 +570,7 @@ final class MainAreaViewController: NSViewController {
                 showMoreActions: showMoreActions,
                 agentTouchedPaths: touchedSet,
                 showAgentStatus: config.enableAgentControl,
+                groupTabs: groupTabs,
                 agents: agents,
                 otherWorkspaces: otherWorkspaces,
                 contentViewsByTabID: contentViewsByTabID
@@ -1251,8 +1272,35 @@ final class MainAreaViewController: NSViewController {
         navigateForwardItem.isEnabled = state.canNavigateForward
         menu.addItem(navigateForwardItem)
 
+        menu.addItem(.separator())
+
+        let groupTabsItem = NSMenuItem(
+            title: "Group Tabs",
+            action: #selector(moreActionsToggleGroupTabsTapped),
+            keyEquivalent: ""
+        )
+        groupTabsItem.target = self
+        groupTabsItem.state = state.groupTabs ? .on : .off
+        menu.addItem(groupTabsItem)
+
+        let sortTabsItem = NSMenuItem(
+            title: "Sort Tabs",
+            action: #selector(moreActionsSortTabsTapped),
+            keyEquivalent: ""
+        )
+        sortTabsItem.target = self
+        menu.addItem(sortTabsItem)
+
         let anchor = NSPoint(x: 0, y: anchorView.bounds.height + 4)
         menu.popUp(positioning: nil, at: anchor, in: anchorView)
+    }
+
+    @objc private func moreActionsToggleGroupTabsTapped() {
+        onToggleGroupTabs?()
+    }
+
+    @objc private func moreActionsSortTabsTapped() {
+        onSortTabs?()
     }
 
     @objc private func moreActionsToggleNotificationsTapped() {
@@ -1291,6 +1339,7 @@ private extension NSPasteboard.PasteboardType {
 private struct MainTabDragPayload: Codable {
     let tabID: UUID
     let sourceGroupID: UUID
+    let categoryRawValue: Int?
 }
 
 @MainActor
@@ -1392,8 +1441,13 @@ final class MainTabGroupViewController: NSViewController {
 
     private var hostedTabViews: [UUID: NSView] = [:]
     private var pillViewsByTabID: [UUID: MainTabPillView] = [:]
+    private var separatorViews: [NSView] = []
     private var renderedPillStates: [TabPillState] = []
+    private var renderedGroupTabs = false
+    private var renderedCategories: [MainTabCategory] = []
     private var currentTabs: [MainTabItem] = []
+    private var groupTabsEnabled = false
+    private var currentShowAgentStatus = false
     private var workspaceRootURL: URL?
     private var resolvedFilePathCache: [URL: String] = [:]
     private var agents: [AgentPreset] = PhasmConfig.defaultAgents
@@ -1496,6 +1550,7 @@ final class MainTabGroupViewController: NSViewController {
         showMoreActions: Bool,
         agentTouchedPaths: Set<String>,
         showAgentStatus: Bool,
+        groupTabs: Bool = false,
         agents: [AgentPreset],
         otherWorkspaces: [(id: UUID, name: String)],
         contentViewsByTabID: [UUID: NSView]
@@ -1503,6 +1558,8 @@ final class MainTabGroupViewController: NSViewController {
         loadViewIfNeeded()
 
         self.currentTabs = group.tabs
+        self.groupTabsEnabled = groupTabs
+        self.currentShowAgentStatus = showAgentStatus
         self.workspaceRootURL = workspaceRootURL
         self.agents = agents.isEmpty ? PhasmConfig.defaultAgents : agents
         self.otherWorkspaces = otherWorkspaces
@@ -1543,7 +1600,8 @@ final class MainTabGroupViewController: NSViewController {
             tabs: group.tabs,
             activeTabID: group.activeTabID,
             agentTouchedPaths: agentTouchedPaths,
-            showAgentStatus: showAgentStatus
+            showAgentStatus: showAgentStatus,
+            groupTabs: groupTabs
         )
 
         let validTabIDs = Set(group.tabs.map(\.id))
@@ -1620,6 +1678,16 @@ final class MainTabGroupViewController: NSViewController {
         tabsScrollView.translatesAutoresizingMaskIntoConstraints = false
         tabsScrollView.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         tabsScrollView.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        tabsScrollView.contentView.postsBoundsChangedNotifications = true
+        tabsScrollView.onScroll = { [weak self] in
+            self?.refreshTabPillHoverStates()
+        }
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(tabBarClipViewBoundsDidChange(_:)),
+            name: NSView.boundsDidChangeNotification,
+            object: tabsScrollView.contentView
+        )
 
         tabsStack.orientation = .horizontal
         tabsStack.alignment = .centerY
@@ -1765,11 +1833,13 @@ final class MainTabGroupViewController: NSViewController {
         tabs: [MainTabItem],
         activeTabID: UUID?,
         agentTouchedPaths: Set<String>,
-        showAgentStatus: Bool
+        showAgentStatus: Bool,
+        groupTabs: Bool
     ) {
         let activeTabChanged = (activeTabID != lastActiveTabID)
         lastActiveTabID = activeTabID
 
+        let desiredCategories = tabs.map { $0.category(showAgentStatus: showAgentStatus) }
         let desiredStates: [TabPillState] = tabs.map { tab in
             let isAgentBadge: Bool
             let agentStatus: AgentSessionStatus?
@@ -1796,7 +1866,7 @@ final class MainTabGroupViewController: NSViewController {
                 kindTag = .file(tab.fileURL)
             case .terminal(let session):
                 let showChrome = session.agentState.shouldShowStatusChrome(agentControlEnabled: showAgentStatus)
-                isAgentBadge = session.initialCommand != nil || showChrome || session.externalSessionID != nil
+                isAgentBadge = session.isAgentSession(showAgentStatus: showAgentStatus)
                 agentStatus = (showChrome && session.agentState.status != .idle) ? session.agentState.status : nil
                 tabToolTip = (showChrome && session.agentState.statusBadgeText != nil)
                     ? session.agentState.tabTooltip(sessionTitle: tab.title)
@@ -1846,7 +1916,10 @@ final class MainTabGroupViewController: NSViewController {
             )
         }
 
-        if desiredStates == renderedPillStates {
+        let groupingLayoutChanged = (groupTabs != renderedGroupTabs)
+            || (groupTabs && desiredCategories != renderedCategories)
+
+        if desiredStates == renderedPillStates && !groupingLayoutChanged {
             if activeTabChanged, let activeTabID {
                 scrollActiveTabToVisible(activeTabID: activeTabID)
             }
@@ -1867,13 +1940,18 @@ final class MainTabGroupViewController: NSViewController {
 
         let previousOrder = renderedPillStates.map(\.tabID)
         let desiredOrder = desiredStates.map(\.tabID)
-        let orderChanged = previousOrder != desiredOrder
+        let orderChanged = previousOrder != desiredOrder || groupingLayoutChanged
+
+        var orderedPills: [MainTabPillView] = []
+        orderedPills.reserveCapacity(tabs.count)
 
         for (index, (tab, state)) in zip(tabs, desiredStates).enumerated() {
+            let category = desiredCategories[index]
             let pill: MainTabPillView
             if let existing = pillViewsByTabID[tab.id] {
                 existing.update(
                     tab: tab,
+                    category: category,
                     isActive: state.isActive,
                     isAgent: state.isAgent,
                     agentStatus: state.agentStatus,
@@ -1884,6 +1962,7 @@ final class MainTabGroupViewController: NSViewController {
                 let created = MainTabPillView(
                     tab: tab,
                     groupID: groupID,
+                    category: category,
                     isActive: state.isActive,
                     isAgent: state.isAgent,
                     agentStatus: state.agentStatus,
@@ -1904,22 +1983,34 @@ final class MainTabGroupViewController: NSViewController {
                 pillViewsByTabID[tab.id] = created
                 pill = created
             }
+            orderedPills.append(pill)
+        }
 
-            if orderChanged || pill.superview !== tabsStack {
-                let currentArranged = tabsStack.arrangedSubviews
-                if index < currentArranged.count, currentArranged[index] === pill {
-                    continue
+        if orderChanged || orderedPills.contains(where: { $0.superview !== tabsStack }) {
+            for separator in separatorViews {
+                tabsStack.removeArrangedSubview(separator)
+                separator.removeFromSuperview()
+            }
+            separatorViews.removeAll()
+
+            for existingView in tabsStack.arrangedSubviews {
+                tabsStack.removeArrangedSubview(existingView)
+                existingView.removeFromSuperview()
+            }
+
+            for (index, pill) in orderedPills.enumerated() {
+                if groupTabs && index > 0 && desiredCategories[index] != desiredCategories[index - 1] {
+                    let separator = TabGroupSeparatorView()
+                    separatorViews.append(separator)
+                    tabsStack.addArrangedSubview(separator)
                 }
-                if pill.superview === tabsStack {
-                    tabsStack.removeArrangedSubview(pill)
-                    pill.removeFromSuperview()
-                }
-                let insertAt = min(index, tabsStack.arrangedSubviews.count)
-                tabsStack.insertArrangedSubview(pill, at: insertAt)
+                tabsStack.addArrangedSubview(pill)
             }
         }
 
         renderedPillStates = desiredStates
+        renderedGroupTabs = groupTabs
+        renderedCategories = desiredCategories
 
         let newWidth = tabsDocView.fittingSize.width
         let widthChanged = abs((tabsScrollPreferredWidthConstraint?.constant ?? 0) - newWidth) > 0.5
@@ -1971,7 +2062,20 @@ final class MainTabGroupViewController: NSViewController {
         return try? JSONDecoder().decode(MainTabDragPayload.self, from: data)
     }
 
-    private func computeInsertionIndexAndIndicatorX(for windowLocation: NSPoint) -> (index: Int, headerX: CGFloat) {
+    private func draggedCategory(for payload: MainTabDragPayload) -> MainTabCategory? {
+        if let localTab = currentTabs.first(where: { $0.id == payload.tabID }) {
+            return localTab.category(showAgentStatus: currentShowAgentStatus)
+        }
+        if let raw = payload.categoryRawValue {
+            return MainTabCategory(rawValue: raw)
+        }
+        return nil
+    }
+
+    private func computeInsertionIndexAndIndicatorX(
+        for windowLocation: NSPoint,
+        payload: MainTabDragPayload?
+    ) -> (index: Int, headerX: CGFloat) {
         let pills = tabsStack.arrangedSubviews.compactMap { $0 as? MainTabPillView }
         let stackPoint = tabsStack.convert(windowLocation, from: nil)
 
@@ -1980,6 +2084,20 @@ final class MainTabGroupViewController: NSViewController {
             if stackPoint.x < pill.frame.midX {
                 insertionIndex = index
                 break
+            }
+        }
+
+        var clampedCategoryBounds: ClosedRange<Int>?
+        if groupTabsEnabled, let payload, let category = draggedCategory(for: payload) {
+            let categories = currentTabs.map { $0.category(showAgentStatus: currentShowAgentStatus) }
+            if let first = categories.firstIndex(of: category),
+               let last = categories.lastIndex(of: category) {
+                clampedCategoryBounds = first...last
+                insertionIndex = min(max(insertionIndex, first), last + 1)
+            } else if let lastLE = categories.lastIndex(where: { $0 <= category }) {
+                insertionIndex = lastLE + 1
+            } else {
+                insertionIndex = 0
             }
         }
 
@@ -1992,6 +2110,12 @@ final class MainTabGroupViewController: NSViewController {
         } else if insertionIndex >= pills.count {
             let maxX = headerBar.convert(NSPoint(x: pills[pills.count - 1].frame.maxX, y: 0), from: tabsStack).x
             headerX = maxX + 2
+        } else if let bounds = clampedCategoryBounds, insertionIndex == bounds.lowerBound {
+            let nextMin = pills[insertionIndex].frame.minX
+            headerX = headerBar.convert(NSPoint(x: nextMin - 2, y: 0), from: tabsStack).x
+        } else if let bounds = clampedCategoryBounds, insertionIndex == bounds.upperBound + 1 {
+            let prevMax = pills[insertionIndex - 1].frame.maxX
+            headerX = headerBar.convert(NSPoint(x: prevMax + 2, y: 0), from: tabsStack).x
         } else {
             let prevMax = pills[insertionIndex - 1].frame.maxX
             let nextMin = pills[insertionIndex].frame.minX
@@ -2005,14 +2129,14 @@ final class MainTabGroupViewController: NSViewController {
     }
 
     private func handleTabDragUpdated(_ info: NSDraggingInfo) -> NSDragOperation {
-        guard dragPayload(from: info) != nil else {
+        guard let payload = dragPayload(from: info) else {
             hideDropIndicator()
             return []
         }
 
         autoScrollTabsIfNeeded(windowLocation: info.draggingLocation)
 
-        let (_, headerX) = computeInsertionIndexAndIndicatorX(for: info.draggingLocation)
+        let (_, headerX) = computeInsertionIndexAndIndicatorX(for: info.draggingLocation, payload: payload)
         let indicatorHeight = PhasmDesign.tabPillHeight
         let y = (headerBar.bounds.height - indicatorHeight) * 0.5
         dropIndicatorView.frame = NSRect(x: headerX - 1, y: y, width: 2, height: indicatorHeight)
@@ -2048,7 +2172,7 @@ final class MainTabGroupViewController: NSViewController {
     private func handleTabDragPerform(_ info: NSDraggingInfo) -> Bool {
         hideDropIndicator()
         guard let payload = dragPayload(from: info) else { return false }
-        let (insertionIndex, _) = computeInsertionIndexAndIndicatorX(for: info.draggingLocation)
+        let (insertionIndex, _) = computeInsertionIndexAndIndicatorX(for: info.draggingLocation, payload: payload)
         onMoveTab?(payload.tabID, payload.sourceGroupID, groupID, insertionIndex)
         return true
     }
@@ -2327,6 +2451,17 @@ final class MainTabGroupViewController: NSViewController {
         guard let tabID = sender.representedObject as? UUID else { return }
         onSplitAndMoveTab?(groupID, tabID, .horizontal)
     }
+
+    @objc private func tabBarClipViewBoundsDidChange(_ notification: Notification) {
+        refreshTabPillHoverStates()
+    }
+
+    private func refreshTabPillHoverStates() {
+        let windowMouseLocation = view.window?.mouseLocationOutsideOfEventStream
+        for pill in pillViewsByTabID.values {
+            pill.refreshHover(windowMouseLocation: windowMouseLocation)
+        }
+    }
 }
 
 @MainActor
@@ -2360,6 +2495,8 @@ private final class TabHeaderDropView: PhasmTitlebarDragView {
 
 @MainActor
 private final class TabBarScrollView: NSScrollView {
+    var onScroll: (() -> Void)?
+
     override var mouseDownCanMoveWindow: Bool { false }
 
     private var isOverflowingHorizontally: Bool {
@@ -2412,6 +2549,7 @@ private final class TabBarScrollView: NSScrollView {
         let nextX = min(max(0, currentX - rawDelta * scale), maxX)
         contentView.scroll(to: NSPoint(x: nextX, y: contentView.bounds.origin.y))
         reflectScrolledClipView(contentView)
+        onScroll?()
     }
 }
 
@@ -2437,10 +2575,51 @@ private final class NonHitTestableLabel: NSTextField {
 }
 
 @MainActor
+private final class TabGroupSeparatorView: NSView, PhasmThemeRefreshable {
+    private let line = NSView()
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        translatesAutoresizingMaskIntoConstraints = false
+        setContentHuggingPriority(.required, for: .horizontal)
+        setContentCompressionResistancePriority(.required, for: .horizontal)
+
+        line.wantsLayer = true
+        line.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(line)
+
+        NSLayoutConstraint.activate([
+            widthAnchor.constraint(equalToConstant: 7),
+            heightAnchor.constraint(equalToConstant: PhasmDesign.tabPillHeight),
+            line.centerXAnchor.constraint(equalTo: centerXAnchor),
+            line.centerYAnchor.constraint(equalTo: centerYAnchor),
+            line.widthAnchor.constraint(equalToConstant: 1),
+            line.heightAnchor.constraint(equalToConstant: 14),
+        ])
+        refreshTheme()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        refreshTheme()
+    }
+
+    func refreshTheme() {
+        line.layer?.backgroundColor = PhasmColors.panelBorder.resolvedCGColor(in: self)
+    }
+}
+
+@MainActor
 private final class MainTabPillView: NSControl, NSDraggingSource, PhasmThemeRefreshable {
     let tabID: UUID
     private let groupID: UUID
     private var tab: MainTabItem
+    private var tabCategory: MainTabCategory
     private var isActive: Bool
     private var isAgent: Bool
     private var agentStatus: AgentSessionStatus?
@@ -2481,6 +2660,7 @@ private final class MainTabPillView: NSControl, NSDraggingSource, PhasmThemeRefr
     init(
         tab: MainTabItem,
         groupID: UUID,
+        category: MainTabCategory,
         isActive: Bool,
         isAgent: Bool,
         agentStatus: AgentSessionStatus? = nil,
@@ -2492,6 +2672,7 @@ private final class MainTabPillView: NSControl, NSDraggingSource, PhasmThemeRefr
         self.tabID = tab.id
         self.groupID = groupID
         self.tab = tab
+        self.tabCategory = category
         self.isActive = isActive
         self.isAgent = isAgent
         self.agentStatus = agentStatus
@@ -2508,8 +2689,9 @@ private final class MainTabPillView: NSControl, NSDraggingSource, PhasmThemeRefr
         kindIcon.imageScaling = .scaleProportionallyDown
         kindIcon.translatesAutoresizingMaskIntoConstraints = false
 
-        titleLabel.lineBreakMode = .byTruncatingMiddle
+        titleLabel.lineBreakMode = .byTruncatingTail
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
+        titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
         statusDot.wantsLayer = true
         statusDot.layer?.cornerRadius = 3
@@ -2520,6 +2702,8 @@ private final class MainTabPillView: NSControl, NSDraggingSource, PhasmThemeRefr
         agentBadge.wantsLayer = true
         agentBadge.layer?.cornerRadius = 4
         agentBadge.translatesAutoresizingMaskIntoConstraints = false
+        agentBadge.setContentHuggingPriority(.required, for: .horizontal)
+        agentBadge.setContentCompressionResistancePriority(.required, for: .horizontal)
 
         closeButton.target = self
         closeButton.action = #selector(closeTapped)
@@ -2551,6 +2735,7 @@ private final class MainTabPillView: NSControl, NSDraggingSource, PhasmThemeRefr
 
         NSLayoutConstraint.activate([
             heightAnchor.constraint(equalToConstant: PhasmDesign.tabPillHeight),
+            widthAnchor.constraint(lessThanOrEqualToConstant: 180),
             kindIcon.leadingAnchor.constraint(equalTo: leadingAnchor, constant: PhasmSpacing.s),
             kindIcon.centerYAnchor.constraint(equalTo: centerYAnchor),
             kindIcon.widthAnchor.constraint(equalToConstant: 13),
@@ -2573,12 +2758,14 @@ private final class MainTabPillView: NSControl, NSDraggingSource, PhasmThemeRefr
 
     func update(
         tab: MainTabItem,
+        category: MainTabCategory,
         isActive: Bool,
         isAgent: Bool,
         agentStatus: AgentSessionStatus? = nil,
         statusToolTip: String? = nil
     ) {
         self.tab = tab
+        self.tabCategory = category
         self.isActive = isActive
         self.isAgent = isAgent
         self.agentStatus = agentStatus
@@ -2616,7 +2803,7 @@ private final class MainTabPillView: NSControl, NSDraggingSource, PhasmThemeRefr
         closeLeadingToDotConstraint?.isActive = !isAgent && hasDot
         closeLeadingToTitleConstraint?.isActive = !isAgent && !hasDot
 
-        toolTip = statusToolTip
+        toolTip = statusToolTip ?? tab.fileURL?.path ?? tab.title
 
         closeButton.normalTintColor = PhasmColors.textTertiary
         closeButton.hoverBackgroundColor = PhasmColors.pillHover
@@ -2651,6 +2838,21 @@ private final class MainTabPillView: NSControl, NSDraggingSource, PhasmThemeRefr
         )
         addTrackingArea(area)
         hoverTrackingArea = area
+        refreshHover(windowMouseLocation: window?.mouseLocationOutsideOfEventStream)
+    }
+
+    func refreshHover(windowMouseLocation: NSPoint?) {
+        let inside: Bool
+        if let windowMouseLocation {
+            let local = convert(windowMouseLocation, from: nil)
+            inside = bounds.contains(local) && visibleRect.contains(local)
+        } else {
+            inside = false
+        }
+        if isHovered != inside {
+            isHovered = inside
+            applyBackground()
+        }
     }
 
     override func mouseEntered(with event: NSEvent) {
@@ -2678,7 +2880,11 @@ private final class MainTabPillView: NSControl, NSDraggingSource, PhasmThemeRefr
         guard hypot(current.x - start.x, current.y - start.y) > 4 else { return }
 
         didStartDrag = true
-        let payload = MainTabDragPayload(tabID: tab.id, sourceGroupID: groupID)
+        let payload = MainTabDragPayload(
+            tabID: tab.id,
+            sourceGroupID: groupID,
+            categoryRawValue: tabCategory.rawValue
+        )
         guard let data = try? JSONEncoder().encode(payload) else { return }
 
         let pasteboardItem = NSPasteboardItem()

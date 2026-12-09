@@ -60,7 +60,7 @@ Use the unified Git sidebar (`⌘9`) — switched from the left rail between **B
 
 ### Everything in Tabs
 
-Code editors, Git diffs, Ghostty terminals, and AI agents live in one unified tab bar — no separate bottom terminal drawer. Split panes right (`⌘\`) or down (`⌘⇧\`), drag tabs across panes, use the right-click tab menu (close others/unmodified, copy path, reveal in Finder, open in another workspace, or move into a split), and rely on automatic LRU cleanup to keep old unmodified tabs out of the way.
+Code editors, Git diffs, Ghostty terminals, and AI agents live in one unified tab bar — no separate bottom terminal drawer. Split panes right (`⌘\`) or down (`⌘⇧\`), drag tabs across panes, organize tabs by category (**Files**, **Agents**, **Terminals**, **CodeEditors**, **Diffs**) with **Group Tabs** and **Sort Tabs** in the header `⋮` menu, use the right-click tab menu (close others/unmodified, copy path, reveal in Finder, open in another workspace, or move into a split), and rely on automatic LRU cleanup to keep old unmodified tabs out of the way.
 
 <p align="center">
   <img src="Sources/PhasmApp/Resources/Onboarding/unified-tabs.png" alt="Unified Tab Space">
@@ -68,7 +68,7 @@ Code editors, Git diffs, Ghostty terminals, and AI agents live in one unified ta
 
 ### Multiple Workspaces in One Window
 
-Keep multiple repositories open side by side in a single window with isolated file trees, Git status, and `.phasm.toml` overrides while supervising running terminals and agent tasks nested directly under each project in the **Workspaces** sidebar. Linked Git worktrees (including agent-created worktrees) are auto-discovered via `git worktree list`, shown nested with dirty and ahead/behind counts, opened lazily on click, and managed from right-click menus (**New Worktree…**, **Merge into `<branch>` & Remove**, **Remove Worktree**, and **Prune Stale Worktrees**).
+Keep multiple repositories open side by side in a single window with isolated file trees, Git status, and `.phasm.toml` overrides while supervising running terminals and agent tasks nested under classic tree connectors in the **Workspaces** sidebar. Collapse/expand workspaces by clicking their folder icon, filter non-agent shells or expand/collapse all from the Workspaces `•••` menu (**Show Non-Agent Terminals**), and manage workspaces or terminals via right-click context menus. Linked Git worktrees (including agent-created worktrees) are auto-discovered via `git worktree list`, shown nested with dirty and ahead/behind counts, opened lazily on click, and managed from right-click menus (**New Worktree…**, **Merge into `<branch>` & Remove**, **Remove Worktree**, and **Prune Stale Worktrees**).
 
 <p align="center">
   <img src="Sources/PhasmApp/Resources/Onboarding/workspaces-terminal-works.png" width="360" alt="Workspaces & Terminals">

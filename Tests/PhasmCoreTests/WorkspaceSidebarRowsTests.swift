@@ -31,11 +31,11 @@ struct WorkspaceSidebarRowsTests {
         )
 
         #expect(rows == [
-            .workspace(WorkspaceRowSnapshot(id: wsA.id, name: "alpha", rootPath: wsA.rootURL.path, isActive: false)),
+            .workspace(WorkspaceRowSnapshot(id: wsA.id, name: "alpha", rootPath: wsA.rootURL.path, isActive: false, hasChildren: true)),
             .terminal(termA1, isExpanded: false),
             .terminal(termA2, isExpanded: false),
-            .workspace(WorkspaceRowSnapshot(id: wsB.id, name: "beta", rootPath: wsB.rootURL.path, isActive: true)),
-            .workspace(WorkspaceRowSnapshot(id: wsC.id, name: "gamma", rootPath: wsC.rootURL.path, isActive: false)),
+            .workspace(WorkspaceRowSnapshot(id: wsB.id, name: "beta", rootPath: wsB.rootURL.path, isActive: true, hasChildren: false)),
+            .workspace(WorkspaceRowSnapshot(id: wsC.id, name: "gamma", rootPath: wsC.rootURL.path, isActive: false, hasChildren: true)),
             .terminal(termC1, isExpanded: false),
         ])
     }
@@ -69,7 +69,7 @@ struct WorkspaceSidebarRowsTests {
         )
 
         #expect(shownRows == [
-            .workspace(WorkspaceRowSnapshot(id: ws.id, name: "phasm", rootPath: ws.rootURL.path, isActive: true)),
+            .workspace(WorkspaceRowSnapshot(id: ws.id, name: "phasm", rootPath: ws.rootURL.path, isActive: true, hasChildren: true)),
             .terminal(expandedTerm, isExpanded: true),
             .subagent(parentTabID: expandedTerm.tabID, workspaceID: ws.id, subagent: sub1),
             .subagent(parentTabID: expandedTerm.tabID, workspaceID: ws.id, subagent: sub2),
@@ -86,7 +86,7 @@ struct WorkspaceSidebarRowsTests {
         )
 
         #expect(hiddenAgentRows == [
-            .workspace(WorkspaceRowSnapshot(id: ws.id, name: "phasm", rootPath: ws.rootURL.path, isActive: true)),
+            .workspace(WorkspaceRowSnapshot(id: ws.id, name: "phasm", rootPath: ws.rootURL.path, isActive: true, hasChildren: true)),
             .terminal(expandedTerm, isExpanded: false),
         ])
     }
@@ -118,7 +118,7 @@ struct WorkspaceSidebarRowsTests {
         )
 
         #expect(rows == [
-            .workspace(WorkspaceRowSnapshot(id: ws.id, name: "phasm", rootPath: ws.rootURL.path, isActive: true)),
+            .workspace(WorkspaceRowSnapshot(id: ws.id, name: "phasm", rootPath: ws.rootURL.path, isActive: true, hasChildren: true)),
             .terminal(oscTerm, isExpanded: true),
             .subagent(parentTabID: oscTerm.tabID, workspaceID: ws.id, subagent: sub),
             .terminal(hookTerm, isExpanded: false),
@@ -248,7 +248,7 @@ struct WorkspaceSidebarRowsTests {
         )
 
         #expect(rows == [
-            .workspace(WorkspaceRowSnapshot(id: parent.id, name: "repo", rootPath: parent.rootURL.path, isActive: false)),
+            .workspace(WorkspaceRowSnapshot(id: parent.id, name: "repo", rootPath: parent.rootURL.path, isActive: false, hasChildren: true)),
             .terminal(parentTerm, isExpanded: false),
             .worktree(WorktreeRowSnapshot(
                 parentWorkspaceID: parent.id,
@@ -503,7 +503,7 @@ struct WorkspaceSidebarRowsTests {
             #expect(worktreeRows[0].isPrunable == true)
             #expect(worktreeRows[0].workspaceID == child.id)
             #expect(rows == [
-                .workspace(WorkspaceRowSnapshot(id: parent.id, name: "repo", rootPath: parent.rootURL.path, isActive: false)),
+                .workspace(WorkspaceRowSnapshot(id: parent.id, name: "repo", rootPath: parent.rootURL.path, isActive: false, hasChildren: true)),
                 .worktree(WorktreeRowSnapshot(
                     parentWorkspaceID: parent.id,
                     workspaceID: child.id,
@@ -522,15 +522,248 @@ struct WorkspaceSidebarRowsTests {
         }
     }
 
+    @Test("collapses workspaces by omitting child rows while preserving hasChildren and isCollapsed")
+    func collapsesWorkspaces() {
+        let wsA = WorkspaceContext(rootURL: URL(fileURLWithPath: "/tmp/alpha"), name: "alpha")
+        let wsB = WorkspaceContext(rootURL: URL(fileURLWithPath: "/tmp/beta"), name: "beta")
+        let termA = makeTerminalWork(workspace: wsA, title: "zsh", cwd: "/tmp/alpha")
+        let worktreeA = WorkspaceWorktreeSummary(
+            path: URL(fileURLWithPath: "/tmp/alpha-wt"),
+            branch: "feat/x"
+        )
+        let termB = makeTerminalWork(workspace: wsB, title: "zsh", cwd: "/tmp/beta")
+
+        let rows = WorkspaceSidebarBuilder.buildRows(
+            workspaces: [wsA, wsB],
+            activeWorkspaceID: wsA.id,
+            terminalWorks: [termA, termB],
+            worktreesByWorkspace: [wsA.id: [worktreeA]],
+            collapsedWorkspaceIDs: [wsA.id]
+        )
+
+        #expect(rows == [
+            .workspace(WorkspaceRowSnapshot(
+                id: wsA.id,
+                name: "alpha",
+                rootPath: wsA.rootURL.path,
+                isActive: true,
+                isCollapsed: true,
+                hasChildren: true
+            )),
+            .workspace(WorkspaceRowSnapshot(
+                id: wsB.id,
+                name: "beta",
+                rootPath: wsB.rootURL.path,
+                isActive: false,
+                isCollapsed: false,
+                hasChildren: true
+            )),
+            .terminal(termB, isExpanded: false),
+        ])
+    }
+
+    @Test("filters out non-agent terminals when showNonAgentTerminals is false")
+    func filtersNonAgentTerminals() {
+        let ws = WorkspaceContext(rootURL: URL(fileURLWithPath: "/tmp/phasm"), name: "phasm")
+        let plainTerm = makeTerminalWork(workspace: ws, title: "zsh", cwd: "/tmp/phasm")
+        let cmdAgent = makeTerminalWork(
+            workspace: ws,
+            title: "Claude",
+            cwd: "/tmp/phasm",
+            initialCommand: "claude"
+        )
+        let oscAgent = makeTerminalWork(
+            workspace: ws,
+            title: "Codex",
+            cwd: "/tmp/phasm",
+            agentState: AgentSessionState(status: .working, statusSource: .osc7501)
+        )
+        let extAgent = makeTerminalWork(
+            workspace: ws,
+            title: "Resumed",
+            cwd: "/tmp/phasm",
+            externalSessionID: "sess-123"
+        )
+
+        let filtered = WorkspaceSidebarBuilder.buildRows(
+            workspaces: [ws],
+            activeWorkspaceID: ws.id,
+            terminalWorks: [plainTerm, cmdAgent, oscAgent, extAgent],
+            showAgentStatus: false,
+            showNonAgentTerminals: false
+        )
+
+        #expect(filtered == [
+            .workspace(WorkspaceRowSnapshot(id: ws.id, name: "phasm", rootPath: ws.rootURL.path, isActive: true, hasChildren: true)),
+            .terminal(cmdAgent, isExpanded: false),
+            .terminal(oscAgent, isExpanded: false),
+            .terminal(extAgent, isExpanded: false),
+        ])
+
+        let onlyPlainFiltered = WorkspaceSidebarBuilder.buildRows(
+            workspaces: [ws],
+            activeWorkspaceID: ws.id,
+            terminalWorks: [plainTerm],
+            showAgentStatus: false,
+            showNonAgentTerminals: false
+        )
+        #expect(onlyPlainFiltered == [
+            .workspace(WorkspaceRowSnapshot(id: ws.id, name: "phasm", rootPath: ws.rootURL.path, isActive: true, hasChildren: false)),
+        ])
+    }
+
+    @Test("computes classic tree guide states across direct terminals, worktrees, and nested subagents")
+    func computesTreeGuideStates() {
+        let parent = WorkspaceContext(rootURL: URL(fileURLWithPath: "/tmp/repo"), name: "repo")
+        let wt1 = WorkspaceContext(
+            rootURL: URL(fileURLWithPath: "/tmp/repo-wt-1"),
+            name: "wt-1",
+            parentWorkspaceID: parent.id
+        )
+        let wt2 = WorkspaceContext(
+            rootURL: URL(fileURLWithPath: "/tmp/repo-wt-2"),
+            name: "wt-2",
+            parentWorkspaceID: parent.id
+        )
+
+        let directSub1 = AgentSubagentState(id: "d1", name: "Planner", status: .working, startedAt: Date(timeIntervalSince1970: 10))
+        let directSub2 = AgentSubagentState(id: "d2", name: "Tester", status: .done, startedAt: Date(timeIntervalSince1970: 20))
+        let directTerm = makeTerminalWork(
+            workspace: parent,
+            title: "claude",
+            cwd: "/tmp/repo",
+            agentState: AgentSessionState(status: .working, subagents: [directSub1, directSub2], statusSource: .osc7501)
+        )
+
+        let wtSub = AgentSubagentState(id: "w1", name: "Builder", status: .working, startedAt: Date(timeIntervalSince1970: 30))
+        let wt1Term1 = makeTerminalWork(
+            workspace: wt1,
+            title: "codex",
+            cwd: "/tmp/repo-wt-1",
+            agentState: AgentSessionState(status: .working, subagents: [wtSub], statusSource: .osc7501)
+        )
+        let wt1Term2 = makeTerminalWork(workspace: wt1, title: "zsh", cwd: "/tmp/repo-wt-1")
+
+        let rows = WorkspaceSidebarBuilder.buildRows(
+            workspaces: [parent, wt1, wt2],
+            activeWorkspaceID: parent.id,
+            terminalWorks: [directTerm, wt1Term1, wt1Term2],
+            worktreesByWorkspace: [
+                parent.id: [
+                    WorkspaceWorktreeSummary(path: wt1.rootURL, branch: "feat/1"),
+                    WorkspaceWorktreeSummary(path: wt2.rootURL, branch: "feat/2"),
+                ],
+            ]
+        )
+
+        // Layout:
+        // 0: workspace(parent)       -> nil
+        // 1: terminal(directTerm)    -> depth 1, ├, []
+        // 2:   subagent(directSub1)  -> depth 2, ├, [true]
+        // 3:   subagent(directSub2)  -> depth 2, └, [true]
+        // 4: worktree(wt1)           -> depth 1, ├, []
+        // 5:   terminal(wt1Term1)    -> depth 2, ├, [true]
+        // 6:     subagent(wtSub)     -> depth 3, └, [true, true]
+        // 7:   terminal(wt1Term2)    -> depth 2, └, [true]
+        // 8: worktree(wt2)           -> depth 1, └, []
+        #expect(rows.count == 9)
+        #expect(WorkspaceSidebarBuilder.treeGuideState(at: 0, in: rows) == nil)
+        #expect(WorkspaceSidebarBuilder.treeGuideState(at: 1, in: rows) == SidebarTreeGuideState(depth: 1, isLastSibling: false, ancestorContinuations: []))
+        #expect(WorkspaceSidebarBuilder.treeGuideState(at: 2, in: rows) == SidebarTreeGuideState(depth: 2, isLastSibling: false, ancestorContinuations: [true]))
+        #expect(WorkspaceSidebarBuilder.treeGuideState(at: 3, in: rows) == SidebarTreeGuideState(depth: 2, isLastSibling: true, ancestorContinuations: [true]))
+        #expect(WorkspaceSidebarBuilder.treeGuideState(at: 4, in: rows) == SidebarTreeGuideState(depth: 1, isLastSibling: false, ancestorContinuations: []))
+        #expect(WorkspaceSidebarBuilder.treeGuideState(at: 5, in: rows) == SidebarTreeGuideState(depth: 2, isLastSibling: false, ancestorContinuations: [true]))
+        #expect(WorkspaceSidebarBuilder.treeGuideState(at: 6, in: rows) == SidebarTreeGuideState(depth: 3, isLastSibling: true, ancestorContinuations: [true, true]))
+        #expect(WorkspaceSidebarBuilder.treeGuideState(at: 7, in: rows) == SidebarTreeGuideState(depth: 2, isLastSibling: true, ancestorContinuations: [true]))
+        #expect(WorkspaceSidebarBuilder.treeGuideState(at: 8, in: rows) == SidebarTreeGuideState(depth: 1, isLastSibling: true, ancestorContinuations: []))
+    }
+
+    @Test("identifies rows belonging to the active workspace block across direct, worktree, and collapsed workspaces")
+    func identifiesActiveWorkspaceBlockRows() {
+        let wsA = WorkspaceContext(rootURL: URL(fileURLWithPath: "/tmp/alpha"), name: "alpha")
+        let wsB = WorkspaceContext(rootURL: URL(fileURLWithPath: "/tmp/beta"), name: "beta")
+        let wtB = WorkspaceContext(
+            rootURL: URL(fileURLWithPath: "/tmp/beta-wt"),
+            name: "beta-wt",
+            parentWorkspaceID: wsB.id
+        )
+        let wsC = WorkspaceContext(rootURL: URL(fileURLWithPath: "/tmp/gamma"), name: "gamma")
+
+        let termB = makeTerminalWork(workspace: wsB, title: "zsh", cwd: "/tmp/beta")
+        let wtSub = AgentSubagentState(id: "sub-1", name: "Worker", status: .working, startedAt: Date(timeIntervalSince1970: 100))
+        let wtTerm = makeTerminalWork(
+            workspace: wtB,
+            title: "claude",
+            cwd: "/tmp/beta-wt",
+            agentState: AgentSessionState(status: .working, subagents: [wtSub], statusSource: .osc7501)
+        )
+        let wtSummary = WorkspaceWorktreeSummary(path: wtB.rootURL, branch: "feat/card")
+
+        let rows = WorkspaceSidebarBuilder.buildRows(
+            workspaces: [wsA, wsB, wtB, wsC],
+            activeWorkspaceID: wsB.id,
+            terminalWorks: [termB, wtTerm],
+            worktreesByWorkspace: [wsB.id: [wtSummary]]
+        )
+
+        // Layout:
+        // 0: workspace(wsA)
+        // 1: workspace(wsB)
+        // 2:   terminal(termB)
+        // 3:   worktree(wtB)
+        // 4:     terminal(wtTerm)
+        // 5:       subagent(wtSub)
+        // 6: workspace(wsC)
+        #expect(rows.count == 7)
+
+        // Active top-level workspace with children -> true for entire block
+        let activeForB = rows.indices.map {
+            WorkspaceSidebarBuilder.isInActiveWorkspace(at: $0, in: rows, activeWorkspaceID: wsB.id)
+        }
+        #expect(activeForB == [false, true, true, true, true, true, false])
+
+        // Active linked worktree -> true for entire parent workspace block
+        let activeForWorktree = rows.indices.map {
+            WorkspaceSidebarBuilder.isInActiveWorkspace(at: $0, in: rows, activeWorkspaceID: wtB.id)
+        }
+        #expect(activeForWorktree == [false, true, true, true, true, true, false])
+
+        // Active childless workspace -> true for that workspace row only
+        let activeForA = rows.indices.map {
+            WorkspaceSidebarBuilder.isInActiveWorkspace(at: $0, in: rows, activeWorkspaceID: wsA.id)
+        }
+        #expect(activeForA == [true, false, false, false, false, false, false])
+
+        // Collapsed active workspace -> true for the collapsed workspace row
+        let collapsedRows = WorkspaceSidebarBuilder.buildRows(
+            workspaces: [wsA, wsB, wtB],
+            activeWorkspaceID: wsB.id,
+            terminalWorks: [termB, wtTerm],
+            worktreesByWorkspace: [wsB.id: [wtSummary]],
+            collapsedWorkspaceIDs: [wsB.id]
+        )
+        #expect(WorkspaceSidebarBuilder.isInActiveWorkspace(at: 0, in: collapsedRows, activeWorkspaceID: wsB.id) == false)
+        #expect(WorkspaceSidebarBuilder.isInActiveWorkspace(at: 1, in: collapsedRows, activeWorkspaceID: wsB.id) == true)
+
+        // Edge cases: nil activeWorkspaceID and out-of-bounds indices
+        #expect(WorkspaceSidebarBuilder.isInActiveWorkspace(at: 0, in: rows, activeWorkspaceID: nil) == false)
+        #expect(WorkspaceSidebarBuilder.isInActiveWorkspace(at: -1, in: rows, activeWorkspaceID: wsB.id) == false)
+        #expect(WorkspaceSidebarBuilder.isInActiveWorkspace(at: 99, in: rows, activeWorkspaceID: wsB.id) == false)
+    }
+
     private func makeTerminalWork(
         workspace: WorkspaceContext,
         title: String,
         cwd: String,
-        agentState: AgentSessionState = AgentSessionState()
+        agentState: AgentSessionState = AgentSessionState(),
+        initialCommand: String? = nil,
+        externalSessionID: String? = nil
     ) -> TerminalWorkItem {
         let session = TerminalSession(
             title: title,
             workingDirectory: URL(fileURLWithPath: cwd),
+            initialCommand: initialCommand,
+            externalSessionID: externalSessionID,
             agentState: agentState
         )
         return TerminalWorkItem(
