@@ -6,6 +6,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.4.31] - 2026-12-09
+
+### Added
+- **Tab Sorting & Grouping**: added toggleable **Group Tabs** (persisted) and one-shot **Sort Tabs** to the header `⋮` menu, organizing tabs across five categories (**Files**, **Agents**, **Terminals**, **CodeEditors**, **Diffs**) with vertical dividers between non-empty groups, category-aware insertion and drag-and-drop reordering, and automatic re-sorting when a terminal's agent status changes.
+- **Collapsible Workspaces & Sidebar Menus**: workspaces now collapse and expand by clicking their open/closed folder icon with persisted collapse state, paired with a Workspaces `•••` header menu (**Open Workspace Folder…**, **Expand All Workspaces**, **Collapse All Workspaces**, **Show Non-Agent Terminals** toggle) and right-click context menus on workspace rows (**New Terminal**, **New File**, **Launch Agent ▸**, **New Worktree…**, **Prune Stale Worktrees**, **Reveal in Finder**, **Close Workspace**) and terminal rows (**Expand/Collapse Subagents**, **Close Terminal**, **Close Other Terminals**).
+
+### Changed
+- **Sidebar Tree Polish**: replaced straight vertical guide lines with classic tree connectors (`├`, `└`, `│`) across workspaces, worktrees, and subagents, moved the project switcher to a clickable title + chevron in the sidebar header, removed inline close/overflow buttons from workspace and terminal rows, and highlighted the active workspace with a blue left accent bar, `14pt` semibold title, and subtle dimming of inactive workspace blocks.
+- **Tab Pills & Terminal Panes**: capped tab pill width at `180pt` with tail truncation and full title/path tooltips, and increased terminal pane padding to `4pt` on all sides in the terminal's background color.
+
+### Fixed
+- Cleared stale tab pill hover highlights when scrolling the horizontal tab bar.
+
 ## [0.4.30] - 2026-12-09
 
 ### Added
