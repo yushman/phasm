@@ -23,10 +23,17 @@ final class AgentNotificationManager: NSObject, UNUserNotificationCenterDelegate
         }
     }
 
+    private nonisolated static func currentAuthorizationStatus() async -> UNAuthorizationStatus {
+        await withCheckedContinuation { continuation in
+            UNUserNotificationCenter.current().getNotificationSettings { settings in
+                continuation.resume(returning: settings.authorizationStatus)
+            }
+        }
+    }
+
     private func resolveAuthorization() async -> Bool {
-        let center = UNUserNotificationCenter.current()
-        let settings = await center.notificationSettings()
-        switch settings.authorizationStatus {
+        let status = await Self.currentAuthorizationStatus()
+        switch status {
         case .authorized, .provisional:
             return true
         case .denied:
