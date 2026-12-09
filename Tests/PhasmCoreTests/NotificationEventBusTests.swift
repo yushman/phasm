@@ -39,7 +39,7 @@ struct NotificationEventBusTests {
         #expect(notification.source == .agent)
         #expect(notification.sourceLabel == "alpha")
         #expect(notification.severity == .warning)
-        #expect(notification.kind == .persistent)
+        #expect(notification.kind == .important)
         #expect(notification.dedupeKey == AppNotificationStore.agentDedupeKey(workspaceID: ws.id, tabID: tabID))
         #expect(notification.action == .focusTerminal(workspaceID: ws.id, tabID: tabID))
         #expect(notification.body == "Allow bash tool?")
@@ -181,7 +181,7 @@ struct NotificationEventBusTests {
         #expect(store.notifications.first?.dedupeKey == AppNotificationStore.agentDedupeKey(workspaceID: ws.id, tabID: oscTabID))
     }
 
-    @Test("NotificationEventBus notifies subscribers, respects unsubscribe, and auto-expires temporary notifications")
+    @Test("NotificationEventBus notifies subscribers, respects unsubscribe, auto-expires common notifications, and handles pinImportantNotifications toggling")
     @MainActor
     func eventBusSubscribersAndAutoExpiration() async {
         let bus = NotificationEventBus()
@@ -191,34 +191,86 @@ struct NotificationEventBusTests {
             snapshots.append(store.notifications.map(\.id))
         }
 
-        let temp = AppNotification(
+        let common = AppNotification(
             title: "Git pushed",
             source: .git,
             severity: .success,
-            kind: .temporary(duration: 0.05)
+            kind: .common(duration: 0.05)
         )
-        let published = bus.publish(temp)
+        let published = bus.publish(common)
         #expect(published)
         #expect(bus.count == 1)
-        #expect(snapshots == [[temp.id]])
+        #expect(snapshots == [[common.id]])
 
-        // Wait for temporary auto-expiration timer to fire.
+        // Wait for common auto-expiration timer to fire.
         try? await Task.sleep(nanoseconds: 150_000_000)
         #expect(bus.isEmpty)
-        #expect(snapshots == [[temp.id], []])
+        #expect(snapshots == [[common.id], []])
 
         // Unsubscribe stops further callbacks.
         bus.unsubscribe(token)
-        let afterUnsub = AppNotification(title: "Persistent", kind: .persistent)
+        let afterUnsub = AppNotification(title: "Important", kind: .important)
         _ = bus.publish(afterUnsub)
         #expect(bus.count == 1)
+        #expect(bus.notifications.first?.expiresAt == nil)
         #expect(snapshots.count == 2)
 
-        bus.setEnabled(false)
-        #expect(!bus.isEnabled)
-        #expect(bus.isEmpty)
+        // Switching pinImportantNotifications true -> false schedules expiration without wiping immediately
+        bus.setPinImportantNotifications(false)
+        #expect(!bus.pinImportantNotifications)
+        #expect(bus.count == 1)
+        #expect(bus.notifications.first?.expiresAt != nil)
+
+        // Switching false -> true re-pins the visible important notification
+        bus.setPinImportantNotifications(true)
+        #expect(bus.pinImportantNotifications)
+        #expect(bus.count == 1)
+        #expect(bus.notifications.first?.expiresAt == nil)
 
         bus.invalidate()
+    }
+
+    @Test("unpinned important agent notification auto-expires without re-appearing until re-pinned or new urgent transition")
+    func unpinnedAgentNotificationLifecycle() throws {
+        let ws = makeWorkspace(name: "alpha", path: "/tmp/alpha")
+        var state = AppWorkspaceState(workspaces: [ws])
+        let t0 = Date(timeIntervalSince1970: 50_000)
+
+        state.updateWorkspace(id: ws.id) { ctx in
+            var session = TerminalSession(title: "claude", workingDirectory: ws.rootURL)
+            session.agentState = AgentSessionState(
+                status: .needsInput,
+                attentionReason: "Allow swift test?",
+                updatedAt: t0,
+                blockKind: .permission,
+                statusSource: .osc7501
+            )
+            _ = ctx.openTerminal(session)
+        }
+
+        var store = AppNotificationStore(pinImportantNotifications: false)
+        let initialChanged = store.syncAgentNotifications(from: state, includeHookStatuses: true, now: t0)
+        #expect(initialChanged)
+        #expect(store.count == 1)
+        let initial = try #require(store.notifications.first)
+        #expect(initial.expiresAt == t0.addingTimeInterval(AppNotificationKind.defaultDuration))
+
+        // Auto-expires after defaultDuration
+        let expired = store.pruneExpired(now: t0.addingTimeInterval(AppNotificationKind.defaultDuration))
+        #expect(expired.map(\.id) == [initial.id])
+        #expect(store.isEmpty)
+
+        // Subsequent sync with unchanged state does not re-publish while unpinned
+        let resyncUnpinned = store.syncAgentNotifications(from: state, includeHookStatuses: true, now: t0.addingTimeInterval(6))
+        #expect(!resyncUnpinned)
+        #expect(store.isEmpty)
+
+        // Re-enabling pinImportantNotifications allows active urgent agent to re-sync as pinned
+        store.setPinImportantNotifications(true, now: t0.addingTimeInterval(7))
+        let resyncPinned = store.syncAgentNotifications(from: state, includeHookStatuses: true, now: t0.addingTimeInterval(7))
+        #expect(resyncPinned)
+        #expect(store.count == 1)
+        #expect(store.notifications.first?.expiresAt == nil)
     }
 
     @Test("workspaceSourceLabels formats workspace + branch/worktree and updates active agent notifications in place")

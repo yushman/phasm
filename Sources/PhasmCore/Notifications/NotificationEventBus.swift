@@ -11,10 +11,10 @@ public final class NotificationEventBus {
     private var expirationTask: Task<Void, Never>?
 
     public init(
-        isEnabled: Bool = true,
+        pinImportantNotifications: Bool = true,
         nowProvider: @escaping @MainActor () -> Date = { Date() }
     ) {
-        self.store = AppNotificationStore(isEnabled: isEnabled)
+        self.store = AppNotificationStore(pinImportantNotifications: pinImportantNotifications)
         self.nowProvider = nowProvider
     }
 
@@ -22,7 +22,7 @@ public final class NotificationEventBus {
     public var count: Int { store.count }
     public var isEmpty: Bool { store.isEmpty }
     public var hasError: Bool { store.hasError }
-    public var isEnabled: Bool { store.isEnabled }
+    public var pinImportantNotifications: Bool { store.pinImportantNotifications }
 
     @discardableResult
     public func subscribe(_ handler: @escaping Subscriber) -> UUID {
@@ -39,7 +39,7 @@ public final class NotificationEventBus {
 
     @discardableResult
     public func publish(_ notification: AppNotification) -> Bool {
-        let inserted = store.publish(notification)
+        let inserted = store.publish(notification, now: nowProvider())
         guard inserted else { return false }
         rescheduleExpirationTimer()
         notifySubscribers()
@@ -63,9 +63,9 @@ public final class NotificationEventBus {
         }
     }
 
-    public func setEnabled(_ enabled: Bool) {
-        guard store.isEnabled != enabled else { return }
-        store.setEnabled(enabled)
+    public func setPinImportantNotifications(_ pinned: Bool) {
+        guard store.pinImportantNotifications != pinned else { return }
+        store.setPinImportantNotifications(pinned, now: nowProvider())
         rescheduleExpirationTimer()
         notifySubscribers()
     }

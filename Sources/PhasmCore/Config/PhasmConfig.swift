@@ -158,7 +158,7 @@ public struct PhasmConfig: Sendable, Equatable {
     public var formatOnSave: Bool
     public var restoreTerminals: Bool
     public var checkForUpdatesAutomatically: Bool
-    public var enableNotifications: Bool
+    public var pinImportantNotifications: Bool
     public var gitStagingMode: GitStagingMode
     public var formatters: [FormatterPreset]
     public var actions: [PluginAction]
@@ -182,7 +182,7 @@ public struct PhasmConfig: Sendable, Equatable {
         formatOnSave: Bool = true,
         restoreTerminals: Bool = false,
         checkForUpdatesAutomatically: Bool = true,
-        enableNotifications: Bool = true,
+        pinImportantNotifications: Bool = true,
         gitStagingMode: GitStagingMode = .multiFile,
         formatters: [FormatterPreset] = [],
         actions: [PluginAction] = [],
@@ -205,7 +205,7 @@ public struct PhasmConfig: Sendable, Equatable {
         self.formatOnSave = formatOnSave
         self.restoreTerminals = restoreTerminals
         self.checkForUpdatesAutomatically = checkForUpdatesAutomatically
-        self.enableNotifications = enableNotifications
+        self.pinImportantNotifications = pinImportantNotifications
         self.gitStagingMode = gitStagingMode
         self.formatters = formatters
         self.actions = actions
@@ -784,9 +784,9 @@ public enum PhasmConfigLoader {
             if let flag = parseBool(rawValue) {
                 config.checkForUpdatesAutomatically = flag
             }
-        case "enablenotifications":
+        case "pinimportantnotifications", "enablenotifications":
             if let flag = parseBool(rawValue) {
-                config.enableNotifications = flag
+                config.pinImportantNotifications = flag
             }
         case "gitstagingmode":
             if let str = parseString(rawValue),
@@ -829,13 +829,13 @@ public enum PhasmConfigLoader {
         if cleanSection == "features" || cleanSection == "experimental" {
             switch cleanKey {
             case "agentcontrol", "enableagentcontrol": return "enableagentcontrol"
-            case "notifications", "enablenotifications": return "enablenotifications"
+            case "notifications", "enablenotifications", "pinimportantnotifications": return "pinimportantnotifications"
             default: return cleanKey
             }
         }
         if cleanSection == "notifications" {
             switch cleanKey {
-            case "enabled", "enable", "enablenotifications": return "enablenotifications"
+            case "enabled", "enable", "enablenotifications", "pinimportant", "pinimportantnotifications": return "pinimportantnotifications"
             default: return cleanKey
             }
         }

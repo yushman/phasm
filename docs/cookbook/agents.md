@@ -21,7 +21,7 @@ Phasm's embedded Ghostty terminal natively implements the `OSC 7501` Program Sta
 
 - **Capability query** — Emitting `OSC 7501 ; ? ST` (`\e]7501;?\e\\`) replies with `states=idle,working,done,blocked,error` and `kinds=permission,question,auth`.
 - **Supported states & fields** — `state=idle|working|done|blocked|error|clear`, `kind=permission|question|auth`, `progress=<0-100>`, `id=<child-id>`, `app=<name>`, and Base64-encoded `title` / `msg` subtitles.
-- **UI & notifications** — Automatically drives sidebar badges (`Working`, `Working <N>%`, `Permission`, `Question`, `Auth`, `Needs Input`, `Done`, `Error`), promoted `msg`/`title` subtitles, collapsible child records (`id=...`), tab pill status dots and tooltips, persistent In-App Notification Center cards (controlled by `enable_notifications`), unfocused macOS desktop notifications tailored by block kind, and `⌘J` attention jumping.
+- **UI & notifications** — Automatically drives sidebar badges (`Working`, `Working <N>%`, `Permission`, `Question`, `Auth`, `Needs Input`, `Done`, `Error`), promoted `msg`/`title` subtitles, collapsible child records (`id=...`), tab pill status dots and tooltips, important In-App Notification Center cards (pinned by default via `pin_important_notifications`), unfocused macOS desktop notifications tailored by block kind, and `⌘J` attention jumping.
 - **Coexistence with hooks** — If a terminal uses both `OSC 7501` and native hooks (`enable_agent_control = true`), both channels update the same session cleanly (last-write-wins for status and subtitle) while preserving hook-reported `subagents` and cold session resume IDs (`externalSessionID`, `externalAgentKind`).
 
 ## Enabling Agent Control & Native Hooks
@@ -66,7 +66,7 @@ On launch, release builds of `Phasm.app` automatically refresh already-installed
 - **`Error`** — Agent terminated with an error (`error`). Marks the session as needing attention.
 - **`Idle`** — Session is idle (`idle` or `clear`).
 
-Press **`⌘J`** (**Terminal → Next Attention Terminal**) from anywhere to jump straight to the next terminal needing attention (`Permission`/`Question`/`Auth`/`Needs Input` and `Error` prioritized over `Done`) across all open workspaces — works out of the box for `OSC 7501` terminals even when `enable_agent_control = false`. Focusing a tab clears `Done` and `Needs Input` states along with `blockKind` and `progress`. You can also trigger **Next Attention Terminal** from the top-right `⋮` (**More Actions**) menu or click any floating card in the **Notification Center** to jump directly to the corresponding terminal; toggle or clear in-app notifications anytime from the `⋮` (**More Actions**) menu or **Settings** (`⌘,`, `enable_notifications`).
+Press **`⌘J`** (**Terminal → Next Attention Terminal**) from anywhere to jump straight to the next terminal needing attention (`Permission`/`Question`/`Auth`/`Needs Input` and `Error` prioritized over `Done`) across all open workspaces — works out of the box for `OSC 7501` terminals even when `enable_agent_control = false`. Focusing a tab clears `Done` and `Needs Input` states along with `blockKind` and `progress`. You can also trigger **Next Attention Terminal** from the top-right `⋮` (**More Actions**) menu or click any floating card in the **Notification Center** to jump directly to the corresponding terminal; toggle **Pin Important Notifications** or clear notifications anytime from the `⋮` (**More Actions**) menu or **Settings** (`⌘,`, `pin_important_notifications`).
 
 ## Cold Session Resume
 

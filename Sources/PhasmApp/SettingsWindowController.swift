@@ -89,8 +89,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         target: nil,
         action: nil
     )
-    private let enableNotificationsCheckbox = NSButton(
-        checkboxWithTitle: "Show in-app notifications",
+    private let pinImportantNotificationsCheckbox = NSButton(
+        checkboxWithTitle: "Pin Important Notifications",
         target: nil,
         action: nil
     )
@@ -579,19 +579,19 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         let notificationsHeader = SettingsSectionHeader(title: "Notifications")
         let notificationsCard = SettingsCardView()
 
-        enableNotificationsCheckbox.font = .systemFont(ofSize: 12.5, weight: .medium)
-        enableNotificationsCheckbox.target = self
-        enableNotificationsCheckbox.action = #selector(enableNotificationsToggled)
-        enableNotificationsCheckbox.translatesAutoresizingMaskIntoConstraints = false
+        pinImportantNotificationsCheckbox.font = .systemFont(ofSize: 12.5, weight: .medium)
+        pinImportantNotificationsCheckbox.target = self
+        pinImportantNotificationsCheckbox.action = #selector(pinImportantNotificationsToggled)
+        pinImportantNotificationsCheckbox.translatesAutoresizingMaskIntoConstraints = false
 
         let notificationsHint = SettingsLabel(
-            text: "Display floating in-app notification banners and badge counts for agents, Git, and app events.",
+            text: "Keep important notifications (agent requests and errors) pinned until dismissed. When off, they auto-dismiss like common notifications.",
             size: 11.5,
             weight: .regular,
             role: .secondary
         )
 
-        let notificationsStack = NSStackView(views: [enableNotificationsCheckbox, notificationsHint])
+        let notificationsStack = NSStackView(views: [pinImportantNotificationsCheckbox, notificationsHint])
         notificationsStack.orientation = .vertical
         notificationsStack.alignment = .leading
         notificationsStack.spacing = 4
@@ -944,8 +944,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
             // Automatic updates
             checkForUpdatesCheckbox.state = settings.checkForUpdatesAutomatically ? .on : .off
 
-            // In-app notifications
-            enableNotificationsCheckbox.state = settings.enableNotifications ? .on : .off
+            // Pin important notifications
+            pinImportantNotificationsCheckbox.state = settings.pinImportantNotifications ? .on : .off
 
             // Git staging mode
             gitStagingModePopup.selectItem(at: settings.gitStagingMode == .singleFile ? 1 : 0)
@@ -1394,9 +1394,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         emitSettingsUpdate()
     }
 
-    @objc private func enableNotificationsToggled() {
+    @objc private func pinImportantNotificationsToggled() {
         guard !isSyncingControls else { return }
-        state.editableSettings.enableNotifications = (enableNotificationsCheckbox.state == .on)
+        state.editableSettings.pinImportantNotifications = (pinImportantNotificationsCheckbox.state == .on)
         emitSettingsUpdate()
     }
 

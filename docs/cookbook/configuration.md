@@ -26,7 +26,7 @@ Changes saved in **Settings** (`⌘,`) are written to `~/.config/phasm/config.to
 | `ignored_directories` | String[] | `[".DS_Store", ".build", ".git", ".swiftpm", "node_modules"]` | Directory/file names skipped by Project Tree, Quick Open, Search Everywhere, and Find in Files |
 | `large_file_threshold_bytes` | Integer | `1048576` (1 MiB) | `> 0` — files larger than this disable syntax highlighting & bracket matching and switch to horizontal scrolling |
 | `enable_agent_control` | Bool | `false` | Enables the local control socket (`~/Library/Caches/Phasm/control.sock`), native agent hook tracking, and cold session resume IDs (native `OSC 7501` terminal status badges, block kinds, progress, notifications, and `⌘J` attention jumping work automatically even when `false`) |
-| `enable_notifications` | Bool | `true` | Enables floating in-app notification cards for agents, Git, and app events (when `false`, in-app notifications are suppressed and unchecked in the top-right `⋮` **More Actions** menu, while `⌘J` attention jumping continues to work) |
+| `pin_important_notifications` | Bool | `true` | Keeps important in-app notification cards (agent requests and errors) pinned until clicked or dismissed; when `false`, important notifications still appear and auto-dismiss after `4.5s` like common notifications (also accepts legacy `enable_notifications`) |
 | `format_on_save` | Bool | `true` | Enables running matching `[[formatters]]` with `on_save = true` on `⌘S` |
 | `restore_terminals` | Bool | `false` | Re-launches previously open terminal tabs in their last directory using their original command (and cold-resumes supported CLI agent sessions when hooks captured a session ID) on relaunch or project switch |
 | `check_for_updates_automatically` | Bool | `true` | Silently checks GitHub Releases on launch (at most once every 24 hours) for new Phasm versions |
@@ -39,8 +39,8 @@ The parser also accepts grouped TOML sections for convenience:
 - `[editor]` — `font_name` → `editor_font_name`, `font_size` → `editor_font_size`
 - `[terminal]` — `font_name` → `terminal_font_name`, `font_size` → `terminal_font_size`
 - `[layout]` / `[ui]` / `[sidebar]` — `left_width` → `left_sidebar_width`, `right_width` → `right_terminal_width`
-- `[features]` / `[experimental]` — `agent_control` → `enable_agent_control`, `notifications` → `enable_notifications`
-- `[notifications]` — `enabled` / `enable` → `enable_notifications`
+- `[features]` / `[experimental]` — `agent_control` → `enable_agent_control`, `notifications` / `enable_notifications` → `pin_important_notifications`
+- `[notifications]` — `pin_important` / `enabled` / `enable` → `pin_important_notifications`
 - `[git]` — `staging_mode` → `git_staging_mode`
 
 ## Array Tables
@@ -113,7 +113,7 @@ right_terminal_width = 420
 ignored_directories = [".DS_Store", ".build", ".git", ".swiftpm", "node_modules"]
 large_file_threshold_bytes = 1048576
 enable_agent_control = true
-enable_notifications = true
+pin_important_notifications = true
 format_on_save = true
 restore_terminals = false
 check_for_updates_automatically = true

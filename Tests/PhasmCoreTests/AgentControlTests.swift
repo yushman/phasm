@@ -2381,6 +2381,58 @@ struct AgentControlTests {
         #expect(decodedLegacy.statusSource == nil)
     }
 
+    @Test("OSC 7501 blocked permission request is not overwritten by subsequent generic hook needsInput")
+    func osc7501BlockedPreservedAcrossGenericHookNeedsInput() {
+        var state = AgentSessionState()
+        let t0 = Date(timeIntervalSince1970: 5_000)
+        let t1 = t0.addingTimeInterval(0.2)
+
+        state.applyProgramStatus(ProgramStatusReport(
+            state: .blocked,
+            blockKind: .permission,
+            message: "Allow running swift test?",
+            timestamp: t0
+        ))
+        #expect(state.status == .needsInput)
+        #expect(state.statusSource == .osc7501)
+        #expect(state.blockKind == .permission)
+        #expect(state.attentionReason == "Allow running swift test?")
+        #expect(state.updatedAt == t0)
+
+        // Subsequent Claude Code Notification hook sends generic message — must not overwrite OSC 7501 state or bump updatedAt
+        state.applyAgentEvent(ControlAgentEvent(
+            event: .needsInput,
+            reason: "Claude needs your permission",
+            timestamp: t1
+        ))
+        #expect(state.status == .needsInput)
+        #expect(state.statusSource == .osc7501)
+        #expect(state.blockKind == .permission)
+        #expect(state.attentionReason == "Allow running swift test?")
+        #expect(state.updatedAt == t0)
+
+        // When OSC 7501 only had the default generic fallback, hook may enrich attentionReason while preserving OSC 7501 metadata
+        var fallbackState = AgentSessionState()
+        fallbackState.applyProgramStatus(ProgramStatusReport(
+            state: .blocked,
+            blockKind: .permission,
+            message: nil,
+            timestamp: t0
+        ))
+        #expect(fallbackState.attentionReason == "Permission required")
+
+        fallbackState.applyAgentEvent(ControlAgentEvent(
+            event: .needsInput,
+            reason: "Allow Bash tool",
+            timestamp: t1
+        ))
+        #expect(fallbackState.status == .needsInput)
+        #expect(fallbackState.statusSource == .osc7501)
+        #expect(fallbackState.blockKind == .permission)
+        #expect(fallbackState.attentionReason == "Allow Bash tool")
+        #expect(fallbackState.updatedAt == t1)
+    }
+
     @Test("AppWorkspaceState preserves resume metadata, clears blockKind/progress on focus, and routes Cmd+J for OSC 7501 with agent control disabled")
     func osc7501WorkspaceMetadataFocusAndRouting() {
         let root = URL(fileURLWithPath: "/tmp/ws-osc")

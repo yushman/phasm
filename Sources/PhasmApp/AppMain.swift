@@ -421,8 +421,8 @@ final class PhasmAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidat
         controller.onRequestApplyTheme = { [weak self] theme in
             self?.applyAppTheme(theme)
         }
-        controller.onRequestSetNotificationsEnabled = { [weak self] enabled in
-            self?.setNotificationsEnabled(enabled)
+        controller.onRequestSetPinImportantNotifications = { [weak self] pinned in
+            self?.setPinImportantNotifications(pinned)
         }
         controller.onPostNotification = { [weak self] title, body, workspaceID, tabID in
             self?.notificationManager.post(
@@ -650,7 +650,7 @@ final class PhasmAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidat
         globalConfig.tabLimit = clampedTabLimit
         globalConfig.formatOnSave = editable.formatOnSave
         globalConfig.enableAgentControl = editable.enableAgentControl
-        globalConfig.enableNotifications = editable.enableNotifications
+        globalConfig.pinImportantNotifications = editable.pinImportantNotifications
         globalConfig.restoreTerminals = editable.restoreTerminals
         globalConfig.checkForUpdatesAutomatically = editable.checkForUpdatesAutomatically
         globalConfig.gitStagingMode = editable.gitStagingMode
@@ -674,10 +674,10 @@ final class PhasmAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidat
         }
     }
 
-    private func setNotificationsEnabled(_ enabled: Bool) {
-        guard globalConfig.enableNotifications != enabled else { return }
+    private func setPinImportantNotifications(_ pinned: Bool) {
+        guard globalConfig.pinImportantNotifications != pinned else { return }
         var editable = PhasmConfigWriter.EditableSettings(config: globalConfig)
-        editable.enableNotifications = enabled
+        editable.pinImportantNotifications = pinned
         applyGlobalSettingsUpdate(editable)
     }
 
@@ -2275,7 +2275,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     var cookbookIndexProvider: (() -> CookbookIndex)?
     var onRequestSelectTheme: ((PhasmTheme) -> Void)?
     var onRequestApplyTheme: ((PhasmTheme) -> Void)?
-    var onRequestSetNotificationsEnabled: ((Bool) -> Void)?
+    var onRequestSetPinImportantNotifications: ((Bool) -> Void)?
     var onPostNotification: ((String, String?, UUID?, UUID?) -> Void)?
 
     private let projectStore: PhasmProjectStore
@@ -2397,7 +2397,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         self.windowID = windowID
         self.projectStore = projectStore
         self.globalConfig = globalConfig
-        self.notificationBus = NotificationEventBus(isEnabled: globalConfig.enableNotifications)
+        self.notificationBus = NotificationEventBus(pinImportantNotifications: globalConfig.pinImportantNotifications)
         self.controlSocketPathProvider = controlSocketPathProvider
         self.gitService = GitService(onCommandExecuted: onGitCommandExecuted)
 
@@ -4922,7 +4922,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         globalConfig.tabLimit = clampedTabLimit
         globalConfig.formatOnSave = editable.formatOnSave
         globalConfig.enableAgentControl = editable.enableAgentControl
-        globalConfig.enableNotifications = editable.enableNotifications
+        globalConfig.pinImportantNotifications = editable.pinImportantNotifications
         globalConfig.restoreTerminals = editable.restoreTerminals
         globalConfig.checkForUpdatesAutomatically = editable.checkForUpdatesAutomatically
         globalConfig.gitStagingMode = editable.gitStagingMode
@@ -4939,7 +4939,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             wsConfig.tabLimit = clampedTabLimit
             wsConfig.formatOnSave = editable.formatOnSave
             wsConfig.enableAgentControl = editable.enableAgentControl
-            wsConfig.enableNotifications = editable.enableNotifications
+            wsConfig.pinImportantNotifications = editable.pinImportantNotifications
             wsConfig.restoreTerminals = editable.restoreTerminals
             wsConfig.gitStagingMode = editable.gitStagingMode
             configs[wsID] = wsConfig
@@ -4947,7 +4947,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             mainAreaController.applyConfig(wsConfig, to: appState.workspaces[index])
         }
 
-        notificationBus.setEnabled(editable.enableNotifications)
+        notificationBus.setPinImportantNotifications(editable.pinImportantNotifications)
         syncUI()
     }
 
@@ -6099,7 +6099,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         mainAreaController.moreActionsStateProvider = { [weak self] in
             guard let self else {
                 return MainHeaderMoreActionsState(
-                    notificationsEnabled: true,
+                    pinImportantNotifications: true,
                     hasNotifications: false,
                     hasAttentionTerminal: false,
                     canNavigateBack: false,
@@ -6112,17 +6112,16 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 includeHookStatuses: self.isAgentControlEnabled
             ) != nil
             return MainHeaderMoreActionsState(
-                notificationsEnabled: self.notificationBus.isEnabled,
+                pinImportantNotifications: self.notificationBus.pinImportantNotifications,
                 hasNotifications: !self.notificationBus.isEmpty,
                 hasAttentionTerminal: hasAttention,
                 canNavigateBack: self.canNavigateFocusBack,
                 canNavigateForward: self.canNavigateFocusForward
             )
         }
-        mainAreaController.onToggleInAppNotifications = { [weak self] in
+        mainAreaController.onTogglePinImportantNotifications = { [weak self] in
             guard let self else { return }
-            self.notificationOverlay.collapse(animated: false)
-            self.onRequestSetNotificationsEnabled?(!self.notificationBus.isEnabled)
+            self.onRequestSetPinImportantNotifications?(!self.notificationBus.pinImportantNotifications)
         }
         mainAreaController.onClearAllNotifications = { [weak self] in
             self?.notificationOverlay.collapse(animated: false)
@@ -8299,7 +8298,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 sourceLabel: gitNotificationSourceLabel(),
                 source: .git,
                 severity: .success,
-                kind: .temporary,
+                kind: .common,
                 action: .none
             )
         )
@@ -8313,7 +8312,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 sourceLabel: gitNotificationSourceLabel(),
                 source: .git,
                 severity: .error,
-                kind: .persistent,
+                kind: .important,
                 action: .openGitConsole
             )
         )

@@ -831,53 +831,59 @@ struct PhasmConfigWriterTests {
         #expect(loadedMulti.gitStagingMode == .multiFile)
     }
 
-    @Test("parses and writes enable_notifications with default true")
-    func parsesAndWritesEnableNotifications() throws {
-        #expect(PhasmConfig().enableNotifications == true)
-        #expect(PhasmConfigWriter.EditableSettings().enableNotifications == true)
-        #expect(PhasmConfigWriter.EditableSettings(config: PhasmConfig(enableNotifications: false)).enableNotifications == false)
+    @Test("parses and writes pin_important_notifications with default true and legacy enable_notifications alias")
+    func parsesAndWritesPinImportantNotifications() throws {
+        #expect(PhasmConfig().pinImportantNotifications == true)
+        #expect(PhasmConfigWriter.EditableSettings().pinImportantNotifications == true)
+        #expect(PhasmConfigWriter.EditableSettings(config: PhasmConfig(pinImportantNotifications: false)).pinImportantNotifications == false)
 
-        #expect(PhasmConfigLoader.parse("enable_notifications = false").enableNotifications == false)
-        #expect(PhasmConfigLoader.parse("enable_notifications = true").enableNotifications == true)
-        #expect(PhasmConfigLoader.parse("[notifications]\nenabled = false").enableNotifications == false)
-        #expect(PhasmConfigLoader.parse("[notifications]\nenable = false").enableNotifications == false)
-        #expect(PhasmConfigLoader.parse("[notifications]\nenable_notifications = false").enableNotifications == false)
-        #expect(PhasmConfigLoader.parse("[features]\nnotifications = false").enableNotifications == false)
-        #expect(PhasmConfigLoader.parse("[features]\nenable_notifications = false").enableNotifications == false)
+        #expect(PhasmConfigLoader.parse("pin_important_notifications = false").pinImportantNotifications == false)
+        #expect(PhasmConfigLoader.parse("pin_important_notifications = true").pinImportantNotifications == true)
+        #expect(PhasmConfigLoader.parse("enable_notifications = false").pinImportantNotifications == false)
+        #expect(PhasmConfigLoader.parse("enable_notifications = true").pinImportantNotifications == true)
+        #expect(PhasmConfigLoader.parse("[notifications]\npin_important = false").pinImportantNotifications == false)
+        #expect(PhasmConfigLoader.parse("[notifications]\npin_important_notifications = false").pinImportantNotifications == false)
+        #expect(PhasmConfigLoader.parse("[notifications]\nenabled = false").pinImportantNotifications == false)
+        #expect(PhasmConfigLoader.parse("[notifications]\nenable = false").pinImportantNotifications == false)
+        #expect(PhasmConfigLoader.parse("[notifications]\nenable_notifications = false").pinImportantNotifications == false)
+        #expect(PhasmConfigLoader.parse("[features]\nnotifications = false").pinImportantNotifications == false)
+        #expect(PhasmConfigLoader.parse("[features]\nenable_notifications = false").pinImportantNotifications == false)
 
         let dir = try makeTempDirectory()
         defer { try? FileManager.default.removeItem(at: dir) }
 
         let configURL = dir.appendingPathComponent("config.toml")
         var settings = PhasmConfigWriter.EditableSettings()
-        settings.enableNotifications = false
+        settings.pinImportantNotifications = false
         try PhasmConfigWriter.updateGlobalSettings(settings, at: configURL)
 
         let rawFalse = try String(contentsOf: configURL, encoding: .utf8)
-        #expect(rawFalse.contains("enable_notifications = false"))
+        #expect(rawFalse.contains("pin_important_notifications = false"))
 
         let loadedFalse = PhasmConfigLoader.load(
             globalURL: configURL,
             globalPluginsDirectory: nil,
             projectRoot: nil
         )
-        #expect(loadedFalse.enableNotifications == false)
+        #expect(loadedFalse.pinImportantNotifications == false)
 
-        settings.enableNotifications = true
+        settings.pinImportantNotifications = true
         try PhasmConfigWriter.updateGlobalSettings(settings, at: configURL)
 
         let rawTrue = try String(contentsOf: configURL, encoding: .utf8)
-        #expect(rawTrue.contains("enable_notifications = true"))
+        #expect(rawTrue.contains("pin_important_notifications = true"))
 
         let loadedTrue = PhasmConfigLoader.load(
             globalURL: configURL,
             globalPluginsDirectory: nil,
             projectRoot: nil
         )
-        #expect(loadedTrue.enableNotifications == true)
+        #expect(loadedTrue.pinImportantNotifications == true)
 
-        // Updating existing section-scoped aliases avoids stale override conflicts
+        // Updating existing legacy top-level and section-scoped aliases avoids stale override conflicts
         let sectionConfig = """
+        enable_notifications = false
+
         [notifications]
         enabled = false
 
@@ -886,7 +892,7 @@ struct PhasmConfigWriterTests {
         """
         try sectionConfig.write(to: configURL, atomically: true, encoding: .utf8)
 
-        settings.enableNotifications = true
+        settings.pinImportantNotifications = true
         try PhasmConfigWriter.updateGlobalSettings(settings, at: configURL)
 
         let loadedFromSections = PhasmConfigLoader.load(
@@ -894,6 +900,6 @@ struct PhasmConfigWriterTests {
             globalPluginsDirectory: nil,
             projectRoot: nil
         )
-        #expect(loadedFromSections.enableNotifications == true)
+        #expect(loadedFromSections.pinImportantNotifications == true)
     }
 }

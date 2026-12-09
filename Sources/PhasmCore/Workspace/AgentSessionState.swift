@@ -346,13 +346,22 @@ public struct AgentSessionState: Codable, Sendable, Equatable {
             updatedAt = event.timestamp
 
         case .needsInput:
+            let incomingReason = Self.sanitizeSingleLine(event.reason)
+                ?? Self.sanitizeSingleLine(event.title)
+            if status == .needsInput && statusSource == .osc7501 {
+                let currentIsGenericOrMissing = attentionReason == nil
+                    || attentionReason == Self.defaultAttentionReason(for: blockKind)
+                if currentIsGenericOrMissing, let incomingReason, incomingReason != attentionReason {
+                    attentionReason = incomingReason
+                    updatedAt = event.timestamp
+                }
+                return
+            }
             status = .needsInput
             blockKind = nil
             progress = nil
             statusSource = .hook
-            attentionReason = Self.sanitizeSingleLine(event.reason)
-                ?? Self.sanitizeSingleLine(event.title)
-                ?? "Waiting for input"
+            attentionReason = incomingReason ?? "Waiting for input"
             updatedAt = event.timestamp
 
         case .taskEnd:

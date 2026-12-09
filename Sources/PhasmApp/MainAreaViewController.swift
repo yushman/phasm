@@ -3,7 +3,7 @@ import GhosttyTerminal
 import PhasmCore
 
 struct MainHeaderMoreActionsState {
-    let notificationsEnabled: Bool
+    let pinImportantNotifications: Bool
     let hasNotifications: Bool
     let hasAttentionTerminal: Bool
     let canNavigateBack: Bool
@@ -32,7 +32,7 @@ final class MainAreaViewController: NSViewController {
     var onQuickOpen: (() -> Void)?
     var onToggleSidebar: (() -> Void)?
     var moreActionsStateProvider: (() -> MainHeaderMoreActionsState)?
-    var onToggleInAppNotifications: (() -> Void)?
+    var onTogglePinImportantNotifications: (() -> Void)?
     var onClearAllNotifications: (() -> Void)?
     var onShowCommandPalette: (() -> Void)?
     var onShowSearchEverywhere: (() -> Void)?
@@ -1169,7 +1169,7 @@ final class MainAreaViewController: NSViewController {
 
     private func showMoreActionsMenu(anchoredTo anchorView: NSView) {
         let state = moreActionsStateProvider?() ?? MainHeaderMoreActionsState(
-            notificationsEnabled: true,
+            pinImportantNotifications: true,
             hasNotifications: false,
             hasAttentionTerminal: false,
             canNavigateBack: false,
@@ -1180,12 +1180,12 @@ final class MainAreaViewController: NSViewController {
         menu.autoenablesItems = false
 
         let notificationsItem = NSMenuItem(
-            title: "In-App Notifications",
+            title: "Pin Important Notifications",
             action: #selector(moreActionsToggleNotificationsTapped),
             keyEquivalent: ""
         )
         notificationsItem.target = self
-        notificationsItem.state = state.notificationsEnabled ? .on : .off
+        notificationsItem.state = state.pinImportantNotifications ? .on : .off
         menu.addItem(notificationsItem)
 
         let clearNotificationsItem = NSMenuItem(
@@ -1253,7 +1253,7 @@ final class MainAreaViewController: NSViewController {
     }
 
     @objc private func moreActionsToggleNotificationsTapped() {
-        onToggleInAppNotifications?()
+        onTogglePinImportantNotifications?()
     }
 
     @objc private func moreActionsClearNotificationsTapped() {

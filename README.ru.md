@@ -44,7 +44,7 @@
 
 ### CLI AI-агенты, OSC 7501 и живые хуки
 
-Нативный протокол `OSC 7501` (Program Status) работает из коробки без настройки для любых совместимых CLI-агентов и утилит (даже при `enable_agent_control = false`), дополняя нативные хуки для **Claude Code**, **Codex**, **Antigravity**, **OpenCode** и собственных CLI-агентов. Отслеживайте статусы `Working` (с прогрессом `%`), `Permission` / `Question` / `Auth` / `Needs Input`, `Done`, `Error` и `Idle` через бейджи в сайдбаре, индикаторы на вкладках, встроенный **центр уведомлений** с карточками (переключается в правом верхнем меню `⋮` **More Actions** или через `enable_notifications`) и уведомления macOS, переходите к следующему терминалу, требующему внимания, по `⌘J` и отправляйте `@path:L10` или `@path` агенту через `⌘⇧L` (**Send to Terminal**).
+Нативный протокол `OSC 7501` (Program Status) работает из коробки без настройки для любых совместимых CLI-агентов и утилит (даже при `enable_agent_control = false`), дополняя нативные хуки для **Claude Code**, **Codex**, **Antigravity**, **OpenCode** и собственных CLI-агентов. Отслеживайте статусы `Working` (с прогрессом `%`), `Permission` / `Question` / `Auth` / `Needs Input`, `Done`, `Error` и `Idle` через бейджи в сайдбаре, индикаторы на вкладках, встроенный **центр уведомлений** с карточками (закрепление важных уведомлений настраивается в правом верхнем меню `⋮` **More Actions** или через `pin_important_notifications`) и уведомления macOS, переходите к следующему терминалу, требующему внимания, по `⌘J` и отправляйте `@path:L10` или `@path` агенту через `⌘⇧L` (**Send to Terminal**).
 
 <p align="center">
   <img src="Sources/PhasmApp/Resources/Onboarding/agent-hooks.png" width="360" alt="Терминалы и хуки агентов">

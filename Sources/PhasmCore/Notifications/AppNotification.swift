@@ -1,27 +1,27 @@
 import Foundation
 
 public enum AppNotificationKind: Sendable, Equatable {
-    public static let defaultTemporaryDuration: TimeInterval = 4.5
+    public static let defaultDuration: TimeInterval = 4.5
 
-    case temporary(duration: TimeInterval)
-    case persistent
+    case common(duration: TimeInterval)
+    case important
 
-    public static var temporary: AppNotificationKind {
-        .temporary(duration: defaultTemporaryDuration)
+    public static var common: AppNotificationKind {
+        .common(duration: defaultDuration)
     }
 
-    public var isTemporary: Bool {
-        if case .temporary = self { return true }
+    public var isCommon: Bool {
+        if case .common = self { return true }
         return false
     }
 
-    public var isPersistent: Bool {
-        if case .persistent = self { return true }
+    public var isImportant: Bool {
+        if case .important = self { return true }
         return false
     }
 
     public var duration: TimeInterval? {
-        if case .temporary(let duration) = self {
+        if case .common(let duration) = self {
             return max(0, duration)
         }
         return nil
@@ -69,7 +69,7 @@ public struct AppNotification: Identifiable, Sendable, Equatable {
         sourceLabel: String? = nil,
         source: AppNotificationSource = .app,
         severity: AppNotificationSeverity = .info,
-        kind: AppNotificationKind = .temporary,
+        kind: AppNotificationKind = .common,
         action: AppNotificationAction = .none,
         dedupeKey: String? = nil,
         badge: String? = nil,
@@ -88,11 +88,28 @@ public struct AppNotification: Identifiable, Sendable, Equatable {
         self.badge = badge
         self.createdAt = createdAt
         switch kind {
-        case .temporary(let duration):
+        case .common(let duration):
             self.expiresAt = expiresAt ?? createdAt.addingTimeInterval(max(0, duration))
-        case .persistent:
-            self.expiresAt = nil
+        case .important:
+            self.expiresAt = expiresAt
         }
+    }
+
+    public func withExpiresAt(_ expiresAt: Date?) -> AppNotification {
+        AppNotification(
+            id: id,
+            title: title,
+            body: body,
+            sourceLabel: sourceLabel,
+            source: source,
+            severity: severity,
+            kind: kind,
+            action: action,
+            dedupeKey: dedupeKey,
+            badge: badge,
+            createdAt: createdAt,
+            expiresAt: expiresAt
+        )
     }
 
     public func isExpired(at now: Date) -> Bool {

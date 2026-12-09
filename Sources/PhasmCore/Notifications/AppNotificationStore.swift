@@ -9,12 +9,13 @@ public struct AppNotificationStore: Sendable, Equatable {
     }
 
     public private(set) var notifications: [AppNotification] = []
-    public private(set) var isEnabled: Bool
+    public private(set) var pinImportantNotifications: Bool
     private var activeAgentSignatures: [String: AgentNotificationSignature] = [:]
     private var dismissedAgentSignatures: [String: AgentNotificationSignature] = [:]
+    private var expiredAgentSignatures: [String: AgentNotificationSignature] = [:]
 
-    public init(isEnabled: Bool = true) {
-        self.isEnabled = isEnabled
+    public init(pinImportantNotifications: Bool = true) {
+        self.pinImportantNotifications = pinImportantNotifications
     }
 
     public var count: Int { notifications.count }
@@ -27,13 +28,24 @@ public struct AppNotificationStore: Sendable, Equatable {
     }
 
     @discardableResult
-    public mutating func publish(_ notification: AppNotification) -> Bool {
-        guard isEnabled else { return false }
-        if let key = notification.dedupeKey, !key.isEmpty {
+    public mutating func publish(_ notification: AppNotification, now: Date? = nil) -> Bool {
+        let resolved: AppNotification
+        if notification.kind.isImportant {
+            if pinImportantNotifications {
+                resolved = notification.expiresAt == nil ? notification : notification.withExpiresAt(nil)
+            } else {
+                let expiration = notification.expiresAt
+                    ?? (now ?? notification.createdAt).addingTimeInterval(AppNotificationKind.defaultDuration)
+                resolved = notification.withExpiresAt(expiration)
+            }
+        } else {
+            resolved = notification
+        }
+        if let key = resolved.dedupeKey, !key.isEmpty {
             notifications.removeAll { $0.dedupeKey == key }
         }
-        notifications.removeAll { $0.id == notification.id }
-        notifications.insert(notification, at: 0)
+        notifications.removeAll { $0.id == resolved.id }
+        notifications.insert(resolved, at: 0)
         return true
     }
 
@@ -43,6 +55,11 @@ public struct AppNotificationStore: Sendable, Equatable {
         notifications.removeAll { notification in
             if notification.isExpired(at: now) {
                 removed.append(notification)
+                if notification.source == .agent,
+                   let key = notification.dedupeKey,
+                   let signature = activeAgentSignatures.removeValue(forKey: key) {
+                    expiredAgentSignatures[key] = signature
+                }
                 return true
             }
             return false
@@ -60,6 +77,7 @@ public struct AppNotificationStore: Sendable, Equatable {
            let key = removed.dedupeKey,
            let signature = activeAgentSignatures.removeValue(forKey: key) {
             dismissedAgentSignatures[key] = signature
+            expiredAgentSignatures.removeValue(forKey: key)
         }
         return removed
     }
@@ -68,17 +86,30 @@ public struct AppNotificationStore: Sendable, Equatable {
         for notification in notifications where notification.source == .agent {
             if let key = notification.dedupeKey, let signature = activeAgentSignatures[key] {
                 dismissedAgentSignatures[key] = signature
+                expiredAgentSignatures.removeValue(forKey: key)
             }
         }
         activeAgentSignatures.removeAll()
         notifications.removeAll()
     }
 
-    public mutating func setEnabled(_ enabled: Bool) {
-        isEnabled = enabled
-        if !enabled {
-            notifications.removeAll()
-            activeAgentSignatures.removeAll()
+    public mutating func setPinImportantNotifications(_ pinned: Bool, now: Date = Date()) {
+        guard pinImportantNotifications != pinned else { return }
+        pinImportantNotifications = pinned
+        if pinned {
+            expiredAgentSignatures.removeAll()
+            for index in notifications.indices where notifications[index].kind.isImportant {
+                if notifications[index].expiresAt != nil {
+                    notifications[index] = notifications[index].withExpiresAt(nil)
+                }
+            }
+        } else {
+            let expiration = now.addingTimeInterval(AppNotificationKind.defaultDuration)
+            for index in notifications.indices where notifications[index].kind.isImportant {
+                if notifications[index].expiresAt == nil {
+                    notifications[index] = notifications[index].withExpiresAt(expiration)
+                }
+            }
         }
     }
 
@@ -158,18 +189,15 @@ public struct AppNotificationStore: Sendable, Equatable {
             Self.agentDedupeKey(workspaceID: $0.workspaceID, tabID: $0.tabID)
         })
 
-        // Clear dismissed/active tracking and stale notifications for terminals no longer urgent.
+        // Clear dismissed/expired/active tracking and stale notifications for terminals no longer urgent.
         dismissedAgentSignatures = dismissedAgentSignatures.filter { activeKeys.contains($0.key) }
+        expiredAgentSignatures = expiredAgentSignatures.filter { activeKeys.contains($0.key) }
         activeAgentSignatures = activeAgentSignatures.filter { activeKeys.contains($0.key) }
         notifications.removeAll { notification in
             guard notification.source == .agent, let key = notification.dedupeKey else {
                 return false
             }
             return !activeKeys.contains(key)
-        }
-
-        guard isEnabled else {
-            return notifications != previousNotifications
         }
 
         for item in urgentItems {
@@ -181,11 +209,12 @@ public struct AppNotificationStore: Sendable, Equatable {
                 updatedAt: item.updatedAt
             )
 
-            if dismissedAgentSignatures[key] == signature {
+            if dismissedAgentSignatures[key] == signature || expiredAgentSignatures[key] == signature {
                 continue
             }
 
             dismissedAgentSignatures.removeValue(forKey: key)
+            expiredAgentSignatures.removeValue(forKey: key)
 
             let resolvedSourceLabel = Self.resolveAgentSourceLabel(
                 for: item,
@@ -220,7 +249,7 @@ public struct AppNotificationStore: Sendable, Equatable {
                 sourceLabel: resolvedSourceLabel,
                 now: now
             )
-            _ = publish(notification)
+            _ = publish(notification, now: now)
             activeAgentSignatures[key] = signature
         }
 
@@ -271,7 +300,7 @@ public struct AppNotificationStore: Sendable, Equatable {
             sourceLabel: sourceLabel,
             source: .agent,
             severity: severity,
-            kind: .persistent,
+            kind: .important,
             action: .focusTerminal(workspaceID: item.workspaceID, tabID: item.tabID),
             dedupeKey: dedupeKey,
             badge: item.reasonBadge,
