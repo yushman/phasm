@@ -1090,6 +1090,79 @@ final class PhasmWorkspaceStatusPillView: NSView {
     }
 }
 
+@MainActor
+final class PhasmSelectablePathLabel: NSTextField, PhasmThemeRefreshable {
+    var onRefreshTheme: (() -> Void)?
+    private var preservedAttributedString: NSAttributedString?
+
+    convenience init() {
+        self.init(frame: .zero)
+    }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        configureDefaults()
+    }
+
+    required init?(coder: NSCoder) {
+        super.init(coder: coder)
+        configureDefaults()
+    }
+
+    override var mouseDownCanMoveWindow: Bool { false }
+
+    override var stringValue: String {
+        get { super.stringValue }
+        set {
+            preservedAttributedString = nil
+            super.stringValue = newValue
+        }
+    }
+
+    override var attributedStringValue: NSAttributedString {
+        get { super.attributedStringValue }
+        set {
+            preservedAttributedString = newValue
+            super.attributedStringValue = newValue
+        }
+    }
+
+    func setAttributedPath(_ attributed: NSAttributedString, fallbackTextColor: NSColor) {
+        preservedAttributedString = attributed
+        textColor = fallbackTextColor
+        if currentEditor() == nil || super.stringValue != attributed.string {
+            super.attributedStringValue = attributed
+        }
+    }
+
+    override func textDidEndEditing(_ notification: Notification) {
+        super.textDidEndEditing(notification)
+        if let preservedAttributedString, super.stringValue == preservedAttributedString.string {
+            super.attributedStringValue = preservedAttributedString
+        }
+    }
+
+    func refreshTheme() {
+        onRefreshTheme?()
+    }
+
+    private func configureDefaults() {
+        isBezeled = false
+        isBordered = false
+        drawsBackground = false
+        isEditable = false
+        isSelectable = true
+        allowsEditingTextAttributes = false
+        focusRingType = .none
+        alignment = .natural
+        lineBreakMode = .byTruncatingMiddle
+        cell?.wraps = false
+        cell?.isScrollable = false
+        translatesAutoresizingMaskIntoConstraints = false
+        setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+    }
+}
+
 extension PhasmWorkspaceStatusPillView: PhasmThemeRefreshable {
     func refreshTheme() {
         applyAppearance()

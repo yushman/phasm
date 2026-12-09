@@ -69,7 +69,7 @@ final class DiffContentView: NSView, PhasmThemeRefreshable {
     )
     private var reviewBarHeightConstraint: NSLayoutConstraint?
 
-    private let headerLabel = NSTextField(labelWithString: "")
+    private let headerLabel = PhasmSelectablePathLabel()
     private let prevFileButton = PhasmHoverButton(
         symbolName: "chevron.up",
         lucideName: "chevron-up",
@@ -214,9 +214,6 @@ final class DiffContentView: NSView, PhasmThemeRefreshable {
 
         headerLabel.font = .systemFont(ofSize: 12.5, weight: .medium)
         headerLabel.textColor = PhasmColors.textPrimary
-        headerLabel.lineBreakMode = .byTruncatingMiddle
-        headerLabel.translatesAutoresizingMaskIntoConstraints = false
-        headerLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
         hunkIndicatorLabel.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
         hunkIndicatorLabel.textColor = PhasmColors.textSecondary
@@ -536,9 +533,11 @@ final class DiffContentView: NSView, PhasmThemeRefreshable {
         let commitContext = currentCommitContext
         let readOnlyMode = isReadOnlyMode
         let inlineReviewEnabled = isInlineReviewEnabled
+        let nextHeaderTitle: String
+        let nextHeaderToolTip: String
         if let customHeaderTitle = currentCustomHeaderTitle {
-            headerLabel.stringValue = customHeaderTitle
-            headerLabel.toolTip = currentCustomHeaderToolTip ?? customHeaderTitle
+            nextHeaderTitle = customHeaderTitle
+            nextHeaderToolTip = currentCustomHeaderToolTip ?? customHeaderTitle
         } else if let leftURL = compareLeftURL, let rightURL = currentFileURL {
             let leftDisplay = FileTreeOperations.formatCopyPath(
                 leftURL,
@@ -550,15 +549,21 @@ final class DiffContentView: NSView, PhasmThemeRefreshable {
                 style: .relativePath,
                 rootURL: currentWorkspaceRootURL
             )
-            headerLabel.stringValue = "\(leftDisplay) ↔ \(rightDisplay)"
-            headerLabel.toolTip = headerLabel.stringValue
+            nextHeaderTitle = "\(leftDisplay) ↔ \(rightDisplay)"
+            nextHeaderToolTip = nextHeaderTitle
         } else if let commitContext {
-            headerLabel.stringValue = "\(currentFileName) — \(commitContext.shortHash): \(commitContext.subject)"
-            headerLabel.toolTip = "\(commitContext.commitHash)\n\(commitContext.subject)"
+            nextHeaderTitle = "\(currentFileName) — \(commitContext.shortHash): \(commitContext.subject)"
+            nextHeaderToolTip = "\(commitContext.commitHash)\n\(commitContext.subject)"
         } else {
             let modeTitle = currentStaged ? "Staged" : (currentIsUntracked ? "Untracked" : "Unstaged")
-            headerLabel.stringValue = "\(currentFileName) — \(modeTitle)"
-            headerLabel.toolTip = headerLabel.stringValue
+            nextHeaderTitle = "\(currentFileName) — \(modeTitle)"
+            nextHeaderToolTip = nextHeaderTitle
+        }
+        if headerLabel.stringValue != nextHeaderTitle {
+            headerLabel.stringValue = nextHeaderTitle
+        }
+        if headerLabel.toolTip != nextHeaderToolTip {
+            headerLabel.toolTip = nextHeaderToolTip
         }
 
         let hunks = currentDiff?.hunks ?? []

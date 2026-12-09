@@ -219,6 +219,9 @@ final class MainAreaViewController: NSViewController {
         for pushPreviewView in pushPreviewViews.values where pushPreviewView.window == nil {
             refreshPhasmThemeHierarchy(in: pushPreviewView)
         }
+        for treeController in projectTreeControllers.values where treeController.isViewLoaded && treeController.view.window == nil {
+            refreshPhasmThemeHierarchy(in: treeController.view)
+        }
         if isViewLoaded {
             refreshPhasmThemeHierarchy(in: view)
         }

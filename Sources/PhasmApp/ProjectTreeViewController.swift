@@ -15,7 +15,7 @@ final class ProjectTreeViewController: NSViewController {
     var onRunPluginAction: ((PluginAction, URL?) -> Void)?
 
     private let pathBar = NSView()
-    private let pathLabel = NSTextField(labelWithString: "")
+    private let pathLabel = PhasmSelectablePathLabel()
     private let newFileButton = PhasmHoverButton(
         symbolName: "doc.badge.plus",
         lucideName: "file-plus",
@@ -92,9 +92,9 @@ final class ProjectTreeViewController: NSViewController {
 
         pathLabel.font = .systemFont(ofSize: 12, weight: .regular)
         pathLabel.textColor = PhasmColors.textSecondary
-        pathLabel.lineBreakMode = .byTruncatingMiddle
-        pathLabel.translatesAutoresizingMaskIntoConstraints = false
-        pathLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        pathLabel.onRefreshTheme = { [weak pathLabel] in
+            pathLabel?.textColor = PhasmColors.textSecondary
+        }
 
         newFileButton.target = self
         newFileButton.action = #selector(newFileTapped)
@@ -260,7 +260,14 @@ final class ProjectTreeViewController: NSViewController {
         }
         self.ignoredNames = ignoredNames
 
-        pathLabel.stringValue = normalizedRoot?.path ?? ""
+        let nextPath = normalizedRoot?.path ?? ""
+        if pathLabel.stringValue != nextPath {
+            pathLabel.stringValue = nextPath
+        }
+        let nextToolTip = normalizedRoot?.path
+        if pathLabel.toolTip != nextToolTip {
+            pathLabel.toolTip = nextToolTip
+        }
         let hasRoot = normalizedRoot != nil
         newFileButton.isEnabled = hasRoot
         newFolderButton.isEnabled = hasRoot

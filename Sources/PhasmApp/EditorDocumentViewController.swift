@@ -21,7 +21,7 @@ final class EditorDocumentViewController: NSViewController {
     let tabID: UUID
 
     private let pathBar = NSView()
-    private let pathLabel = NSTextField(labelWithString: "")
+    private let pathLabel = PhasmSelectablePathLabel()
     private let trailingActionsStack = NSStackView()
     private let markdownModeSwitcher = EditorMarkdownModeSwitcherView()
     private let openInBrowserButton = PhasmHoverButton(
@@ -191,6 +191,13 @@ final class EditorDocumentViewController: NSViewController {
         let fontName: String
         let fontSize: CGFloat
     }
+
+    private struct PathBarRenderState: Equatable {
+        let path: String?
+        let themeSignature: ThemeSignature
+    }
+
+    private var renderedPathBarState: PathBarRenderState?
 
     init(tabID: UUID, fileURL: URL?) {
         self.tabID = tabID
@@ -638,9 +645,7 @@ final class EditorDocumentViewController: NSViewController {
         pathBar.translatesAutoresizingMaskIntoConstraints = false
 
         pathLabel.font = .systemFont(ofSize: 12, weight: .regular)
-        pathLabel.lineBreakMode = .byTruncatingMiddle
-        pathLabel.translatesAutoresizingMaskIntoConstraints = false
-        pathLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        pathLabel.textColor = PhasmColors.textPrimary
 
         markdownModeSwitcher.onSelectMode = { [weak self] showPreview in
             self?.setMarkdownPreviewActive(showPreview)
@@ -700,38 +705,46 @@ final class EditorDocumentViewController: NSViewController {
     }
 
     private func updatePathBar() {
-        if let fileURL {
-            let fullPath = fileURL.path
-            let fileName = fileURL.lastPathComponent
-            let directoryPrefix = String(fullPath.dropLast(fileName.count))
+        let targetState = PathBarRenderState(
+            path: fileURL?.path,
+            themeSignature: currentThemeSignature()
+        )
+        if renderedPathBarState != targetState {
+            renderedPathBarState = targetState
+            if let fileURL {
+                let fullPath = fileURL.path
+                let fileName = fileURL.lastPathComponent
+                let directoryPrefix = String(fullPath.dropLast(fileName.count))
 
-            let paragraph = NSMutableParagraphStyle()
-            paragraph.lineBreakMode = .byTruncatingMiddle
+                let paragraph = NSMutableParagraphStyle()
+                paragraph.lineBreakMode = .byTruncatingMiddle
 
-            let font = NSFont.systemFont(ofSize: 12, weight: .regular)
-            let attributed = NSMutableAttributedString(
-                string: directoryPrefix,
-                attributes: [
-                    .font: font,
-                    .foregroundColor: PhasmColors.textSecondary,
-                    .paragraphStyle: paragraph,
-                ]
-            )
-            attributed.append(
-                NSAttributedString(
-                    string: fileName,
+                let font = NSFont.systemFont(ofSize: 12, weight: .regular)
+                let attributed = NSMutableAttributedString(
+                    string: directoryPrefix,
                     attributes: [
                         .font: font,
-                        .foregroundColor: PhasmColors.textPrimary,
+                        .foregroundColor: PhasmColors.textSecondary,
                         .paragraphStyle: paragraph,
                     ]
                 )
-            )
-            pathLabel.attributedStringValue = attributed
-            pathLabel.toolTip = fullPath
-        } else {
-            pathLabel.stringValue = ""
-            pathLabel.toolTip = nil
+                attributed.append(
+                    NSAttributedString(
+                        string: fileName,
+                        attributes: [
+                            .font: font,
+                            .foregroundColor: PhasmColors.textPrimary,
+                            .paragraphStyle: paragraph,
+                        ]
+                    )
+                )
+                pathLabel.setAttributedPath(attributed, fallbackTextColor: PhasmColors.textPrimary)
+                pathLabel.toolTip = fullPath
+            } else {
+                pathLabel.textColor = PhasmColors.textPrimary
+                pathLabel.stringValue = ""
+                pathLabel.toolTip = nil
+            }
         }
 
         let hasFile = fileURL != nil

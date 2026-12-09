@@ -22,7 +22,7 @@ final class FindInFilesPanelController: NSWindowController, NSWindowDelegate, NS
     private let tableView = NSTableView()
 
     private let splitView = NSSplitView()
-    private let previewPathLabel = NSTextField(labelWithString: "")
+    private let previewPathLabel = PhasmSelectablePathLabel()
     private let previewScrollView = NSScrollView()
     private let previewTextView = FindInFilesPreviewTextView()
     private let previewEmptyLabel = NSTextField(labelWithString: "Select a match to preview")
@@ -328,9 +328,6 @@ final class FindInFilesPanelController: NSWindowController, NSWindowDelegate, NS
 
         previewPathLabel.font = .monospacedSystemFont(ofSize: 11, weight: .medium)
         previewPathLabel.textColor = PhasmColors.textSecondary
-        previewPathLabel.lineBreakMode = .byTruncatingMiddle
-        previewPathLabel.translatesAutoresizingMaskIntoConstraints = false
-        previewPathLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
         let previewHeaderSeparator = PhasmHairlineView(orientation: .horizontal)
 
