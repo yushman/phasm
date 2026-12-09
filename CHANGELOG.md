@@ -6,6 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.4.30] - 2026-12-09
+
+### Added
+- **Lightweight Visual "Last Turn Diff"**: captures workspace-level snapshots via a throwaway `GIT_INDEX_FILE` + `git write-tree` on `OSC 7501` and hook turn transitions (never touching `.git/index`, surviving subsequent `stage`/`commit`), surfaced as a collapsible **Last Turn (N)** section at the top of **Git Changes** with `Prev`/`Next` turn-file navigation and batch inline review (`Send Review → Agent`).
+- **Browser-Like Focus History**: global window-level focus stack across workspaces, tabs, and terminal splits via `⌘[` / `⌘]`, the **View** menu, Command Palette, and the header `⋮` menu, automatically skipping closed targets.
+- **In-App Notification Center & Header Overflow Menu**: global `NotificationEventBus` supporting `Common` (auto-dismiss) and `Important` notifications from agents (`OSC 7501` / hooks) and Git, rendered as floating macOS-style cards with a collapsible stack (`Close all` / per-card dismiss), a `Pin Important Notifications` setting (`pin_important_notifications`, default `true`), and a top-right `⋮` **More Actions** menu.
+
+### Fixed
+- Preserved rich `OSC 7501` permission request messages from Claude Code instead of letting the generic `Notification` hook overwrite them.
+- Activated macOS `UNUserNotificationCenter` unconditionally at launch in bundled `.app` builds without permanently caching transient authorization failures.
+- Made file and directory paths selectable and copyable across editor, diff, project tree, and Find in Files path bars.
+
 ## [0.4.29] - 2026-12-08
 
 ### Added
