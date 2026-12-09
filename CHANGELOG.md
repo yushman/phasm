@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.4.32] - 2026-12-10
+
+### Added
+- **Agent Prompt Overlay**: bottom-right floating HUD panel (`⌘⇧E` or animated `sparkles` ↔ `×` FAB shown only in agent terminals, staying visible below the panel and remaining open on focus loss) featuring a borderless 3-line input that grows upward, up to 5 recent in-memory prompts per pane (truncated to 3 lines, click to fill editor), inline `@` project file mentions replacing the history section while picking, a `+` attach menu (project files, images, and disk files), clipboard image paste (`⌘V`) with removable thumbnail chips, and separate **Paste** (`⇧⌘↩`) and **Send** (`⌘↩`) buttons.
+- **Show Prompt Button Setting**: added **Settings → Agents → Show Prompt Button** (`show_prompt_button`, default `true`) to show or hide the floating prompt FAB in agent terminals while keeping `⌘⇧E` active.
+
+### Changed
+- **Tab Grouping Default**: enabled **Group Tabs** by default across workspaces.
+
 ## [0.4.31] - 2026-12-09
 
 ### Added
