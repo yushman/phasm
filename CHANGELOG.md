@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.4.34] - 2026-12-10
+
+### Fixed
+- Prevented Phasm from holding `git` processes or locking `.git/index.lock`: read-only git commands and `ProjectFileIndex` now run with `GIT_OPTIONAL_LOCKS=0` and `--no-optional-locks -c gc.auto=0`, non-interactive environment variables, per-command timeouts, `Task` cancellation (`SIGTERM` -> `SIGKILL`), and bounded post-exit pipe draining.
+- Coalesced per-workspace git refreshes and `FileWatcher` bursts in `PhasmApp`, avoided worktree re-discovery on plain file saves, cancelled stale turn-diff snapshots, bounded `pushPreview` log queries (`-n 200`), switched worktree status to `-unormal`, and replaced full-repo status fallback in diff loading with path-scoped `isUntracked`.
+
+### Changed
+- Removed dead/legacy code (including obsolete 3-pane `WorkspaceState` types and unused `right_terminal_width` config) and consolidated duplicated helpers across `PhasmCore` and `PhasmApp`.
+- Added `.swift-format`, `.swiftlint.yml`, `.periphery.yml`, `Scripts/lint.sh`, and a GitHub Actions CI lint workflow.
+
 ## [0.4.33] - 2026-12-10
 
 ### Fixed
