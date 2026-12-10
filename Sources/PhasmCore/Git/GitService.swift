@@ -613,7 +613,7 @@ public actor GitService {
         do {
             let result = try await runGit(args, in: repoURL)
             return GitHistoryParser.parseLog(result.stdout)
-        } catch let GitServiceError.commandFailed(_, exitCode, stderr, _)
+        } catch GitServiceError.commandFailed(_, let exitCode, let stderr, _)
             where exitCode == 128 && stderr.localizedCaseInsensitiveContains("does not have any commits yet") {
             return []
         }
