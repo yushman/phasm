@@ -23,7 +23,7 @@ icon/
 *~
 
 # Packaging
-dist/
+/dist/
 Packaging/*.iconset
 .slimspec/changes/
 

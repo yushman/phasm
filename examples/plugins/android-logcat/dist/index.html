@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Android Logcat</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="app">
+    <header class="toolbar">
+      <div class="toolbar-group">
+        <label class="sr-only" for="device-select">Android Device</label>
+        <select id="device-select" class="select" title="Select Android device">
+          <option value="">Loading devices...</option>
+        </select>
+        <button id="refresh-btn" class="btn" type="button" title="Refresh devices">Refresh</button>
+      </div>
+
+      <div class="toolbar-divider"></div>
+
+      <div class="toolbar-group">
+        <button id="toggle-stream-btn" class="btn btn-primary" type="button">Start</button>
+        <button id="pause-btn" class="btn" type="button" disabled>Pause</button>
+        <button id="clear-btn" class="btn" type="button">Clear</button>
+      </div>
+
+      <div class="toolbar-spacer"></div>
+
+      <div class="toolbar-group">
+        <span id="status-badge" class="status-badge" data-state="idle">
+          <span class="status-dot"></span>
+          <span id="status-text">Idle</span>
+        </span>
+      </div>
+    </header>
+
+    <section class="filterbar">
+      <div id="level-pills" class="level-pills" role="group" aria-label="Minimum log level">
+        <button class="pill active" type="button" data-level="V" title="Verbose and above">V</button>
+        <button class="pill" type="button" data-level="D" title="Debug and above">D</button>
+        <button class="pill" type="button" data-level="I" title="Info and above">I</button>
+        <button class="pill" type="button" data-level="W" title="Warn and above">W</button>
+        <button class="pill" type="button" data-level="E" title="Error and above">E</button>
+        <button class="pill" type="button" data-level="F" title="Fatal only">F</button>
+      </div>
+
+      <div class="search-wrap">
+        <input
+          id="search-input"
+          class="search-input"
+          type="search"
+          placeholder="Filter tag, message, PID, or /regex/"
+          spellcheck="false"
+          autocomplete="off"
+        />
+        <span id="regex-error" class="regex-error" hidden>Invalid regex</span>
+      </div>
+
+      <label class="toggle-label" title="Automatically scroll to newest logs">
+        <input id="autoscroll-toggle" type="checkbox" checked />
+        <span>Auto-scroll</span>
+      </label>
+
+      <div class="filterbar-meta">
+        <span id="line-count" class="line-count">0 lines</span>
+        <button id="send-selected-btn" class="btn btn-accent" type="button" disabled title="Paste selected lines into active terminal">
+          Send to Agent
+        </button>
+      </div>
+    </section>
+
+    <div id="error-banner" class="error-banner" hidden>
+      <span id="error-banner-text"></span>
+      <button id="error-banner-retry" class="btn btn-sm" type="button">Retry</button>
+    </div>
+
+    <main id="log-viewport" class="log-viewport" tabindex="0">
+      <div id="empty-state" class="empty-state">
+        <div id="empty-title" class="empty-title">No logs yet</div>
+        <div id="empty-subtitle" class="empty-subtitle">Select a device and click Start to stream Android logcat.</div>
+      </div>
+      <div id="log-list" class="log-list" role="log" aria-live="off"></div>
+    </main>
+
+    <div id="toast" class="toast" hidden></div>
+  </div>
+
+  <script type="module" src="./main.js"></script>
+</body>
+</html>
