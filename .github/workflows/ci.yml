@@ -19,4 +19,4 @@ jobs:
           fi
 
       - name: Run linters
-        run: ./Scripts/lint.sh --require-all
+        run: ./Scripts/lint.sh --require-all --swift-format-config .swift-format.ci

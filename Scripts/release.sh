@@ -13,7 +13,7 @@ TAG="v${VERSION}"
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
-./Scripts/lint.sh
+./Scripts/lint.sh --require-all
 swift build
 swift test
 

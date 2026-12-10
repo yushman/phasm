@@ -6,33 +6,45 @@ cd "$ROOT_DIR"
 
 REQUIRE_ALL=false
 RUN_PERIPHERY=false
+SWIFT_FORMAT_CONFIG=".swift-format"
 
-for arg in "$@"; do
-  case "$arg" in
+while [[ $# -gt 0 ]]; do
+  case "$1" in
     --require-all)
       REQUIRE_ALL=true
+      shift
       ;;
     --periphery)
       RUN_PERIPHERY=true
+      shift
+      ;;
+    --swift-format-config)
+      if [[ $# -lt 2 ]]; then
+        echo "ERROR: --swift-format-config requires a path argument." >&2
+        exit 1
+      fi
+      SWIFT_FORMAT_CONFIG="$2"
+      shift 2
       ;;
     -h|--help)
       cat <<EOF
-Usage: ./Scripts/lint.sh [--require-all] [--periphery]
+Usage: ./Scripts/lint.sh [--require-all] [--periphery] [--swift-format-config <path>]
 
 Runs:
   1. ./Scripts/check-concurrency.sh
-  2. xcrun swift-format lint (syntax lint rules via .swift-format)
+  2. xcrun swift-format lint (syntax lint rules via .swift-format or --swift-format-config)
   3. swiftlint lint --strict (via .swiftlint.yml)
   4. periphery scan (only when --periphery is passed, via .periphery.yml)
 
 Options:
-  --require-all  Fail if optional local tools (swiftlint) are not installed.
-  --periphery    Also run Periphery dead-code scan (requires a Swift build).
+  --require-all                 Fail if optional local tools (swiftlint) are not installed.
+  --periphery                   Also run Periphery dead-code scan (requires a Swift build).
+  --swift-format-config <path>  Override swift-format config path (default: .swift-format).
 EOF
       exit 0
       ;;
     *)
-      echo "ERROR: Unknown argument '$arg'." >&2
+      echo "ERROR: Unknown argument '$1'." >&2
       exit 1
       ;;
   esac
@@ -41,9 +53,9 @@ done
 echo "==> Concurrency check"
 ./Scripts/check-concurrency.sh
 
-echo "==> swift-format lint"
+echo "==> swift-format lint ($SWIFT_FORMAT_CONFIG)"
 if xcrun --find swift-format >/dev/null 2>&1; then
-  SWIFT_FORMAT_OUTPUT="$(xcrun swift-format lint --configuration .swift-format --parallel --recursive Sources 2>&1 || true)"
+  SWIFT_FORMAT_OUTPUT="$(xcrun swift-format lint --configuration "$SWIFT_FORMAT_CONFIG" --parallel --recursive Sources 2>&1 || true)"
   SWIFT_FORMAT_ISSUES="$(printf '%s\n' "$SWIFT_FORMAT_OUTPUT" | grep -vE '^$|\[(Indentation|AddLines|Spacing|LineLength|TrailingComma|RemoveLines)\]' || true)"
   if [[ -n "$SWIFT_FORMAT_ISSUES" ]]; then
     printf '%s\n' "$SWIFT_FORMAT_ISSUES" >&2
