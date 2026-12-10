@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.4.33] - 2026-12-10
+
+### Fixed
+- Prevented vertical upward scroll drift when scrolling horizontally in the **Find in Files** (`⌘⇧F`) preview pane.
+
 ## [0.4.32] - 2026-12-10
 
 ### Added
