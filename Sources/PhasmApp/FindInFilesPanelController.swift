@@ -23,9 +23,10 @@ final class FindInFilesPanelController: NSWindowController, NSWindowDelegate, NS
 
     private let splitView = NSSplitView()
     private let previewPathLabel = PhasmSelectablePathLabel()
-    private let previewScrollView = NSScrollView()
+    private let previewScrollView = FindInFilesPreviewScrollView()
     private let previewTextView = FindInFilesPreviewTextView()
     private let previewEmptyLabel = NSTextField(labelWithString: "Select a match to preview")
+    private var previewContentSize: NSSize = .zero
 
     private let searchService = RipgrepSearchService()
     private var rootURL: URL?
@@ -152,6 +153,10 @@ final class FindInFilesPanelController: NSWindowController, NSWindowDelegate, NS
         closePanel()
     }
 
+    func windowDidResize(_ notification: Notification) {
+        updatePreviewDocumentSize()
+    }
+
     func controlTextDidChange(_ obj: Notification) {
         scheduleSearch(debounce: true)
     }
@@ -203,6 +208,10 @@ final class FindInFilesPanelController: NSWindowController, NSWindowDelegate, NS
 
     func splitView(_ splitView: NSSplitView, constrainMaxCoordinate proposedMaximumPosition: CGFloat, ofSubviewAt dividerIndex: Int) -> CGFloat {
         max(120, splitView.bounds.height - 120)
+    }
+
+    func splitViewDidResizeSubviews(_ notification: Notification) {
+        updatePreviewDocumentSize()
     }
 
     @objc private func tableDoubleClicked() {
@@ -338,8 +347,8 @@ final class FindInFilesPanelController: NSWindowController, NSWindowDelegate, NS
         previewTextView.drawsBackground = true
         previewTextView.backgroundColor = PhasmColors.mainBackground
         previewTextView.textContainerInset = NSSize(width: 8, height: 6)
-        previewTextView.isHorizontallyResizable = true
-        previewTextView.isVerticallyResizable = true
+        previewTextView.isHorizontallyResizable = false
+        previewTextView.isVerticallyResizable = false
         previewTextView.autoresizingMask = []
         previewTextView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
         previewTextView.textContainer?.widthTracksTextView = false
@@ -356,6 +365,8 @@ final class FindInFilesPanelController: NSWindowController, NSWindowDelegate, NS
         previewScrollView.hasHorizontalScroller = true
         previewScrollView.autohidesScrollers = true
         previewScrollView.usesPredominantAxisScrolling = true
+        previewScrollView.automaticallyAdjustsContentInsets = false
+        previewScrollView.contentView.automaticallyAdjustsContentInsets = false
         previewScrollView.drawsBackground = true
         previewScrollView.backgroundColor = PhasmColors.mainBackground
         previewScrollView.translatesAutoresizingMaskIntoConstraints = false
@@ -579,6 +590,8 @@ final class FindInFilesPanelController: NSWindowController, NSWindowDelegate, NS
         currentPreviewMatch = nil
         previewPathLabel.stringValue = ""
         previewTextView.textStorage?.setAttributedString(NSAttributedString())
+        previewContentSize = .zero
+        updatePreviewDocumentSize()
         previewEmptyLabel.stringValue = message
         previewEmptyLabel.isHidden = false
     }
@@ -609,6 +622,8 @@ final class FindInFilesPanelController: NSWindowController, NSWindowDelegate, NS
                 self.renderPreview(match: match, lines: lines)
             case .failure(let error):
                 self.previewTextView.textStorage?.setAttributedString(NSAttributedString())
+                self.previewContentSize = .zero
+                self.updatePreviewDocumentSize()
                 self.previewEmptyLabel.stringValue = error.message
                 self.previewEmptyLabel.isHidden = false
             }
@@ -665,6 +680,8 @@ final class FindInFilesPanelController: NSWindowController, NSWindowDelegate, NS
     private func renderPreview(match: ProjectSearchMatch, lines: [String]) {
         guard !lines.isEmpty else {
             previewTextView.textStorage?.setAttributedString(NSAttributedString())
+            previewContentSize = .zero
+            updatePreviewDocumentSize()
             previewEmptyLabel.stringValue = "Empty file"
             previewEmptyLabel.isHidden = false
             return
@@ -755,16 +772,34 @@ final class FindInFilesPanelController: NSWindowController, NSWindowDelegate, NS
            let textContainer = previewTextView.textContainer
         {
             layoutManager.ensureLayout(for: textContainer)
+            let usedRect = layoutManager.usedRect(for: textContainer)
+            let inset = previewTextView.textContainerInset
+            previewContentSize = NSSize(
+                width: ceil(usedRect.maxX + inset.width * 2),
+                height: ceil(usedRect.maxY + inset.height * 2)
+            )
+            updatePreviewDocumentSize()
             let glyphRange = layoutManager.glyphRange(forCharacterRange: matchLineCharRange, actualCharacterRange: nil)
             let lineRect = layoutManager.boundingRect(forGlyphRange: glyphRange, in: textContainer)
             let clipView = previewScrollView.contentView
             let visibleHeight = clipView.bounds.height
-            let targetY = max(0, lineRect.midY + previewTextView.textContainerInset.height - (visibleHeight / 2))
+            let targetY = max(0, lineRect.midY + inset.height - (visibleHeight / 2))
             let targetOrigin = clipView.constrainBoundsRect(
                 NSRect(origin: NSPoint(x: 0, y: targetY), size: clipView.bounds.size)
             ).origin
             clipView.scroll(to: targetOrigin)
             previewScrollView.reflectScrolledClipView(clipView)
+        }
+    }
+
+    private func updatePreviewDocumentSize() {
+        let clipSize = previewScrollView.contentView.bounds.size
+        let targetSize = NSSize(
+            width: max(clipSize.width, previewContentSize.width),
+            height: max(clipSize.height, previewContentSize.height)
+        )
+        if previewTextView.frame.size != targetSize || previewTextView.frame.origin != .zero {
+            previewTextView.frame = NSRect(origin: .zero, size: targetSize)
         }
     }
 
@@ -809,8 +844,40 @@ private final class FindInFilesPanel: NSPanel {
 }
 
 @MainActor
+private final class FindInFilesPreviewScrollView: NSScrollView {
+    override func scrollWheel(with event: NSEvent) {
+        if event.scrollingDeltaX != 0 && event.scrollingDeltaY == 0 {
+            let savedY = contentView.bounds.origin.y
+            super.scrollWheel(with: event)
+            if abs(contentView.bounds.origin.y - savedY) > 0.001 {
+                contentView.scroll(to: NSPoint(x: contentView.bounds.origin.x, y: savedY))
+                reflectScrolledClipView(contentView)
+            }
+            return
+        }
+        super.scrollWheel(with: event)
+    }
+}
+
+@MainActor
 private final class FindInFilesPreviewTextView: NSTextView {
     var onDoubleClick: (() -> Void)?
+
+    convenience init() {
+        let textStorage = NSTextStorage()
+        let layoutManager = NSLayoutManager()
+        layoutManager.allowsNonContiguousLayout = false
+        textStorage.addLayoutManager(layoutManager)
+
+        let textContainer = NSTextContainer(
+            size: NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+        )
+        textContainer.widthTracksTextView = false
+        textContainer.heightTracksTextView = false
+        layoutManager.addTextContainer(textContainer)
+
+        self.init(frame: .zero, textContainer: textContainer)
+    }
 
     override func mouseDown(with event: NSEvent) {
         if event.clickCount == 2 {
