@@ -60,7 +60,7 @@ Use the unified Git sidebar (`⌘9`) — switched from the left rail between **B
 
 ### Everything in Tabs
 
-Code editors, Git diffs, Ghostty terminals, and AI agents live in one unified tab bar — no separate bottom terminal drawer. Split panes right (`⌘\`) or down (`⌘⇧\`), drag tabs across panes, organize tabs by category (**Files**, **Agents**, **Terminals**, **CodeEditors**, **Diffs**) with **Group Tabs** (enabled by default) and **Sort Tabs** in the header `⋮` menu, use the right-click tab menu (close others/unmodified, copy path, reveal in Finder, open in another workspace, or move into a split), and rely on automatic LRU cleanup to keep old unmodified tabs out of the way.
+Code editors, Git diffs, Ghostty terminals, and AI agents live in one unified tab bar — no separate bottom terminal drawer. Split panes right (`⌘\`) or down (`⌘⇧\`), drag tabs across panes, organize tabs by category (**Files**, **Agents**, **Terminals**, **CodeEditors**, **Diffs**, **Plugins**) with **Group Tabs** (enabled by default) and **Sort Tabs** in the header `⋮` menu, use the right-click tab menu (close others/unmodified, copy path, reveal in Finder, open in another workspace, or move into a split), and rely on automatic LRU cleanup to keep old unmodified tabs out of the way.
 
 <p align="center">
   <img src="Sources/PhasmApp/Resources/Onboarding/unified-tabs.png" alt="Unified Tab Space">
@@ -100,6 +100,7 @@ Keep multiple repositories open side by side in a single window with isolated fi
 - **Markdown Live Preview (`⌘⇧V`) & Scratch Files (`⌘⇧N`)** — Toggle themed GitHub-Flavored Markdown preview with inline offline Mermaid diagrams (and standalone `.mmd`/`.mermaid` files) directly in the editor path bar (or open HTML files in your default browser), and jot down ephemeral notes in global Scratch files with automatic empty-file cleanup and 30-day TTL pruning.
 - **One Monokai Dark, Ghostty Sync & Custom Theme Editor** — Ships with a crisp One Monokai Dark default palette, automatic **Ghostty (Auto)** theme sync, and a visual **Custom Theme Editor (`Custom...`)** to tweak UI and syntax colors with live preview.
 - **Terminal Font, Cold Resume & In-App Updates** — Customize terminal font family/size (`terminal_font_name`, `terminal_font_size`) layered over `~/.config/ghostty/config`, enable `restore_terminals = true` to re-launch open terminal tabs/splits and cold-resume supported CLI agent sessions on relaunch, and stay up to date via **Phasm → Check for Updates…** with automatic SHA-256 verification.
+- **WebView & TypeScript Plugin Views (`[[views]]`)** — Declare `[[views]]` in `plugin.toml` to open interactive HTML/CSS/TypeScript UIs as native `WKWebView` tabs via Command Palette (`⇧⌘P`), with live theme CSS variables and a `window.phasm` JS bridge (context, files, terminal paste, `exec`, streaming `spawn`; example in [examples/plugins/android-logcat](examples/plugins/android-logcat)).
 
 <table>
   <tr>
@@ -142,7 +143,7 @@ Downloads the latest release, verifies its SHA-256 checksum, and installs `Phasm
 
 ### Manual Download
 
-1. Download `Phasm-0.4.25-arm64.zip` from [GitHub Releases](../../releases).
+1. Download `Phasm-0.4.35-arm64.zip` from [GitHub Releases](../../releases).
 2. Unzip and drag `Phasm.app` into `/Applications`.
 3. Release builds are ad-hoc signed. If macOS Gatekeeper blocks the app on first launch, clear quarantine:
 

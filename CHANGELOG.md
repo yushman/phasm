@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.4.35] - 2026-12-11
+
+### Added
+- **WebView & TypeScript Plugin Views (`[[views]]`)**: plugins can declare `[[views]]` in `plugin.toml` (`id`, `name`, `entry`, `dev_url`, `icon`, `singleton`) to open interactive HTML/CSS/TypeScript UIs in native `WKWebView` tabs via Command Palette (`⇧⌘P`) under the new **Plugins** tab category, served over `phasm-plugin://` with path-traversal protection, Safari Web Inspector support (`isInspectable`), live `PhasmTheme` CSS variable injection, and a `window.phasm` JS bridge (`getContext`, `openFile`, `pasteToTerminal`, `exec`, streaming `spawn`/`kill` with batched output, and theme/context events).
+- **Android Logcat Example Plugin**: added a zero-dependency TypeScript `[[views]]` example plugin in `examples/plugins/android-logcat/`.
+
+### Changed
+- **Movable & Resizable Agent Prompt Overlay**: the floating Agent Prompt panel (`⌘⇧E`) can now be dragged by its header and resized, persisting its custom terminal-relative position and size across tabs and launches; double-click the header to reset to defaults.
+
 ## [0.4.34] - 2026-12-10
 
 ### Fixed
