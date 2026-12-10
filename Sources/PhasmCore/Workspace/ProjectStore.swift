@@ -436,7 +436,7 @@ public struct SavedTabItem: Codable, Identifiable, Equatable, Sendable {
                 rightPath: right.standardizedFileURL.path
             )
             self.isPinned = tab.isPinned
-        case .commitDiff, .turnDiff, .pushPreview:
+        case .commitDiff, .turnDiff, .pushPreview, .pluginView:
             return nil
         case .terminal(let session):
             self.id = tab.id

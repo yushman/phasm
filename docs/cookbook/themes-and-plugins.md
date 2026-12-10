@@ -69,7 +69,7 @@ Phasm discovers declarative plugins automatically from two directories:
 1. Global: `~/.config/phasm/plugins/<plugin-name>/plugin.toml`
 2. Project: `<workspace>/.phasm/plugins/<plugin-name>/plugin.toml`
 
-A `plugin.toml` manifest can contribute themes (`[[themes]]`), agent presets (`[[agents]]`), formatters (`[[formatters]]`), and custom actions (`[[actions]]`) without compiling any native code:
+A `plugin.toml` manifest can contribute themes (`[[themes]]`), agent presets (`[[agents]]`), formatters (`[[formatters]]`), custom actions (`[[actions]]`), and WebView plugin tabs (`[[views]]`) without compiling any native code:
 
 ```toml
 [plugin]
@@ -104,6 +104,69 @@ in_terminal = false
 - Relative executable paths starting with `./` or `../` resolve against the plugin's directory.
 
 Custom `[[actions]]` can also be declared directly in `~/.config/phasm/config.toml` or `.phasm.toml`.
+
+## WebView & TypeScript Plugin Views (`[[views]]`)
+
+Plugins can declare custom interactive tabs rendered in an embedded `WKWebView` using plain HTML/JS or TypeScript. Views appear in the **Command Palette** (`⇧⌘P`) and open as tabs in Phasm's main area.
+
+```toml
+[plugin]
+id = "android-logcat"
+name = "Android Logcat"
+version = "0.1.0"
+
+[[views]]
+id = "logcat"
+name = "Android Logcat"
+entry = "dist/index.html"
+icon = "list.bullet.rectangle"
+singleton = true
+# dev_url = "http://localhost:5173"
+```
+
+### `[[views]]` Manifest Fields
+
+- `name` (required) — Display name shown in the Command Palette and tab bar.
+- `entry` (required) — Plugin-relative path to the HTML entry file (served via `phasm-plugin://<plugin-id>/<entry>`; path traversal outside the plugin directory is blocked).
+- `id` (optional) — Unique view identifier within the plugin (defaults to a slug of `name`). Project plugins override global views with the same `(plugin.id, view.id)`.
+- `dev_url` (optional) — Local development server URL (`http(s)://localhost` or `http(s)://127.0.0.1` only). When set, Phasm loads `dev_url` instead of `entry`.
+- `icon` (optional) — SF Symbol name for the tab icon.
+- `singleton` (optional, default `true`) — When `true`, opening the view focuses an existing tab instead of creating a duplicate.
+
+### `window.phasm` JS Bridge API
+
+Phasm injects `window.phasm` at document start before your scripts execute:
+
+| Method | Signature | Description |
+| --- | --- | --- |
+| `getContext` | `() => Promise<{ workspaceRoot: string \| null, pluginDir: string, pluginId: string, viewId: string, theme }>` | Returns current workspace root, plugin metadata, and active theme (`{ appearance: "dark" \| "light", colors }`). |
+| `openFile` | `(path: string, line?: number, column?: number) => Promise<null>` | Opens a file in Phasm's editor. Relative paths resolve against `workspaceRoot` (or `pluginDir`); `~` is expanded. |
+| `pasteToTerminal` | `(text: string, sendEnter?: boolean) => Promise<boolean>` | Pastes text into the active terminal tab (optionally pressing Enter). Returns `true` if pasted. |
+| `exec` | `(command: string, args?: string[], options?: { cwd?: string, env?: Record<string, string> }) => Promise<{ exitCode: number, stdout: string, stderr: string }>` | Runs a command to completion and returns its exit code and output. |
+| `spawn` | `(command: string, args?: string[], options?: { cwd?: string, env?: Record<string, string> }) => Promise<{ pid: string }>` | Spawns a long-running streaming process and returns a handle `pid`. All spawned processes are killed automatically when the tab closes. |
+| `kill` | `(pid: string) => Promise<null>` | Terminates a spawned process by `pid`. |
+| `onProcessOutput` | `(pid: string, cb: (event: { stream: "stdout" \| "stderr", data: string }) => void) => () => void` | Subscribes to stdout/stderr chunks for a spawned process. Returns an unsubscribe function. |
+| `onProcessExit` | `(pid: string, cb: (event: { exitCode: number }) => void) => () => void` | Subscribes to process exit for a spawned process. Returns an unsubscribe function. |
+| `onThemeChange` | `(cb: (theme: { appearance: "dark" \| "light", colors }) => void) => () => void` | Fires when Phasm's theme or macOS appearance changes. Returns an unsubscribe function. |
+| `onContextChange` | `(cb: (ctx) => void) => () => void` | Fires when the active workspace root changes. Returns an unsubscribe function. |
+
+### Theme CSS Variables & Debugging
+
+Phasm automatically injects a `<style id="phasm-theme-vars">` sheet onto `:root` and keeps it synced when themes change:
+
+- `color-scheme` (`dark` or `light`)
+- `--phasm-bg`, `--phasm-surface`, `--phasm-surface-elevated`
+- `--phasm-text`, `--phasm-text-secondary`, `--phasm-border`
+- `--phasm-accent`, `--phasm-danger`, `--phasm-warning`, `--phasm-success`
+- `--phasm-font-sans`, `--phasm-font-mono`
+
+Debugging tips:
+- Press **`⌘R`** inside a focused plugin tab to reload it.
+- WebViews have `isInspectable` enabled: enable Safari's Develop menu and open **Safari → Develop → \<Your Mac\> → Phasm** to use Web Inspector, Console, and Network tools.
+
+### Example Plugin
+
+See [`examples/plugins/android-logcat/`](../../examples/plugins/android-logcat/) for a complete, zero-dependency TypeScript + prebuilt `dist/` example featuring live `adb logcat` streaming, level/regex filtering, clickable stacktrace links via `openFile`, and **Send to Agent** via `pasteToTerminal`.
 
 ## Default File Associations
 

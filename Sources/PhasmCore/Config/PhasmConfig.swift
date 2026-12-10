@@ -162,6 +162,7 @@ public struct PhasmConfig: Sendable, Equatable {
     public var gitStagingMode: GitStagingMode
     public var formatters: [FormatterPreset]
     public var actions: [PluginAction]
+    public var pluginViews: [PluginView]
     public var themes: [PhasmColorPalette]
     public var plugins: [PhasmPlugin]
 
@@ -186,6 +187,7 @@ public struct PhasmConfig: Sendable, Equatable {
         gitStagingMode: GitStagingMode = .multiFile,
         formatters: [FormatterPreset] = [],
         actions: [PluginAction] = [],
+        pluginViews: [PluginView] = [],
         themes: [PhasmColorPalette] = [],
         plugins: [PhasmPlugin] = []
     ) {
@@ -209,6 +211,7 @@ public struct PhasmConfig: Sendable, Equatable {
         self.gitStagingMode = gitStagingMode
         self.formatters = formatters
         self.actions = actions
+        self.pluginViews = pluginViews
         self.themes = themes
         self.plugins = plugins
     }
@@ -362,6 +365,7 @@ public enum PhasmConfigLoader {
         var agentTables: [ParsedAgentTable]
         var formatterTables: [[String: String]]
         var actionTables: [[String: String]]
+        var viewTables: [[String: String]]
         var themeTables: [[String: String]]
         var hasSyntaxError: Bool
     }
@@ -600,6 +604,63 @@ public enum PhasmConfigLoader {
             )
         } else {
             config.actions.append(candidate)
+        }
+    }
+
+    static func buildViews(
+        from tables: [[String: String]],
+        pluginID: String,
+        pluginDirectory: URL
+    ) -> [PluginView] {
+        var result: [PluginView] = []
+        for table in tables {
+            guard let rawName = table["name"],
+                  let name = parseString(rawName)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !name.isEmpty,
+                  let rawEntry = table["entry"],
+                  let entry = parseString(rawEntry)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !entry.isEmpty else {
+                continue
+            }
+
+            let explicitID = table["id"]
+                .flatMap(parseString)
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .flatMap { $0.isEmpty ? nil : $0 }
+
+            let devURL = (table["dev_url"] ?? table["devurl"])
+                .flatMap(parseString)
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .flatMap { $0.isEmpty ? nil : $0 }
+
+            let icon = table["icon"]
+                .flatMap(parseString)
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .flatMap { $0.isEmpty ? nil : $0 }
+
+            let singleton = table["singleton"].flatMap(parseBool) ?? true
+
+            result.append(PluginView(
+                id: explicitID,
+                pluginID: pluginID,
+                name: name,
+                entry: entry,
+                devURL: devURL,
+                icon: icon,
+                singleton: singleton,
+                pluginDirectory: pluginDirectory
+            ))
+        }
+        return result
+    }
+
+    static func upsertView(_ candidate: PluginView, into config: inout PhasmConfig) {
+        if let existingIndex = config.pluginViews.firstIndex(where: {
+            $0.pluginID == candidate.pluginID && $0.id == candidate.id
+        }) {
+            config.pluginViews[existingIndex] = candidate
+        } else {
+            config.pluginViews.append(candidate)
         }
     }
 
@@ -855,6 +916,7 @@ public enum PhasmConfigLoader {
         var agentTables: [ParsedAgentTable] = []
         var formatterTables: [[String: String]] = []
         var actionTables: [[String: String]] = []
+        var viewTables: [[String: String]] = []
         var themeTables: [[String: String]] = []
         var currentSection = ""
         var currentArrayTable: String?
@@ -879,6 +941,8 @@ public enum PhasmConfigLoader {
                     formatterTables.append([:])
                 } else if normalizedTable == "actions" {
                     actionTables.append([:])
+                } else if normalizedTable == "views" {
+                    viewTables.append([:])
                 } else if normalizedTable == "themes" {
                     themeTables.append([:])
                 }
@@ -921,6 +985,8 @@ public enum PhasmConfigLoader {
                     formatterTables[formatterTables.count - 1][key.lowercased()] = rawVal
                 } else if currentArrayTable == "actions", !actionTables.isEmpty {
                     actionTables[actionTables.count - 1][key.lowercased()] = rawVal
+                } else if currentArrayTable == "views", !viewTables.isEmpty {
+                    viewTables[viewTables.count - 1][key.lowercased()] = rawVal
                 } else if currentArrayTable == "themes", !themeTables.isEmpty {
                     themeTables[themeTables.count - 1][key.lowercased()] = rawVal
                 }
@@ -934,6 +1000,7 @@ public enum PhasmConfigLoader {
             agentTables: agentTables,
             formatterTables: formatterTables,
             actionTables: actionTables,
+            viewTables: viewTables,
             themeTables: themeTables,
             hasSyntaxError: hasSyntaxError
         )

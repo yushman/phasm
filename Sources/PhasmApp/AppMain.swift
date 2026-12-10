@@ -3622,6 +3622,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         commandPaletteController.show(
             relativeTo: window,
             actions: matching,
+            pluginViews: activeConfig.pluginViews,
             themes: availableThemePalettes,
             activeTheme: currentTheme,
             includeGitFileCommands: canShowGitHistoryForActiveFile,
@@ -3629,6 +3630,14 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             canNavigateForward: canNavigateFocusForward,
             cookbookIndex: cookbookIndexProvider?()
         )
+    }
+
+    private func openPluginView(_ pluginView: PluginView) {
+        guard appState.activeWorkspace != nil else { return }
+        appState.updateActiveWorkspace { context in
+            _ = context.openPluginView(pluginView)
+        }
+        syncUI()
     }
 
     private func runPluginActionFromPalette(_ action: PluginAction) {
@@ -3830,7 +3839,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             switch activeTab.kind {
             case .file, .diff, .commitDiff, .turnDiff:
                 return true
-            case .compareFiles, .pushPreview, .projectTree, .terminal:
+            case .compareFiles, .pushPreview, .projectTree, .terminal, .pluginView:
                 return false
             }
         }
@@ -5188,7 +5197,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         switch sourceTab.kind {
         case .file, .diff:
             break
-        case .compareFiles, .commitDiff, .turnDiff, .pushPreview, .projectTree, .terminal:
+        case .compareFiles, .commitDiff, .turnDiff, .pushPreview, .projectTree, .terminal, .pluginView:
             return
         }
 
@@ -5938,7 +5947,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                     }
                 case .terminal:
                     self.mainAreaController.focusActiveTerminal(in: self.appState.activeWorkspace!)
-                case .file, .projectTree:
+                case .file, .projectTree, .pluginView:
                     break
                 }
             }
@@ -6284,6 +6293,21 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             }
             self?.syncUI()
         }
+        mainAreaController.onPluginOpenFile = { [weak self] url, line, column in
+            self?.appState.updateActiveWorkspace { context in
+                context.openFile(url, line: line, column: column)
+            }
+            self?.syncUI()
+        }
+        mainAreaController.onPluginPasteToTerminal = { [weak self] text, sendEnter in
+            guard let self,
+                  let workspace = self.appState.activeWorkspace,
+                  let tabID = workspace.preferredTerminalTabID() else {
+                return false
+            }
+            let payload = sendEnter ? text + "\n" : text
+            return self.pasteTextToTerminal(payload, tabID: tabID, in: workspace.id)
+        }
 
         quickOpenController.onSelectFile = { [weak self] url in
             self?.appState.updateActiveWorkspace { context in
@@ -6322,6 +6346,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 
         commandPaletteController.onSelectAction = { [weak self] action in
             self?.runPluginActionFromPalette(action)
+        }
+        commandPaletteController.onSelectPluginView = { [weak self] view in
+            self?.openPluginView(view)
         }
         commandPaletteController.onSelectTheme = { [weak self] theme in
             self?.onRequestSelectTheme?(theme)
@@ -6425,7 +6452,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                         return
                     }
                 }
-            case .diff, .compareFiles, .commitDiff, .turnDiff, .pushPreview, .projectTree:
+            case .diff, .compareFiles, .commitDiff, .turnDiff, .pushPreview, .projectTree, .pluginView:
                 break
             }
         }
@@ -6497,7 +6524,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 if let fileURL = tab.fileURL, !ScratchFileStore.isScratchFile(fileURL), tab.isDirty {
                     dirtyNonScratchTabs.append((workspace.id, tab.id, fileURL, tab.title))
                 }
-            case .diff, .compareFiles, .commitDiff, .turnDiff, .pushPreview, .projectTree:
+            case .diff, .compareFiles, .commitDiff, .turnDiff, .pushPreview, .projectTree, .pluginView:
                 break
             }
         }
@@ -7637,7 +7664,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 switch tab.kind {
                 case .diff, .compareFiles:
                     loadDiff(for: tab, in: workspace.id)
-                case .commitDiff, .turnDiff, .pushPreview, .file, .projectTree, .terminal:
+                case .commitDiff, .turnDiff, .pushPreview, .file, .projectTree, .terminal, .pluginView:
                     break
                 }
             }
@@ -7787,7 +7814,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 loadDiff(for: updatedTab, in: workspace.id)
             }
 
-        case .compareFiles, .commitDiff, .pushPreview, .file, .projectTree, .terminal:
+        case .compareFiles, .commitDiff, .pushPreview, .file, .projectTree, .terminal, .pluginView:
             return
         }
     }
@@ -7966,7 +7993,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 self.syncUI()
             }
 
-        case .pushPreview, .file, .projectTree, .terminal:
+        case .pushPreview, .file, .projectTree, .terminal, .pluginView:
             return
         }
     }

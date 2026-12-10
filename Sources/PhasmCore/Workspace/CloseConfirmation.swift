@@ -116,7 +116,7 @@ extension WorkspaceContext {
                     if tab.isDirty {
                         dirtyFileCount += 1
                     }
-                case .diff, .compareFiles, .commitDiff, .turnDiff, .pushPreview, .projectTree:
+                case .diff, .compareFiles, .commitDiff, .turnDiff, .pushPreview, .projectTree, .pluginView:
                     break
                 }
             }

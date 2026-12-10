@@ -109,6 +109,8 @@ final class MainAreaViewController: NSViewController {
     var onTerminalLeafFocused: ((UUID, UUID) -> Void)?
     var onTerminalCloseLeaf: ((UUID, UUID, Bool) -> Void)?
     var onTerminalOpenFileLink: ((URL, Int?, Int?) -> Void)?
+    var onPluginOpenFile: ((URL, Int?, Int?) -> Void)?
+    var onPluginPasteToTerminal: ((String, Bool) -> Bool)?
 
     private let emptyStateContainer = NSView()
     private let emptyHeaderBar = PhasmTitlebarDragView()
@@ -139,6 +141,7 @@ final class MainAreaViewController: NSViewController {
     private var pushPreviewViews: [UUID: PushPreviewContentView] = [:]
     private var projectTreeControllers: [UUID: ProjectTreeViewController] = [:]
     private var terminalViews: [UUID: TerminalTabContentView] = [:]
+    private var pluginViews: [UUID: PluginWebViewTabView] = [:]
 
     private var renderedWorkspaceID: UUID?
     private var renderedPaneStructure: PaneStructure?
@@ -244,6 +247,9 @@ final class MainAreaViewController: NSViewController {
         for terminalView in terminalViews.values where terminalView.window == nil {
             refreshPhasmThemeHierarchy(in: terminalView)
         }
+        for pluginView in pluginViews.values where pluginView.window == nil {
+            refreshPhasmThemeHierarchy(in: pluginView)
+        }
         if isViewLoaded {
             refreshPhasmThemeHierarchy(in: view)
         }
@@ -255,6 +261,12 @@ final class MainAreaViewController: NSViewController {
             terminalView.removeFromSuperview()
         }
         terminalViews.removeAll()
+
+        for (_, pluginView) in pluginViews {
+            pluginView.tearDown()
+            pluginView.removeFromSuperview()
+        }
+        pluginViews.removeAll()
 
         for (_, controller) in groupControllers {
             controller.view.removeFromSuperview()
@@ -335,6 +347,11 @@ final class MainAreaViewController: NSViewController {
             terminalView.tearDown()
             terminalView.removeFromSuperview()
             terminalViews.removeValue(forKey: tabID)
+        }
+        for (tabID, pluginView) in pluginViews where !validTabIDs.contains(tabID) {
+            pluginView.tearDown()
+            pluginView.removeFromSuperview()
+            pluginViews.removeValue(forKey: tabID)
         }
 
         guard let workspace = appState.activeWorkspace else {
@@ -562,6 +579,15 @@ final class MainAreaViewController: NSViewController {
                         showPromptButton: showPromptButton
                     )
                     contentViewsByTabID[tab.id] = terminalView
+
+                case .pluginView(let pluginView):
+                    let webViewTab = ensurePluginView(
+                        for: tab.id,
+                        pluginView: pluginView,
+                        workspaceRoot: workspace.rootURL
+                    )
+                    webViewTab.update(workspaceRoot: workspace.rootURL)
+                    contentViewsByTabID[tab.id] = webViewTab
                 }
             }
 
@@ -805,7 +831,7 @@ final class MainAreaViewController: NSViewController {
         switch kind {
         case .diff, .compareFiles, .commitDiff, .turnDiff, .pushPreview:
             return true
-        case .file, .projectTree, .terminal:
+        case .file, .projectTree, .terminal, .pluginView:
             return false
         }
     }
@@ -1214,6 +1240,29 @@ final class MainAreaViewController: NSViewController {
         return terminalView
     }
 
+    private func ensurePluginView(
+        for tabID: UUID,
+        pluginView: PluginView,
+        workspaceRoot: URL?
+    ) -> PluginWebViewTabView {
+        if let existing = pluginViews[tabID] {
+            return existing
+        }
+        let view = PluginWebViewTabView(
+            tabID: tabID,
+            pluginView: pluginView,
+            workspaceRoot: workspaceRoot
+        )
+        view.onOpenFile = { [weak self] url, line, column in
+            self?.onPluginOpenFile?(url, line, column)
+        }
+        view.onPasteToTerminal = { [weak self] text, sendEnter in
+            self?.onPluginPasteToTerminal?(text, sendEnter) ?? false
+        }
+        pluginViews[tabID] = view
+        return view
+    }
+
     @objc private func emptySidebarToggleTapped() {
         onToggleSidebar?()
     }
@@ -1502,6 +1551,7 @@ final class MainTabGroupViewController: NSViewController {
             case turnDiff
             case pushPreview
             case terminal(activity: TerminalActivityState, agentKind: AgentResumeKind?)
+            case pluginView(icon: String?)
         }
 
         let tabID: UUID
@@ -1933,6 +1983,11 @@ final class MainTabGroupViewController: NSViewController {
                 agentStatus = nil
                 tabToolTip = nil
                 kindTag = .projectTree
+            case .pluginView(let pluginView):
+                isAgentBadge = false
+                agentStatus = nil
+                tabToolTip = pluginView.pluginID
+                kindTag = .pluginView(icon: pluginView.icon)
             }
 
             return TabPillState(
@@ -2285,7 +2340,7 @@ final class MainTabGroupViewController: NSViewController {
         switch tab.kind {
         case .file, .diff:
             return tab.fileURL
-        case .compareFiles, .commitDiff, .turnDiff, .pushPreview, .projectTree, .terminal:
+        case .compareFiles, .commitDiff, .turnDiff, .pushPreview, .projectTree, .terminal, .pluginView:
             return nil
         }
     }
@@ -3013,6 +3068,15 @@ private final class MainTabPillView: NSControl, NSDraggingSource, PhasmThemeRefr
                     kindIcon.contentTintColor = isActive ? PhasmColors.textPrimary : PhasmColors.textSecondary
                 }
             }
+        case .pluginView(let pluginView):
+            let symbolName = pluginView.icon ?? "puzzlepiece.extension"
+            let config = NSImage.SymbolConfiguration(pointSize: 12.5, weight: .regular)
+            let image = NSImage(systemSymbolName: symbolName, accessibilityDescription: pluginView.name)?
+                .withSymbolConfiguration(config)
+                ?? NSImage(systemSymbolName: "puzzlepiece.extension", accessibilityDescription: pluginView.name)?
+                .withSymbolConfiguration(config)
+            kindIcon.image = image
+            kindIcon.contentTintColor = isActive ? PhasmColors.accentBlue : PhasmColors.textSecondary
         }
     }
 

@@ -19,6 +19,7 @@ public enum MainTabCategory: Int, CaseIterable, Comparable, Sendable, Equatable 
     case terminals = 2
     case codeEditors = 3
     case diffs = 4
+    case plugins = 5
 
     public static func < (lhs: MainTabCategory, rhs: MainTabCategory) -> Bool {
         lhs.rawValue < rhs.rawValue
@@ -43,6 +44,7 @@ public enum MainTabKind: Sendable, Equatable {
     case pushPreview
     case projectTree
     case terminal(TerminalSession)
+    case pluginView(PluginView)
 }
 
 public struct MainTabItem: Identifiable, Sendable, Equatable {
@@ -102,6 +104,8 @@ public struct MainTabItem: Identifiable, Sendable, Equatable {
             return "Files"
         case .terminal(let session):
             return session.title
+        case .pluginView(let view):
+            return view.name
         }
     }
 
@@ -110,7 +114,7 @@ public struct MainTabItem: Identifiable, Sendable, Equatable {
         switch kind {
         case .file, .diff, .compareFiles, .commitDiff, .turnDiff, .pushPreview:
             return true
-        case .terminal, .projectTree:
+        case .terminal, .projectTree, .pluginView:
             return false
         }
     }
@@ -125,6 +129,8 @@ public struct MainTabItem: Identifiable, Sendable, Equatable {
             return .codeEditors
         case .diff, .compareFiles, .commitDiff, .turnDiff, .pushPreview:
             return .diffs
+        case .pluginView:
+            return .plugins
         }
     }
 }
@@ -254,7 +260,7 @@ public struct MainTabGroup: Identifiable, Sendable, Equatable {
         switch tab.kind {
         case .file, .diff, .compareFiles, .commitDiff, .turnDiff, .pushPreview:
             return true
-        case .terminal, .projectTree:
+        case .terminal, .projectTree, .pluginView:
             return false
         }
     }
@@ -1096,6 +1102,43 @@ public struct WorkspaceContext: Identifiable, Sendable {
     }
 
     @discardableResult
+    public mutating func openPluginView(
+        _ view: PluginView,
+        inGroup groupID: UUID? = nil
+    ) -> MainTabItem {
+        if view.singleton {
+            for group in mainPaneRoot.allTabGroups {
+                if let existing = group.tabs.first(where: { tab in
+                    guard case .pluginView(let existingView) = tab.kind else {
+                        return false
+                    }
+                    return existingView.pluginID == view.pluginID && existingView.id == view.id
+                }) {
+                    activeGroupID = group.id
+                    mainPaneRoot.selectTab(id: existing.id, in: group.id)
+                    return existing
+                }
+            }
+        }
+
+        let targetGroupID = resolvedGroupID(groupID)
+        activeGroupID = targetGroupID
+        let tab = MainTabItem(
+            title: view.name,
+            fileURL: view.pluginDirectory,
+            kind: .pluginView(view)
+        )
+        mainPaneRoot.openTab(
+            tab,
+            in: targetGroupID,
+            tabLimit: tabLimit,
+            groupTabs: groupTabs,
+            showAgentStatus: showAgentStatus
+        )
+        return tab
+    }
+
+    @discardableResult
     public mutating func closeTab(id tabID: UUID, inGroup groupID: UUID? = nil) -> Bool {
         let targetGroupID = resolvedGroupID(groupID)
         let closed = mainPaneRoot.closeTab(id: tabID, in: targetGroupID)
@@ -1450,7 +1493,7 @@ public struct WorkspaceContext: Identifiable, Sendable {
                             item.title = remapped.lastPathComponent
                         case .diff:
                             item.title = "\(remapped.lastPathComponent) (Diff)"
-                        case .compareFiles, .commitDiff, .turnDiff, .pushPreview, .projectTree, .terminal:
+                        case .compareFiles, .commitDiff, .turnDiff, .pushPreview, .projectTree, .terminal, .pluginView:
                             break
                         }
                     }
@@ -1475,7 +1518,7 @@ public struct WorkspaceContext: Identifiable, Sendable {
                         resolvedPathCache[remappedRight] = remappedRight.resolvingSymlinksInPath().path
                     }
                     updatedTabIDs.append(tab.id)
-                case .commitDiff, .turnDiff, .pushPreview, .projectTree, .terminal:
+                case .commitDiff, .turnDiff, .pushPreview, .projectTree, .terminal, .pluginView:
                     continue
                 }
             }
@@ -1514,7 +1557,7 @@ public struct WorkspaceContext: Identifiable, Sendable {
                         || Self.matchesAnyPath(resolvedPath(for: right), targetPaths: targetPaths) {
                         tabsToClose.append((group.id, tab.id))
                     }
-                case .commitDiff, .turnDiff, .pushPreview, .projectTree, .terminal:
+                case .commitDiff, .turnDiff, .pushPreview, .projectTree, .terminal, .pluginView:
                     continue
                 }
             }
@@ -1850,6 +1893,24 @@ public struct AppWorkspaceState: Sendable {
         let tab = workspaces[index].openFile(url)
         if selectWorkspace {
             activeWorkspaceID = workspaceID
+        }
+        return tab
+    }
+
+    @discardableResult
+    public mutating func openPluginView(
+        _ view: PluginView,
+        inWorkspace workspaceID: UUID? = nil,
+        selectWorkspace: Bool = true
+    ) -> MainTabItem? {
+        let resolvedWorkspaceID = workspaceID ?? activeWorkspaceID
+        guard let resolvedWorkspaceID,
+              let index = workspaces.firstIndex(where: { $0.id == resolvedWorkspaceID }) else {
+            return nil
+        }
+        let tab = workspaces[index].openPluginView(view)
+        if selectWorkspace {
+            activeWorkspaceID = resolvedWorkspaceID
         }
         return tab
     }

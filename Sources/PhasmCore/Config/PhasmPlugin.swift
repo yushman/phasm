@@ -76,6 +76,145 @@ public struct PluginAction: Identifiable, Sendable, Equatable {
     }
 }
 
+public struct PluginView: Identifiable, Sendable, Equatable {
+    public let id: String
+    public var pluginID: String
+    public var name: String
+    public var entry: String
+    public var devURL: String?
+    public var icon: String?
+    public var singleton: Bool
+    public var pluginDirectory: URL
+
+    public init(
+        id: String? = nil,
+        pluginID: String,
+        name: String,
+        entry: String,
+        devURL: String? = nil,
+        icon: String? = nil,
+        singleton: Bool = true,
+        pluginDirectory: URL
+    ) {
+        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let explicitID = id?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let explicitID, !explicitID.isEmpty {
+            self.id = explicitID
+        } else {
+            self.id = AgentPreset.makeID(from: trimmedName)
+        }
+        self.pluginID = pluginID.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.name = trimmedName
+        self.entry = entry.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedDevURL = devURL?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.devURL = (trimmedDevURL?.isEmpty == false) ? trimmedDevURL : nil
+        let trimmedIcon = icon?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.icon = (trimmedIcon?.isEmpty == false) ? trimmedIcon : nil
+        self.singleton = singleton
+        self.pluginDirectory = pluginDirectory.standardizedFileURL
+    }
+}
+
+public enum PluginViewAssetResolver {
+    public struct ResolvedAsset: Sendable, Equatable {
+        public let url: URL
+        public let mimeType: String
+
+        public init(url: URL, mimeType: String) {
+            self.url = url
+            self.mimeType = mimeType
+        }
+    }
+
+    public static func resolve(
+        requestPath: String,
+        in pluginDirectory: URL,
+        fileManager: FileManager = .default
+    ) -> ResolvedAsset? {
+        var cleaned = requestPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let delimiterIndex = cleaned.firstIndex(where: { $0 == "?" || $0 == "#" }) {
+            cleaned = String(cleaned[..<delimiterIndex])
+        }
+        guard let decoded = cleaned.removingPercentEncoding,
+              !decoded.contains("\0") else {
+            return nil
+        }
+
+        var relativePath = decoded
+        while relativePath.hasPrefix("/") {
+            relativePath.removeFirst()
+        }
+        guard !relativePath.isEmpty else { return nil }
+
+        let segments = relativePath.split(separator: "/", omittingEmptySubsequences: false)
+        if segments.contains("..") {
+            return nil
+        }
+
+        let rootURL = pluginDirectory.standardizedFileURL.resolvingSymlinksInPath()
+        let rootPath = rootURL.path.hasSuffix("/") ? rootURL.path : rootURL.path + "/"
+
+        let candidateURL = rootURL
+            .appendingPathComponent(relativePath)
+            .standardizedFileURL
+            .resolvingSymlinksInPath()
+
+        guard candidateURL.path.hasPrefix(rootPath) else {
+            return nil
+        }
+
+        var isDirectory: ObjCBool = false
+        guard fileManager.fileExists(atPath: candidateURL.path, isDirectory: &isDirectory),
+              !isDirectory.boolValue else {
+            return nil
+        }
+
+        return ResolvedAsset(
+            url: candidateURL,
+            mimeType: mimeType(for: candidateURL)
+        )
+    }
+
+    public static func mimeType(for url: URL) -> String {
+        switch url.pathExtension.lowercased() {
+        case "html", "htm":
+            return "text/html; charset=utf-8"
+        case "js", "mjs", "cjs":
+            return "application/javascript; charset=utf-8"
+        case "css":
+            return "text/css; charset=utf-8"
+        case "json", "map":
+            return "application/json; charset=utf-8"
+        case "svg":
+            return "image/svg+xml"
+        case "png":
+            return "image/png"
+        case "jpg", "jpeg":
+            return "image/jpeg"
+        case "gif":
+            return "image/gif"
+        case "webp":
+            return "image/webp"
+        case "ico":
+            return "image/x-icon"
+        case "woff":
+            return "font/woff"
+        case "woff2":
+            return "font/woff2"
+        case "ttf":
+            return "font/ttf"
+        case "otf":
+            return "font/otf"
+        case "wasm":
+            return "application/wasm"
+        case "txt":
+            return "text/plain; charset=utf-8"
+        default:
+            return "application/octet-stream"
+        }
+    }
+}
+
 public struct PhasmPlugin: Identifiable, Sendable, Equatable {
     struct FormatterMetadata: Sendable, Equatable {
         var explicitID: String?
@@ -93,6 +232,7 @@ public struct PhasmPlugin: Identifiable, Sendable, Equatable {
     public var agents: [AgentPreset]
     public var formatters: [FormatterPreset]
     public var actions: [PluginAction]
+    public var views: [PluginView]
     var formatterMetadata: [FormatterMetadata]
 
     public init(
@@ -106,7 +246,8 @@ public struct PhasmPlugin: Identifiable, Sendable, Equatable {
         themes: [PhasmColorPalette] = [],
         agents: [AgentPreset] = [],
         formatters: [FormatterPreset] = [],
-        actions: [PluginAction] = []
+        actions: [PluginAction] = [],
+        views: [PluginView] = []
     ) {
         self.init(
             id: id,
@@ -120,6 +261,7 @@ public struct PhasmPlugin: Identifiable, Sendable, Equatable {
             agents: agents,
             formatters: formatters,
             actions: actions,
+            views: views,
             formatterMetadata: []
         )
     }
@@ -136,6 +278,7 @@ public struct PhasmPlugin: Identifiable, Sendable, Equatable {
         agents: [AgentPreset] = [],
         formatters: [FormatterPreset] = [],
         actions: [PluginAction] = [],
+        views: [PluginView] = [],
         formatterMetadata: [FormatterMetadata]
     ) {
         self.id = id
@@ -149,6 +292,7 @@ public struct PhasmPlugin: Identifiable, Sendable, Equatable {
         self.agents = agents
         self.formatters = formatters
         self.actions = actions
+        self.views = views
         self.formatterMetadata = formatterMetadata
     }
 
@@ -164,6 +308,7 @@ public struct PhasmPlugin: Identifiable, Sendable, Equatable {
             && lhs.agents == rhs.agents
             && lhs.formatters == rhs.formatters
             && lhs.actions == rhs.actions
+            && lhs.views == rhs.views
     }
 }
 
@@ -288,6 +433,11 @@ public enum PhasmPluginLoader {
             from: parsed.actionTables,
             pluginDirectory: standardizedDir
         )
+        let views = PhasmConfigLoader.buildViews(
+            from: parsed.viewTables,
+            pluginID: pluginID,
+            pluginDirectory: standardizedDir
+        )
         let themes = PhasmConfigLoader.buildThemes(from: parsed.themeTables)
 
         return PhasmPlugin(
@@ -302,6 +452,7 @@ public enum PhasmPluginLoader {
             agents: agents,
             formatters: formatters,
             actions: actions,
+            views: views,
             formatterMetadata: formatterMetadata
         )
     }
@@ -329,6 +480,9 @@ public enum PhasmPluginLoader {
         }
         for action in plugin.actions {
             PhasmConfigLoader.upsertAction(action, into: &config)
+        }
+        for view in plugin.views {
+            PhasmConfigLoader.upsertView(view, into: &config)
         }
         config.plugins.append(plugin)
     }

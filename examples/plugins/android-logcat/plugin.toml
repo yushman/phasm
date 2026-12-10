@@ -1,0 +1,12 @@
+[plugin]
+id = "android-logcat"
+name = "Android Logcat"
+version = "0.1.0"
+description = "Live Android logcat viewer with filtering, stacktrace navigation, and Send to Agent"
+
+[[views]]
+id = "logcat"
+name = "Android Logcat"
+entry = "dist/index.html"
+icon = "list.bullet.rectangle"
+singleton = true

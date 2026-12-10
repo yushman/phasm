@@ -8,6 +8,7 @@ enum ExecutableLookup {
             "/usr/local/bin",
             (home as NSString).appendingPathComponent(".local/bin"),
             (home as NSString).appendingPathComponent(".cargo/bin"),
+            (home as NSString).appendingPathComponent("Library/Android/sdk/platform-tools"),
             "/nix/var/nix/profiles/default/bin",
             "/usr/bin",
             "/bin",

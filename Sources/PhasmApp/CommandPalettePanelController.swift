@@ -4,6 +4,7 @@ import PhasmCore
 @MainActor
 final class CommandPalettePanelController: NSWindowController, NSWindowDelegate, NSTextFieldDelegate, NSTableViewDataSource, NSTableViewDelegate, PhasmThemeRefreshable {
     var onSelectAction: ((PluginAction) -> Void)?
+    var onSelectPluginView: ((PluginView) -> Void)?
     var onSelectTheme: ((PhasmTheme) -> Void)?
     var onOpenSettings: (() -> Void)?
     var onNewWindow: (() -> Void)?
@@ -23,6 +24,7 @@ final class CommandPalettePanelController: NSWindowController, NSWindowDelegate,
         case gitBlameLine
         case gitHistoryForFile
         case action(PluginAction)
+        case pluginView(PluginView)
         case theme(title: String, subtitle: String, theme: PhasmTheme, isActive: Bool)
         case browseCookbook
         case cookbookSection(CookbookSection)
@@ -37,6 +39,7 @@ final class CommandPalettePanelController: NSWindowController, NSWindowDelegate,
             case .gitBlameLine: return "Git Blame Line"
             case .gitHistoryForFile: return "Git History for File"
             case .action(let action): return action.name
+            case .pluginView(let view): return view.name
             case .theme(let title, _, _, _): return title
             case .browseCookbook: return "Browse Cookbook"
             case .cookbookSection(let section): return section.title
@@ -61,6 +64,8 @@ final class CommandPalettePanelController: NSWindowController, NSWindowDelegate,
                 return "Show commit history for the active file"
             case .action(let action):
                 return ([action.command] + action.args).joined(separator: " ")
+            case .pluginView(let view):
+                return "Plugin View — \(view.pluginID)"
             case .theme(_, let subtitle, _, _):
                 return subtitle
             case .browseCookbook:
@@ -91,6 +96,8 @@ final class CommandPalettePanelController: NSWindowController, NSWindowDelegate,
                 return nil
             case .action(let action):
                 return action.inTerminal ? "Terminal" : nil
+            case .pluginView:
+                return "Plugin"
             case .theme(_, _, _, let isActive):
                 return isActive ? "Active" : "Theme"
             case .browseCookbook, .cookbookSection:
@@ -118,6 +125,11 @@ final class CommandPalettePanelController: NSWindowController, NSWindowDelegate,
                 return action.name.lowercased().contains(query)
                     || action.id.lowercased().contains(query)
                     || action.command.lowercased().contains(query)
+            case .pluginView(let view):
+                return view.name.lowercased().contains(query)
+                    || view.id.lowercased().contains(query)
+                    || view.pluginID.lowercased().contains(query)
+                    || "plugin view".contains(query)
             case .theme(let title, let subtitle, let theme, _):
                 return title.lowercased().contains(query)
                     || subtitle.lowercased().contains(query)
@@ -173,6 +185,7 @@ final class CommandPalettePanelController: NSWindowController, NSWindowDelegate,
     func show(
         relativeTo parentWindow: NSWindow?,
         actions: [PluginAction],
+        pluginViews: [PluginView] = [],
         themes: [PhasmColorPalette] = PhasmThemePresets.all,
         activeTheme: PhasmTheme = .system,
         includeGitFileCommands: Bool = false,
@@ -193,6 +206,7 @@ final class CommandPalettePanelController: NSWindowController, NSWindowDelegate,
             items.append(.gitBlameLine)
             items.append(.gitHistoryForFile)
         }
+        items.append(contentsOf: pluginViews.map { .pluginView($0) })
         items.append(contentsOf: actions.map { .action($0) })
 
         let builtInModes: [(title: String, subtitle: String, theme: PhasmTheme)] = [
@@ -476,6 +490,8 @@ final class CommandPalettePanelController: NSWindowController, NSWindowDelegate,
             onGitHistoryForFile?()
         case .action(let action):
             onSelectAction?(action)
+        case .pluginView(let view):
+            onSelectPluginView?(view)
         case .theme(_, _, let theme, _):
             onSelectTheme?(theme)
         case .browseCookbook:
