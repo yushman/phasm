@@ -4,7 +4,7 @@ import Testing
 
 @Suite("WorkspaceSyncTests")
 struct WorkspaceSyncTests {
-    @Test("WorkspaceContext and WorkspaceState match symlink-resolved paths in openFile, openDiff, and applyExternalFileChange")
+    @Test("WorkspaceContext matches symlink-resolved paths in openFile, openDiff, and applyExternalFileChange")
     func symlinkResolvedPathMatching() throws {
         let baseDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("phasm-ws-sync-\(UUID().uuidString)", isDirectory: true)
@@ -19,7 +19,6 @@ struct WorkspaceSyncTests {
         let linkFile = linkDir.appendingPathComponent("sample.swift")
         try Data("let x = 1\n".utf8).write(to: realFile)
 
-        // WorkspaceContext
         var context = WorkspaceContext(rootURL: linkDir)
         let ctxFileTab1 = context.openFile(linkFile)
         let ctxFileTab2 = context.openFile(realFile)
@@ -33,21 +32,6 @@ struct WorkspaceSyncTests {
 
         let ctxReload = context.applyExternalFileChange(at: realFile)
         #expect(ctxReload == .autoReload(tabID: ctxFileTab1.id))
-
-        // WorkspaceState
-        var state = WorkspaceState(rootURL: linkDir)
-        let stateFileTab1 = state.openFile(linkFile)
-        let stateFileTab2 = state.openFile(realFile)
-        #expect(stateFileTab1.id == stateFileTab2.id)
-        #expect(state.editorTabs.count == 1)
-
-        let stateDiffTab1 = state.openDiff(linkFile, staged: true)
-        let stateDiffTab2 = state.openDiff(realFile, staged: true)
-        #expect(stateDiffTab1.id == stateDiffTab2.id)
-        #expect(state.editorTabs.count == 2)
-
-        let stateReload = state.applyExternalFileChange(at: realFile)
-        #expect(stateReload == .autoReload(tabID: stateFileTab1.id))
     }
 
     @Test("openFile in target workspace opens file or scratch file, keeps source tab, and switches active workspace")

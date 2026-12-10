@@ -278,15 +278,6 @@ public struct AgentSessionState: Codable, Sendable, Equatable {
         }
     }
 
-    public var needsAttention: Bool {
-        switch status {
-        case .needsInput, .error, .done:
-            return true
-        case .idle, .working:
-            return false
-        }
-    }
-
     public var displaySubtitle: String? {
         switch status {
         case .needsInput, .error:

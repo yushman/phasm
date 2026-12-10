@@ -30,18 +30,6 @@ final class TerminalControllerPool {
         }
     }
 
-    func applyTheme(_ theme: PhasmTheme, palette: PhasmColorPalette?) {
-        currentTheme = theme
-        currentPalette = palette
-        reapplyConfiguration()
-    }
-
-    func applyTerminalFont(name: String?, size: Double?) {
-        currentTerminalFontName = Self.normalizedFontName(name)
-        currentTerminalFontSize = Self.normalizedFontSize(size)
-        reapplyConfiguration()
-    }
-
     func applyAppearance(
         theme: PhasmTheme,
         palette: PhasmColorPalette?,
@@ -234,13 +222,6 @@ final class TerminalTabContentView: NSView, PhasmThemeRefreshable {
         return renderedSplitRoot?.leafSessionIDs.first
     }
 
-    var isTerminalFirstResponder: Bool {
-        guard let responder = window?.firstResponder as? NSView else {
-            return false
-        }
-        return responder.isDescendant(of: self)
-    }
-
     var canTogglePromptEditor: Bool {
         currentPromptContext != nil && activeLeafID != nil
     }
@@ -418,8 +399,12 @@ final class TerminalTabContentView: NSView, PhasmThemeRefreshable {
             host.terminalView.delegate = nil
         }
         leafHosts.removeAll()
-        splitContainerView.subviews.forEach { $0.removeFromSuperview() }
-        subviews.forEach { $0.removeFromSuperview() }
+        for view in splitContainerView.subviews {
+            view.removeFromSuperview()
+        }
+        for view in subviews {
+            view.removeFromSuperview()
+        }
     }
 
     private func ensureLeafHost(
@@ -603,7 +588,9 @@ final class TerminalTabContentView: NSView, PhasmThemeRefreshable {
             return leafHosts.values.first { $0.terminalView === responder }?.leafID
         }()
 
-        splitContainerView.subviews.forEach { $0.removeFromSuperview() }
+        for view in splitContainerView.subviews {
+            view.removeFromSuperview()
+        }
 
         let rootView = buildSplitView(from: splitRoot)
         rootView.translatesAutoresizingMaskIntoConstraints = false

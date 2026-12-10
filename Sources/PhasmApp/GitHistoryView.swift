@@ -83,10 +83,6 @@ final class GitHistoryView: NSView, PhasmThemeRefreshable {
         searchBar.focus()
     }
 
-    func clearSearch() {
-        searchBar.clear(notify: true)
-    }
-
     @discardableResult
     func revealCommit(hash: String) -> Bool {
         if let rowIndex = commitRowIndex(for: hash) {

@@ -80,14 +80,6 @@ public enum FileTreeScanner {
         return sortNodes(nodes)
     }
 
-    public static func loadChildren(
-        for node: inout FileTreeNode,
-        ignoredNames: Set<String> = defaultIgnoredNames
-    ) {
-        guard node.isDirectory, node.children == nil else { return }
-        node.children = scanDirectory(at: node.url, ignoredNames: ignoredNames)
-    }
-
     private static func sortNodes(_ nodes: [FileTreeNode]) -> [FileTreeNode] {
         nodes.sorted { lhs, rhs in
             if lhs.isDirectory != rhs.isDirectory {

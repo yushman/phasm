@@ -75,7 +75,6 @@ struct AgentControlTests {
         #expect(state.status == .needsInput)
         #expect(state.attentionReason == "Approve bash command")
         #expect(state.displaySubtitle == "Approve bash command")
-        #expect(state.needsAttention)
 
         state.applyAgentEvent(ControlAgentEvent(event: .taskEnd))
         #expect(state.status == .needsInput)
@@ -716,7 +715,7 @@ struct AgentControlTests {
         let phasmEntry = installedRoot?["phasm"] as? [String: Any]
         #expect(phasmEntry != nil)
 
-        for event in AgyHooksConfig.flatEvents {
+        for event in ["PreInvocation", "Stop"] {
             let handlers = phasmEntry?[event] as? [[String: Any]]
             #expect(handlers?.count == 1)
             #expect(handlers?.first?["hooks"] == nil)

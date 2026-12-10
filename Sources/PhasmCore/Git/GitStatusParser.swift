@@ -46,7 +46,6 @@ public struct GitStatusEntry: Sendable, Equatable {
     public var isStaged: Bool { stagedStatus != nil }
     public var isUnstaged: Bool { unstagedStatus != nil && unstagedStatus != .untracked }
     public var isUntracked: Bool { unstagedStatus == .untracked }
-    public var isConflicted: Bool { stagedStatus == .unmerged || unstagedStatus == .unmerged }
 }
 
 public struct GitBranchStatus: Sendable, Equatable {
@@ -85,8 +84,6 @@ public struct GitRepositoryStatus: Sendable, Equatable {
     }
 
     public var stagedEntries: [GitStatusEntry] { entries.filter(\.isStaged) }
-    public var unstagedEntries: [GitStatusEntry] { entries.filter(\.isUnstaged) }
-    public var untrackedEntries: [GitStatusEntry] { entries.filter(\.isUntracked) }
     public var totalChangesCount: Int { entries.count }
 
     public func diffSectionEntries(staged: Bool) -> [GitStatusEntry] {
@@ -145,11 +142,7 @@ public struct GitRepositoryStatus: Sendable, Equatable {
     }
 
     public static func relativePath(for fileURL: URL, rootURL: URL) -> String? {
-        let rootPath = rootURL.standardizedFileURL.resolvingSymlinksInPath().path
-        let filePath = fileURL.standardizedFileURL.resolvingSymlinksInPath().path
-        let prefix = rootPath.hasSuffix("/") ? rootPath : rootPath + "/"
-        guard filePath.hasPrefix(prefix) else { return nil }
-        return String(filePath.dropFirst(prefix.count))
+        PathUtilities.relativePath(for: fileURL, rootURL: rootURL)
     }
 }
 

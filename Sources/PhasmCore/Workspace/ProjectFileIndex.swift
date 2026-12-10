@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 public struct ProjectFileEntry: Sendable, Equatable {
@@ -22,6 +23,9 @@ public struct ProjectFileEntry: Sendable, Equatable {
 
 public enum ProjectFileIndex {
     private static let gitExecutablePath = "/usr/bin/git"
+    private static let gitCommandTimeout: TimeInterval = 10
+    private static let killGraceMilliseconds = 500
+    private static let eofGraceMilliseconds = 250
 
     public static func collectFiles(
         in rootURL: URL,
@@ -30,7 +34,7 @@ public enum ProjectFileIndex {
         excludeBinaries: Bool = true,
         respectGitIgnore: Bool = true
     ) -> [ProjectFileEntry] {
-        guard limit > 0 else { return [] }
+        guard limit > 0, !Task.isCancelled else { return [] }
         let standardizedRoot = rootURL.standardizedFileURL
 
         if respectGitIgnore,
@@ -44,6 +48,8 @@ public enum ProjectFileIndex {
             return sortEntries(gitEntries)
         }
 
+        guard !Task.isCancelled else { return [] }
+
         let entries = collectFilesWithEnumerator(
             in: standardizedRoot,
             ignoredNames: ignoredNames,
@@ -51,6 +57,211 @@ public enum ProjectFileIndex {
             excludeBinaries: excludeBinaries
         )
         return sortEntries(entries)
+    }
+
+    private final class GitLsFilesCollector: @unchecked Sendable {
+        let lock = NSLock()
+        let ioQueue = DispatchQueue(label: "com.phasm.project-file-index.git", qos: .userInitiated)
+        let semaphore = DispatchSemaphore(value: 0)
+        var data = Data()
+        var stdoutSource: DispatchSourceRead?
+        var timeoutTimer: DispatchSourceTimer?
+        var killTimer: DispatchSourceTimer?
+        var eofGraceTimer: DispatchSourceTimer?
+        var stdoutDone = false
+        var processTerminated = false
+        var timedOut = false
+        var didSignal = false
+        var exitCode: Int32 = -1
+
+        func finishLocked() {
+            guard !didSignal else { return }
+            didSignal = true
+            timeoutTimer?.cancel()
+            timeoutTimer = nil
+            killTimer?.cancel()
+            killTimer = nil
+            eofGraceTimer?.cancel()
+            eofGraceTimer = nil
+            semaphore.signal()
+        }
+    }
+
+    private static func runGitLsFiles(in standardizedRoot: URL) -> Data? {
+        guard !Task.isCancelled else { return nil }
+
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: gitExecutablePath)
+        process.arguments = [
+            "--no-optional-locks",
+            "-c",
+            "gc.auto=0",
+            "ls-files",
+            "--cached",
+            "--others",
+            "--exclude-standard",
+            "-z",
+        ]
+        process.currentDirectoryURL = standardizedRoot
+
+        var env = ProcessInfo.processInfo.environment
+        env["GIT_OPTIONAL_LOCKS"] = "0"
+        env["GIT_TERMINAL_PROMPT"] = "0"
+        env["GCM_INTERACTIVE"] = "never"
+        env["GIT_ASKPASS"] = ""
+        env["SSH_ASKPASS"] = ""
+        env["SSH_ASKPASS_REQUIRE"] = "never"
+        env["LC_ALL"] = "C"
+        process.environment = env
+
+        let stdoutPipe = Pipe()
+        process.standardOutput = stdoutPipe
+        process.standardError = FileHandle.nullDevice
+        process.standardInput = FileHandle.nullDevice
+
+        let collector = GitLsFilesCollector()
+
+        process.terminationHandler = { finishedProcess in
+            collector.lock.withLock {
+                collector.processTerminated = true
+                collector.exitCode = finishedProcess.terminationStatus
+                collector.timeoutTimer?.cancel()
+                collector.timeoutTimer = nil
+                collector.killTimer?.cancel()
+                collector.killTimer = nil
+
+                if collector.stdoutDone {
+                    collector.finishLocked()
+                    return
+                }
+
+                if collector.eofGraceTimer == nil && !collector.didSignal {
+                    let timer = DispatchSource.makeTimerSource(queue: collector.ioQueue)
+                    timer.schedule(deadline: .now() + .milliseconds(eofGraceMilliseconds))
+                    timer.setEventHandler {
+                        collector.lock.withLock {
+                            collector.eofGraceTimer?.cancel()
+                            collector.eofGraceTimer = nil
+                            collector.stdoutSource?.cancel()
+                            collector.stdoutSource = nil
+                            collector.stdoutDone = true
+                            collector.finishLocked()
+                        }
+                    }
+                    collector.eofGraceTimer = timer
+                    timer.resume()
+                }
+            }
+        }
+
+        do {
+            try process.run()
+        } catch {
+            try? stdoutPipe.fileHandleForReading.close()
+            try? stdoutPipe.fileHandleForWriting.close()
+            return nil
+        }
+
+        try? stdoutPipe.fileHandleForWriting.close()
+
+        let readHandle = stdoutPipe.fileHandleForReading
+        let fd = readHandle.fileDescriptor
+        let flags = fcntl(fd, F_GETFL)
+        if flags >= 0 {
+            _ = fcntl(fd, F_SETFL, flags | O_NONBLOCK)
+        }
+
+        let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: collector.ioQueue)
+        source.setEventHandler {
+            var buffer = [UInt8](repeating: 0, count: 16_384)
+            var chunk = Data()
+            var reachedEOF = false
+
+            while true {
+                let bytesRead = Darwin.read(fd, &buffer, buffer.count)
+                if bytesRead > 0 {
+                    chunk.append(contentsOf: buffer[0..<bytesRead])
+                } else if bytesRead == 0 {
+                    reachedEOF = true
+                    break
+                } else {
+                    let err = errno
+                    if err == EINTR {
+                        continue
+                    }
+                    if err == EAGAIN || err == EWOULDBLOCK {
+                        break
+                    }
+                    reachedEOF = true
+                    break
+                }
+            }
+
+            collector.lock.withLock {
+                if !chunk.isEmpty {
+                    collector.data.append(chunk)
+                }
+                guard reachedEOF else { return }
+                collector.stdoutDone = true
+                collector.stdoutSource?.cancel()
+                collector.stdoutSource = nil
+                if collector.processTerminated {
+                    collector.finishLocked()
+                }
+            }
+        }
+        source.setCancelHandler {
+            try? readHandle.close()
+        }
+
+        let timeoutTimer = DispatchSource.makeTimerSource(queue: collector.ioQueue)
+        timeoutTimer.schedule(deadline: .now() + gitCommandTimeout)
+        timeoutTimer.setEventHandler {
+            let pidToKill: Int32? = collector.lock.withLock {
+                guard !collector.processTerminated, !collector.didSignal else { return nil }
+                collector.timedOut = true
+                guard process.isRunning else { return nil }
+                let pid = process.processIdentifier
+                process.terminate()
+                guard pid > 0, collector.killTimer == nil else { return nil }
+                return pid
+            }
+            if let pid = pidToKill {
+                collector.lock.withLock {
+                    guard !collector.processTerminated, collector.killTimer == nil else { return }
+                    let killTimer = DispatchSource.makeTimerSource(queue: collector.ioQueue)
+                    killTimer.schedule(deadline: .now() + .milliseconds(killGraceMilliseconds))
+                    killTimer.setEventHandler {
+                        let shouldKill: Bool = collector.lock.withLock {
+                            !collector.processTerminated
+                                && process.isRunning
+                                && process.processIdentifier == pid
+                        }
+                        if shouldKill {
+                            _ = Darwin.kill(pid, SIGKILL)
+                        }
+                    }
+                    collector.killTimer = killTimer
+                    killTimer.resume()
+                }
+            }
+        }
+
+        collector.lock.withLock {
+            collector.stdoutSource = source
+            collector.timeoutTimer = timeoutTimer
+        }
+        source.resume()
+        timeoutTimer.resume()
+
+        collector.semaphore.wait()
+
+        return collector.lock.withLock {
+            guard !collector.timedOut, collector.exitCode == 0 else {
+                return nil
+            }
+            return collector.data
+        }
     }
 
     private static func collectFilesWithGit(
@@ -64,31 +275,16 @@ public enum ProjectFileIndex {
             return nil
         }
 
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: gitExecutablePath)
-        process.arguments = ["ls-files", "--cached", "--others", "--exclude-standard", "-z"]
-        process.currentDirectoryURL = standardizedRoot
-        let stdoutPipe = Pipe()
-        process.standardOutput = stdoutPipe
-        process.standardError = FileHandle.nullDevice
-        process.standardInput = FileHandle.nullDevice
-
-        do {
-            try process.run()
-        } catch {
-            return nil
-        }
-
-        let data = stdoutPipe.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
-
-        guard process.terminationStatus == 0 else {
+        guard let data = runGitLsFiles(in: standardizedRoot) else {
             return nil
         }
 
         var entries: [ProjectFileEntry] = []
         var seen = Set<String>()
         for chunk in data.split(separator: 0, omittingEmptySubsequences: true) {
+            if Task.isCancelled {
+                return nil
+            }
             guard let relativePath = String(data: Data(chunk), encoding: .utf8),
                   !relativePath.isEmpty,
                   seen.insert(relativePath).inserted
@@ -325,11 +521,9 @@ public enum FuzzyMatcher {
 
         // Fast subsequence pre-check with zero heap allocations.
         var qIdx = 0
-        for byte in candidate.utf8 {
-            if asciiLower(byte) == qLower[qIdx] {
-                qIdx += 1
-                if qIdx == qCount { break }
-            }
+        for byte in candidate.utf8 where asciiLower(byte) == qLower[qIdx] {
+            qIdx += 1
+            if qIdx == qCount { break }
         }
         guard qIdx == qCount else { return nil }
 
@@ -510,12 +704,10 @@ public enum FuzzyMatcher {
 
     private static func isSubsequence(_ needle: [Character], in haystack: [Character]) -> Bool {
         var nIndex = 0
-        for ch in haystack {
-            if ch == needle[nIndex] {
-                nIndex += 1
-                if nIndex == needle.count {
-                    return true
-                }
+        for ch in haystack where ch == needle[nIndex] {
+            nIndex += 1
+            if nIndex == needle.count {
+                return true
             }
         }
         return false

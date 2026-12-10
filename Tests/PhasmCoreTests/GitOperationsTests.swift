@@ -158,7 +158,7 @@ struct GitOperationsTests {
         try await service.unstageAll(in: unbornRepo)
         unbornStatus = try await service.status(in: unbornRepo)
         #expect(unbornStatus.stagedEntries.isEmpty)
-        #expect(unbornStatus.untrackedEntries.count == 2)
+        #expect(unbornStatus.entries.filter(\.isUntracked).count == 2)
 
         // 2. Repo with HEAD
         let repo = try makeTempDir()
@@ -171,14 +171,14 @@ struct GitOperationsTests {
         try await service.stageAll(in: repo)
         var status = try await service.status(in: repo)
         #expect(status.stagedEntries.count == 2)
-        #expect(status.unstagedEntries.isEmpty)
-        #expect(status.untrackedEntries.isEmpty)
+        #expect(status.entries.filter(\.isUnstaged).isEmpty)
+        #expect(status.entries.filter(\.isUntracked).isEmpty)
 
         try await service.unstageAll(in: repo)
         status = try await service.status(in: repo)
         #expect(status.stagedEntries.isEmpty)
-        #expect(status.unstagedEntries.count == 1)
-        #expect(status.untrackedEntries.count == 1)
+        #expect(status.entries.filter(\.isUnstaged).count == 1)
+        #expect(status.entries.filter(\.isUntracked).count == 1)
     }
 
     @Test("discard reverts tracked files, deletes untracked files/dirs, and blocks path traversal")
@@ -920,5 +920,71 @@ struct GitOperationsTests {
         #expect(loggedCommands.contains { $0.contains("cherry-pick \(cherryHash)") })
         #expect(loggedCommands.contains { $0.contains("revert --no-edit \(cherryPickedHead)") })
         #expect(loggedCommands.contains { $0.contains("switch --detach \(initialHash)") })
+    }
+
+    @Test("isUntracked distinguishes untracked, tracked, and gitignored files")
+    func isUntrackedDetection() async throws {
+        let repo = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: repo) }
+
+        try initRepo(at: repo, withInitialCommit: true)
+        try "*.ignored\n".write(to: repo.appendingPathComponent(".gitignore"), atomically: true, encoding: .utf8)
+        try "new file\n".write(to: repo.appendingPathComponent("untracked.txt"), atomically: true, encoding: .utf8)
+        try "secret\n".write(to: repo.appendingPathComponent("skip.ignored"), atomically: true, encoding: .utf8)
+
+        #expect(try await service.isUntracked(in: repo, path: "untracked.txt") == true)
+        #expect(try await service.isUntracked(in: repo, path: "README.md") == false)
+        #expect(try await service.isUntracked(in: repo, path: "skip.ignored") == false)
+        #expect(try await service.isUntracked(in: repo, path: "") == false)
+    }
+
+    @Test("read-only status succeeds even when .git/index.lock already exists")
+    func readOnlyStatusIgnoresExistingIndexLock() async throws {
+        let repo = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: repo) }
+
+        try initRepo(at: repo, withInitialCommit: true)
+        try "dirty\n".write(to: repo.appendingPathComponent("README.md"), atomically: true, encoding: .utf8)
+
+        let lockURL = repo.appendingPathComponent(".git/index.lock")
+        try "locked".write(to: lockURL, atomically: true, encoding: .utf8)
+
+        let status = try await service.status(in: repo)
+        #expect(status.branch.head == "main")
+        #expect(status.entries.contains { $0.path == "README.md" })
+        #expect(FileManager.default.fileExists(atPath: lockURL.path))
+    }
+
+    @Test("Task cancellation terminates a long-running git process promptly")
+    func taskCancellationTerminatesLongRunningGitProcess() async throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let fakeGit = dir.appendingPathComponent("fake-git.sh")
+        let script = """
+        #!/bin/sh
+        exec /bin/sleep 30
+        """
+        try script.write(to: fakeGit, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fakeGit.path)
+
+        let slowService = GitService(gitExecutableURL: fakeGit)
+        let start = Date()
+        let task = Task {
+            try await slowService.status(in: dir)
+        }
+
+        try await Task.sleep(nanoseconds: 150_000_000)
+        task.cancel()
+
+        do {
+            _ = try await task.value
+            Issue.record("Expected CancellationError when cancelling a running git task")
+        } catch is CancellationError {
+            let elapsed = Date().timeIntervalSince(start)
+            #expect(elapsed < 3.0)
+        } catch {
+            Issue.record("Expected CancellationError, got \(error)")
+        }
     }
 }

@@ -23,7 +23,7 @@ final class NotificationCenterOverlayView: NSView, PhasmThemeRefreshable {
     private let expandedContainer = NSView()
 
     private let scrollView = NSScrollView()
-    private let scrollDocumentView = NotificationFlippedView()
+    private let scrollDocumentView = PhasmFlippedView()
     private let cardsStackView = NSStackView()
 
     private var floatingBottomConstraint: NSLayoutConstraint!
@@ -356,11 +356,6 @@ final class NotificationCenterOverlayView: NSView, PhasmThemeRefreshable {
     private func clearAllTapped() {
         onClearAll?()
     }
-}
-
-@MainActor
-private final class NotificationFlippedView: NSView {
-    override var isFlipped: Bool { true }
 }
 
 @MainActor

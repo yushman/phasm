@@ -13,7 +13,7 @@ final class GitConsoleWindowController: NSWindowController, NSWindowDelegate, Ph
     }()
 
     private let consoleWindow: GitConsoleWindow
-    private let rootView = GitConsoleRootView()
+    private let rootView = PhasmSurfaceView { PhasmColors.mainBackground }
     private let headerView = NSView()
     private let titleLabel = NSTextField(labelWithString: "Git Console")
     private let copyButton = PhasmPillButton(
@@ -315,32 +315,5 @@ private final class GitConsoleWindow: NSWindow {
 
     override func cancelOperation(_ sender: Any?) {
         onEscape?()
-    }
-}
-
-@MainActor
-private final class GitConsoleRootView: NSView, PhasmThemeRefreshable {
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
-        wantsLayer = true
-        applyAppearance()
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        applyAppearance()
-    }
-
-    func refreshTheme() {
-        applyAppearance()
-    }
-
-    private func applyAppearance() {
-        layer?.backgroundColor = PhasmColors.mainBackground.resolvedCGColor(in: self)
     }
 }

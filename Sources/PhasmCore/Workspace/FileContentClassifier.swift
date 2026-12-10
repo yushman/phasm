@@ -9,21 +9,9 @@ public enum FileDisplayKind: Equatable, Sendable {
 public enum FileContentClassifier: Sendable {
     public static let sampleByteLimit: Int = 8192
 
-    public static let supportedImageExtensions: Set<String> = [
-        "png", "jpg", "jpeg", "gif", "webp", "bmp", "tiff", "tif", "heic", "heif", "ico", "icns",
-    ]
+    public static let supportedImageExtensions: Set<String> = BinaryFileExtensions.imageExtensions
 
-    public static let knownBinaryExtensions: Set<String> = [
-        "pdf", "zip", "gz", "tar", "bz2", "xz", "7z", "rar", "dmg", "pkg", "iso",
-        "o", "a", "dylib", "so", "dll", "exe", "bin", "wasm", "class", "jar", "pyc",
-        "ttf", "otf", "woff", "woff2",
-        "mp3", "wav", "m4a", "flac", "aac", "ogg",
-        "mp4", "mov", "mkv", "avi", "webm",
-        "sqlite", "sqlite3", "db",
-        "psd", "sketch", "ai",
-        "doc", "docx", "xls", "xlsx", "ppt", "pptx",
-        "nib", "car",
-    ]
+    public static let knownBinaryExtensions: Set<String> = BinaryFileExtensions.nonImageBinaryExtensions
 
     public static func classify(url: URL, sampleBytes: Data? = nil) -> FileDisplayKind {
         let ext = url.pathExtension.lowercased()

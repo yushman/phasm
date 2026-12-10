@@ -66,10 +66,6 @@ final class AgentPromptPanelController: NSWindowController, PhasmThemeRefreshabl
         fatalError("init(coder:) has not been implemented")
     }
 
-    var isVisible: Bool {
-        window?.isVisible ?? false
-    }
-
     func show(relativeTo anchorView: NSView, sizing: PromptOverlaySizing) {
         guard let parentWindow = anchorView.window, let panel = window else { return }
         refreshTheme()
@@ -261,7 +257,7 @@ final class AgentPromptOverlayView: NSView, PhasmThemeRefreshable, NSTextViewDel
 
     private let upperContainer = NSView()
     private let historyScrollView = NSScrollView()
-    private let historyDocumentView = PromptFlippedView()
+    private let historyDocumentView = PhasmFlippedView()
     private let historyStackView = NSStackView()
     private let mentionScrollView = NSScrollView()
     private let mentionTableView = NSTableView()
@@ -316,7 +312,7 @@ final class AgentPromptOverlayView: NSView, PhasmThemeRefreshable, NSTextViewDel
     private var maxHeightOverride: CGFloat?
     private var isCompactLayout = false
     private var isUpdatingTextProgrammatically = false
-    private var computedPreferredHeight: CGFloat = CGFloat(PromptOverlaySizing.preferredMinHeight)
+    private var computedPreferredHeight = CGFloat(PromptOverlaySizing.preferredMinHeight)
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -1442,11 +1438,6 @@ final class AgentPromptOverlayView: NSView, PhasmThemeRefreshable, NSTextViewDel
         pasteButton.refreshTheme()
         sendButton.refreshTheme()
     }
-}
-
-@MainActor
-private final class PromptFlippedView: NSView {
-    override var isFlipped: Bool { true }
 }
 
 @MainActor

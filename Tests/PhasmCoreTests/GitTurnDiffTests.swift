@@ -157,8 +157,6 @@ struct GitTurnDiffTests {
         )
         tracker.applyCapturedSnapshot(turn1)
         #expect(tracker.lastNonEmptySnapshot == turn1)
-        #expect(tracker.lastNonEmptySnapshot?.totalAdditions == 14)
-        #expect(tracker.lastNonEmptySnapshot?.totalDeletions == 1)
 
         // 5. Next turn produces 0 changed files -> keep turn1 intact
         #expect(tracker.handleStatusTransition(from: .done, to: .working) == .captureBaseline)

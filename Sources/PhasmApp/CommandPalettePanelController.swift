@@ -141,7 +141,7 @@ final class CommandPalettePanelController: NSWindowController, NSWindowDelegate,
     private var cookbookIndex: CookbookIndex?
 
     init() {
-        let panel = CommandPalettePanel(
+        let panel = PhasmKeyablePanel(
             contentRect: NSRect(x: 0, y: 0, width: 640, height: 390),
             styleMask: [.titled, .fullSizeContentView],
             backing: .buffered,
@@ -484,11 +484,6 @@ final class CommandPalettePanelController: NSWindowController, NSWindowDelegate,
             onOpenCookbook?(section.pageID, section.anchor)
         }
     }
-}
-
-private final class CommandPalettePanel: NSPanel {
-    override var canBecomeKey: Bool { true }
-    override var canBecomeMain: Bool { false }
 }
 
 @MainActor

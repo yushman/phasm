@@ -1,5 +1,4 @@
 import AppKit
-import PhasmCore
 
 @MainActor
 final class KeymapsWindowController: NSWindowController, NSWindowDelegate, NSTextFieldDelegate, PhasmThemeRefreshable {
@@ -127,14 +126,14 @@ final class KeymapsWindowController: NSWindowController, NSWindowDelegate, NSTex
     ]
 
     private let panel: KeymapsPanel
-    private let rootView = KeymapsRootView()
+    private let rootView = PhasmSurfaceView { PhasmColors.mainBackground }
     private let searchContainer = KeymapsSearchBarView()
     private let scrollView = NSScrollView()
-    private let documentView = KeymapsFlippedView()
+    private let documentView = PhasmFlippedView()
     private let columnsContainer = NSStackView()
     private let leftColumnStack = NSStackView()
     private let rightColumnStack = NSStackView()
-    private let emptyStateLabel = KeymapsLabel(
+    private let emptyStateLabel = PhasmThemedLabel(
         text: "",
         size: 12.5,
         weight: .regular,
@@ -142,7 +141,7 @@ final class KeymapsWindowController: NSWindowController, NSWindowDelegate, NSTex
         alignment: .center
     )
     private let footerDivider = PhasmHairlineView()
-    private let footerView = KeymapsFooterView()
+    private let footerView = PhasmSurfaceView { PhasmColors.elevatedSurface }
 
     private weak var hostWindow: NSWindow?
     private var isPresentedAsSheet = false
@@ -278,7 +277,7 @@ final class KeymapsWindowController: NSWindowController, NSWindowDelegate, NSTex
         documentView.addSubview(columnsContainer)
         documentView.addSubview(emptyStateLabel)
 
-        let hintLabel = KeymapsLabel(
+        let hintLabel = PhasmThemedLabel(
             text: "Press Esc to close",
             size: 11.5,
             weight: .regular,
@@ -470,124 +469,6 @@ private final class KeymapsPanel: NSPanel {
 }
 
 @MainActor
-private final class KeymapsRootView: NSView, PhasmThemeRefreshable {
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
-        wantsLayer = true
-        applyAppearance()
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        applyAppearance()
-    }
-
-    func refreshTheme() {
-        applyAppearance()
-    }
-
-    private func applyAppearance() {
-        layer?.backgroundColor = PhasmColors.mainBackground.resolvedCGColor(in: self)
-    }
-}
-
-@MainActor
-private final class KeymapsFooterView: NSView, PhasmThemeRefreshable {
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
-        wantsLayer = true
-        applyAppearance()
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        applyAppearance()
-    }
-
-    func refreshTheme() {
-        applyAppearance()
-    }
-
-    private func applyAppearance() {
-        layer?.backgroundColor = PhasmColors.elevatedSurface.resolvedCGColor(in: self)
-    }
-}
-
-@MainActor
-private final class KeymapsFlippedView: NSView {
-    override var isFlipped: Bool { true }
-}
-
-@MainActor
-private final class KeymapsLabel: NSTextField, PhasmThemeRefreshable {
-    enum Role {
-        case primary
-        case secondary
-        case tertiary
-    }
-
-    private let role: Role
-
-    init(
-        text: String,
-        size: CGFloat,
-        weight: NSFont.Weight,
-        role: Role,
-        alignment: NSTextAlignment = .left,
-        wraps: Bool = true
-    ) {
-        self.role = role
-        super.init(frame: .zero)
-        stringValue = text
-        isEditable = false
-        isSelectable = false
-        isBezeled = false
-        drawsBackground = false
-        font = .systemFont(ofSize: size, weight: weight)
-        self.alignment = alignment
-        lineBreakMode = wraps ? .byWordWrapping : .byTruncatingTail
-        maximumNumberOfLines = wraps ? 0 : 1
-        translatesAutoresizingMaskIntoConstraints = false
-        applyAppearance()
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        applyAppearance()
-    }
-
-    func refreshTheme() {
-        applyAppearance()
-    }
-
-    private func applyAppearance() {
-        switch role {
-        case .primary:
-            textColor = PhasmColors.textPrimary
-        case .secondary:
-            textColor = PhasmColors.textSecondary
-        case .tertiary:
-            textColor = PhasmColors.textTertiary
-        }
-    }
-}
-
-@MainActor
 private final class KeymapsHeaderView: NSView, PhasmThemeRefreshable {
     private let iconBadge = NSView()
     private let iconView = NSImageView()
@@ -608,8 +489,8 @@ private final class KeymapsHeaderView: NSView, PhasmThemeRefreshable {
         iconView.translatesAutoresizingMaskIntoConstraints = false
         iconBadge.addSubview(iconView)
 
-        let titleLabel = KeymapsLabel(text: title, size: 17, weight: .semibold, role: .primary, wraps: false)
-        let subtitleLabel = KeymapsLabel(text: subtitle, size: 12, weight: .regular, role: .secondary)
+        let titleLabel = PhasmThemedLabel(text: title, size: 17, weight: .semibold, role: .primary, wraps: false)
+        let subtitleLabel = PhasmThemedLabel(text: subtitle, size: 12, weight: .regular, role: .secondary)
 
         let closeButton = PhasmHoverButton(
             symbolName: "xmark",
@@ -799,7 +680,7 @@ private final class KeymapsCategoryCard: NSView, PhasmThemeRefreshable {
         iconView.imageScaling = .scaleProportionallyDown
         iconView.translatesAutoresizingMaskIntoConstraints = false
 
-        let titleLabel = KeymapsLabel(
+        let titleLabel = PhasmThemedLabel(
             text: category.title,
             size: 12,
             weight: .semibold,
@@ -874,7 +755,7 @@ private final class KeymapsCategoryCard: NSView, PhasmThemeRefreshable {
         let row = NSView()
         row.translatesAutoresizingMaskIntoConstraints = false
 
-        let actionLabel = KeymapsLabel(
+        let actionLabel = PhasmThemedLabel(
             text: item.action,
             size: 11.5,
             weight: .regular,

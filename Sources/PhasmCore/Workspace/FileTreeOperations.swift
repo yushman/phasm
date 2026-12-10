@@ -58,14 +58,10 @@ public enum FileTreeOperations {
             return standardized.lastPathComponent
         case .relativePath:
             guard let rootURL else { return standardized.path }
-            let rootPath = rootURL.standardizedFileURL.resolvingSymlinksInPath().path
-            let itemPath = standardized.resolvingSymlinksInPath().path
-            if itemPath == rootPath {
+            if standardized.resolvingSymlinksInPath().path == rootURL.standardizedFileURL.resolvingSymlinksInPath().path {
                 return "."
             }
-            let prefix = rootPath.hasSuffix("/") ? rootPath : rootPath + "/"
-            guard itemPath.hasPrefix(prefix) else { return standardized.path }
-            return String(itemPath.dropFirst(prefix.count))
+            return PathUtilities.relativePath(for: standardized, rootURL: rootURL) ?? standardized.path
         }
     }
 
@@ -73,20 +69,7 @@ public enum FileTreeOperations {
         _ url: URL,
         fileManager: FileManager = .default
     ) -> String {
-        let standardized = url.standardizedFileURL
-        var existing = standardized
-        var trailing: [String] = []
-        while !fileManager.fileExists(atPath: existing.path) {
-            let parent = existing.deletingLastPathComponent().standardizedFileURL
-            if parent == existing { break }
-            trailing.append(existing.lastPathComponent)
-            existing = parent
-        }
-        var resolved = existing.resolvingSymlinksInPath().standardizedFileURL
-        for component in trailing.reversed() {
-            resolved.appendPathComponent(component)
-        }
-        return resolved.standardizedFileURL.path
+        PathUtilities.resolvedPath(url, fileManager: fileManager)
     }
 
     public static func isContained(
@@ -94,9 +77,9 @@ public enum FileTreeOperations {
         in rootURL: URL,
         fileManager: FileManager = .default
     ) -> Bool {
-        let resolvedRoot = resolvedPathForContainment(rootURL, fileManager: fileManager)
-        let rootPrefix = resolvedRoot.hasSuffix("/") ? resolvedRoot : resolvedRoot + "/"
-        let resolvedTarget = resolvedPathForContainment(url, fileManager: fileManager)
-        return resolvedTarget.hasPrefix(rootPrefix)
+        PathUtilities.isStrictlyInside(
+            PathUtilities.resolvedPath(url, fileManager: fileManager),
+            directory: PathUtilities.resolvedPath(rootURL, fileManager: fileManager)
+        )
     }
 }

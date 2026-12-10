@@ -1,6 +1,30 @@
 import Foundation
 
 public enum AgentSessionResume {
+    public static func detectKind(fromName raw: String, allowAliases: Bool = false) -> AgentResumeKind? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let basename = URL(fileURLWithPath: trimmed).lastPathComponent.lowercased()
+        switch basename {
+        case "claude":
+            return .claude
+        case "claude-code" where allowAliases, "claude code" where allowAliases:
+            return .claude
+        case "codex":
+            return .codex
+        case "agy":
+            return .agy
+        case "antigravity" where allowAliases:
+            return .agy
+        case "opencode":
+            return .opencode
+        case "open-code" where allowAliases, "open code" where allowAliases:
+            return .opencode
+        default:
+            return nil
+        }
+    }
+
     public static func detectKind(inCommand command: String) -> AgentResumeKind? {
         let trimmedCommand = command.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedCommand.isEmpty else {
@@ -12,7 +36,7 @@ public enum AgentSessionResume {
             return nil
         }
 
-        return detectKind(from: tokens[execIndex].value)
+        return detectKind(fromName: tokens[execIndex].value)
     }
 
     public static func resumeCommand(
@@ -31,12 +55,12 @@ public enum AgentSessionResume {
             return trimmedCommand
         }
 
-        let resolvedKind = agentKind ?? detectKind(from: tokens[execIndex].value)
+        let resolvedKind = agentKind ?? detectKind(fromName: tokens[execIndex].value)
         guard let resolvedKind else {
             return trimmedCommand
         }
 
-        let quotedID = shellQuoteIfNeeded(trimmedID)
+        let quotedID = ShellQuoting.quoteIfNeeded(trimmedID)
 
         switch resolvedKind {
         case .claude, .agy:
@@ -157,29 +181,5 @@ public enum AgentSessionResume {
         }
         let name = token[..<eqIndex]
         return name.allSatisfy { $0.isLetter || $0.isNumber || $0 == "_" }
-    }
-
-    private static func detectKind(from executable: String) -> AgentResumeKind? {
-        let basename = URL(fileURLWithPath: executable).lastPathComponent.lowercased()
-        switch basename {
-        case "claude":
-            return .claude
-        case "codex":
-            return .codex
-        case "agy":
-            return .agy
-        case "opencode":
-            return .opencode
-        default:
-            return nil
-        }
-    }
-
-    private static func shellQuoteIfNeeded(_ value: String) -> String {
-        let safe = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "/._-"))
-        if !value.isEmpty && value.unicodeScalars.allSatisfy({ safe.contains($0) }) {
-            return value
-        }
-        return "'\(value.replacingOccurrences(of: "'", with: "'\\''"))'"
     }
 }

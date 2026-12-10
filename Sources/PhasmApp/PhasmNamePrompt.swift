@@ -25,7 +25,7 @@ enum PhasmNamePrompt {
 
 @MainActor
 private final class NamePromptController: NSObject, NSWindowDelegate, NSTextFieldDelegate {
-    private let panel: NamePromptPanel
+    private let panel: PhasmCancelablePanel
     private let textField = NSTextField()
     private let confirmButton: PhasmPillButton
     private let cancelButton: PhasmPillButton
@@ -44,7 +44,7 @@ private final class NamePromptController: NSObject, NSWindowDelegate, NSTextFiel
         let hasSubtitle = trimmedSubtitle.map { !$0.isEmpty } ?? false
         let panelHeight: CGFloat = hasSubtitle ? 132 : 114
 
-        self.panel = NamePromptPanel(
+        self.panel = PhasmCancelablePanel(
             contentRect: NSRect(x: 0, y: 0, width: 380, height: panelHeight),
             styleMask: [.titled, .fullSizeContentView],
             backing: .buffered,
@@ -258,18 +258,6 @@ private final class NamePromptController: NSObject, NSWindowDelegate, NSTextFiel
         } else {
             panel.center()
         }
-    }
-}
-
-@MainActor
-private final class NamePromptPanel: NSPanel {
-    var onCancel: (() -> Void)?
-
-    override var canBecomeKey: Bool { true }
-    override var canBecomeMain: Bool { false }
-
-    override func cancelOperation(_ sender: Any?) {
-        onCancel?()
     }
 }
 

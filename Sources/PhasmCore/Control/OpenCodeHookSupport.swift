@@ -271,41 +271,18 @@ public enum OpenCodeHookMapper {
     private static func extractExternalSessionID(from json: [String: Any], properties: [String: Any]) -> String? {
         let info = properties["info"] as? [String: Any]
         let session = properties["session"] as? [String: Any]
-        return stringValue(properties["sessionID"])
-            ?? stringValue(properties["session_id"])
-            ?? stringValue(properties["sessionId"])
+        return HookSupportHelpers.extractExternalSessionID(from: properties, keys: ["sessionID", "session_id", "sessionId"])
             ?? stringValue(info?["id"])
             ?? stringValue(session?["id"])
-            ?? stringValue(json["sessionID"])
-            ?? stringValue(json["session_id"])
-            ?? stringValue(json["sessionId"])
+            ?? HookSupportHelpers.extractExternalSessionID(from: json, keys: ["sessionID", "session_id", "sessionId"])
     }
 
     private static func firstQuestionText(from container: [String: Any]?) -> String? {
-        guard let container else { return nil }
-        if let questions = container["questions"] as? [[String: Any]] {
-            for item in questions {
-                if let text = stringValue(item["question"])
-                    ?? stringValue(item["header"])
-                    ?? stringValue(item["text"]) {
-                    return text
-                }
-            }
-        }
-        if let questions = container["questions"] as? [String] {
-            for item in questions {
-                if let text = stringValue(item) {
-                    return text
-                }
-            }
-        }
-        return stringValue(container["question"]) ?? stringValue(container["header"])
+        HookSupportHelpers.firstQuestionText(from: container)
     }
 
     private static func stringValue(_ raw: Any?) -> String? {
-        guard let str = raw as? String else { return nil }
-        let trimmed = str.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? nil : trimmed
+        HookSupportHelpers.stringValue(raw)
     }
 }
 

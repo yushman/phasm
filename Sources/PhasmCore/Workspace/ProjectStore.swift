@@ -616,12 +616,6 @@ public final class PhasmProjectStore: Sendable {
         }
     }
 
-    public func saveProject(_ project: PhasmProject) throws {
-        try ioQueue.sync {
-            try saveProjectOnQueue(project)
-        }
-    }
-
     public func saveProjectAsync(_ project: PhasmProject) {
         ioQueue.async {
             try? self.saveProjectOnQueue(project)
@@ -631,24 +625,6 @@ public final class PhasmProjectStore: Sendable {
     public func deleteProject(id: UUID) throws {
         try ioQueue.sync {
             try deleteProjectOnQueue(id: id)
-        }
-    }
-
-    public func loadLastProject() -> PhasmProject? {
-        ioQueue.sync {
-            loadLastProjectOnQueue()
-        }
-    }
-
-    public func setLastProjectID(_ id: UUID?) throws {
-        try ioQueue.sync {
-            try setLastProjectIDOnQueue(id)
-        }
-    }
-
-    public func saveMultiWindow(_ state: MultiWindowState) throws {
-        try ioQueue.sync {
-            try saveMultiWindowOnQueue(state)
         }
     }
 
@@ -732,18 +708,6 @@ public final class PhasmProjectStore: Sendable {
         } else if let pointer = readSessionPointerOnQueue(), pointer.lastProjectID == id {
             try setLastProjectIDOnQueue(nil)
         }
-    }
-
-    private func loadLastProjectOnQueue() -> PhasmProject? {
-        if let multiWindow = loadMultiWindowOnQueue() {
-            let activeWindow = multiWindow.windows.first { $0.id == multiWindow.activeWindowID }
-                ?? multiWindow.windows.first
-            guard let projectID = activeWindow?.projectID else {
-                return nil
-            }
-            return loadProjectOnQueue(id: projectID)
-        }
-        return nil
     }
 
     private func setLastProjectIDOnQueue(_ id: UUID?) throws {

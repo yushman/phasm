@@ -123,27 +123,7 @@ public enum WorkspaceSidebarRow: Sendable, Equatable {
 
 public enum WorkspaceSidebarBuilder {
     public static func canonicalPath(for url: URL) -> String {
-        let standardized = url.standardizedFileURL
-        if FileManager.default.fileExists(atPath: standardized.path) {
-            return standardized.resolvingSymlinksInPath().path
-        }
-
-        var probe = standardized
-        var missingComponents: [String] = []
-        while !FileManager.default.fileExists(atPath: probe.path) {
-            let parent = probe.deletingLastPathComponent()
-            if parent.path == probe.path {
-                break
-            }
-            missingComponents.append(probe.lastPathComponent)
-            probe = parent
-        }
-
-        var resolved = probe.resolvingSymlinksInPath()
-        for component in missingComponents.reversed() {
-            resolved.appendPathComponent(component)
-        }
-        return resolved.standardizedFileURL.path
+        PathUtilities.resolvedPath(url)
     }
 
     public static func buildRows(

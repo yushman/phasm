@@ -69,8 +69,15 @@ public enum RipgrepJSONParser {
     private struct MatchData: Decodable {
         let path: TextField?
         let lines: TextField?
-        let line_number: Int?
+        let lineNumber: Int?
         let submatches: [Submatch]?
+
+        enum CodingKeys: String, CodingKey {
+            case path
+            case lines
+            case lineNumber = "line_number"
+            case submatches
+        }
     }
 
     private struct TextField: Decodable {
@@ -99,7 +106,7 @@ public enum RipgrepJSONParser {
                   let matchData = event.data,
                   let rawPath = matchData.path?.text,
                   !rawPath.isEmpty,
-                  let lineNumber = matchData.line_number,
+                  let lineNumber = matchData.lineNumber,
                   lineNumber > 0,
                   let rawLineText = matchData.lines?.text
             else {
@@ -184,14 +191,6 @@ public enum RipgrepJSONParser {
 }
 
 public actor RipgrepSearchService {
-    public static let candidateExecutablePaths = [
-        "/opt/homebrew/bin/rg",
-        "/usr/local/bin/rg",
-        "/usr/bin/rg",
-        (NSHomeDirectory() as NSString).appendingPathComponent(".cargo/bin/rg"),
-        "/nix/var/nix/profiles/default/bin/rg",
-    ]
-
     private static let maxNativeFileSizeBytes = 1_048_576
     private static let binaryProbeByteCount = 8_192
     private static let maxMatchesPerFile = 200
@@ -220,53 +219,12 @@ public actor RipgrepSearchService {
         isExecutableFile: (String) -> Bool = { FileManager.default.isExecutableFile(atPath: $0) },
         loginShellPathProvider: (() -> String?)? = nil
     ) -> URL? {
-        var checkedPaths = Set<String>()
-
-        func firstExecutable(inDirectories directories: [String]) -> URL? {
-            for rawDirectory in directories where !rawDirectory.isEmpty {
-                let expandedDirectory = (rawDirectory as NSString).expandingTildeInPath
-                let candidatePath = URL(fileURLWithPath: expandedDirectory, isDirectory: true)
-                    .standardizedFileURL
-                    .appendingPathComponent("rg", isDirectory: false)
-                    .path
-                guard checkedPaths.insert(candidatePath).inserted else { continue }
-                if isExecutableFile(candidatePath) {
-                    return URL(fileURLWithPath: candidatePath)
-                }
-            }
-            return nil
-        }
-
-        func firstExecutable(inPathList pathList: String?) -> URL? {
-            guard let pathList, !pathList.isEmpty else { return nil }
-            let directories = pathList
-                .split(separator: ":", omittingEmptySubsequences: true)
-                .map(String.init)
-            return firstExecutable(inDirectories: directories)
-        }
-
-        if let match = firstExecutable(inPathList: environment["PATH"]) {
-            return match
-        }
-
-        if let match = firstExecutable(inDirectories: fallbackDirectories(for: environment)) {
-            return match
-        }
-
-        let shellPath = loginShellPathProvider.map { $0() }
-            ?? CLIFormatterService.defaultLoginShellPath(environment: environment)
-        return firstExecutable(inPathList: shellPath)
-    }
-
-    private static func fallbackDirectories(for environment: [String: String]) -> [String] {
-        let home = environment["HOME"].flatMap { $0.isEmpty ? nil : $0 } ?? NSHomeDirectory()
-        return [
-            "/opt/homebrew/bin",
-            "/usr/local/bin",
-            "/usr/bin",
-            (home as NSString).appendingPathComponent(".cargo/bin"),
-            "/nix/var/nix/profiles/default/bin",
-        ]
+        ExecutableLookup.findExecutable(
+            named: "rg",
+            environment: environment,
+            isExecutableFile: isExecutableFile,
+            loginShellPathProvider: loginShellPathProvider
+        )
     }
 
     private func resolveExecutableURL() -> URL? {
@@ -974,12 +932,7 @@ public actor RipgrepSearchService {
             process.standardError = stderrPipe
             process.standardInput = FileHandle.nullDevice
 
-            final class DataBox: @unchecked Sendable {
-                var stdout = Data()
-                var stderr = Data()
-            }
-
-            let dataBox = DataBox()
+            let dataBox = ProcessOutputBox()
             let ioGroup = DispatchGroup()
 
             process.terminationHandler = { finished in

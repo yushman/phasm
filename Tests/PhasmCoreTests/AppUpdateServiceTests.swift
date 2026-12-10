@@ -84,8 +84,6 @@ struct AppUpdateServiceTests {
         let expected = AppUpdateService.sha256Hex(for: payload)
         #expect(expected.count == 64)
         #expect(try AppUpdateService.sha256Hex(forFileAt: fileURL) == expected)
-        #expect(try AppUpdateService.verifySHA256(fileURL: fileURL, expectedHex: expected.uppercased()) == true)
-        #expect(try AppUpdateService.verifySHA256(fileURL: fileURL, expectedHex: String(repeating: "0", count: 64)) == false)
     }
 
     @Test("evaluates installability for writable app bundle, non-bundle binary, and read-only bundle")
@@ -140,9 +138,6 @@ struct AppUpdateServiceTests {
         store.skipVersion(v015)
         #expect(store.isVersionSkipped(v015) == true)
         #expect(store.isVersionSkipped(v016) == false)
-
-        store.clearSkippedVersion()
-        #expect(store.isVersionSkipped(v015) == false)
     }
 
     @Test("builds safe atomic swap and relaunch script with backup rollback and xattr quarantine removal")
@@ -384,11 +379,11 @@ private final class MockSHAURLProtocol: URLProtocol {
         store.unregister(for: url.absoluteString)
     }
 
-    override class func canInit(with request: URLRequest) -> Bool {
+    override static func canInit(with request: URLRequest) -> Bool {
         true
     }
 
-    override class func canonicalRequest(for request: URLRequest) -> URLRequest {
+    override static func canonicalRequest(for request: URLRequest) -> URLRequest {
         request
     }
 

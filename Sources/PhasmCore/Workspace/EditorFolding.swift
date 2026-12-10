@@ -312,22 +312,6 @@ public struct EditorFoldState: Sendable, Equatable {
     }
 
     /// Returns the innermost fold region containing `line` (`startLine <= line <= endLine`).
-    public func foldRegion(containingLine line: Int) -> EditorFoldRegion? {
-        if let direct = regionsByStartLine[line] {
-            return direct
-        }
-        var best: EditorFoldRegion?
-        for region in regions {
-            if region.startLine > line {
-                break
-            }
-            if region.endLine >= line {
-                best = region
-            }
-        }
-        return best
-    }
-
     /// Returns the innermost unfolded region containing `line`.
     public func innermostUnfoldedRegion(containingLine line: Int) -> EditorFoldRegion? {
         if let direct = regionsByStartLine[line], !foldedStartLines.contains(line) {
@@ -451,7 +435,7 @@ public struct EditorFoldState: Sendable, Equatable {
 
     /// Shifts folded start lines and fold regions after `afterLine` by `delta` (used when lines are inserted/deleted above).
     public mutating func shiftFoldedLines(afterLine: Int, delta: Int) {
-        guard delta != 0, (!foldedStartLines.isEmpty || !regions.isEmpty) else { return }
+        guard delta != 0, !foldedStartLines.isEmpty || !regions.isEmpty else { return }
 
         var shiftedRegions: [EditorFoldRegion] = []
         shiftedRegions.reserveCapacity(regions.count)

@@ -67,10 +67,6 @@ final class GitBranchesView: NSView, NSTableViewDataSource, NSTableViewDelegate,
         searchBar.focus()
     }
 
-    func clearSearch() {
-        searchBar.clear(notify: true)
-    }
-
     func refreshTheme() {
         searchBar.refreshTheme()
         emptyLabel.textColor = PhasmColors.textTertiary
@@ -178,10 +174,10 @@ final class GitBranchesView: NSView, NSTableViewDataSource, NSTableViewDelegate,
     private func activateFirstSearchResult() {
         guard let first = rows.first else { return }
         switch first {
-        case let .createBranch(name, baseBranch):
+        case .createBranch(let name, let baseBranch):
             callbacks.onCreateBranchWithName?(name, baseBranch)
             searchBar.clear(notify: true)
-        case let .branch(fullName, _, scope, _, isCurrent, _):
+        case .branch(let fullName, _, let scope, _, let isCurrent, _):
             guard !isCurrent else { return }
             checkoutBranch(fullName: fullName, scope: scope)
         case .section, .folder:
@@ -211,11 +207,11 @@ final class GitBranchesView: NSView, NSTableViewDataSource, NSTableViewDelegate,
         guard row >= 0, row < rows.count else { return }
         callbacks.onFocusGitSection?()
         switch rows[row] {
-        case let .section(key, _, _, _, _):
+        case .section(let key, _, _, _, _):
             toggleCollapsed(key: key)
-        case let .folder(key, _, _, _, _, _, _):
+        case .folder(let key, _, _, _, _, _, _):
             toggleCollapsed(key: key)
-        case let .branch(fullName, _, scope, _, isCurrent, _):
+        case .branch(let fullName, _, let scope, _, let isCurrent, _):
             if let cell = tableView.view(atColumn: 0, row: row, makeIfNecessary: false) as? GitBranchItemCellView {
                 cell.openActionsMenu()
             } else {
@@ -228,7 +224,7 @@ final class GitBranchesView: NSView, NSTableViewDataSource, NSTableViewDelegate,
                     origin: NSPoint(x: max(0, rowRect.maxX - 28), y: rowRect.maxY + 2)
                 )
             }
-        case let .createBranch(name, baseBranch):
+        case .createBranch(let name, let baseBranch):
             callbacks.onCreateBranchWithName?(name, baseBranch)
             searchBar.clear(notify: true)
         }
@@ -335,7 +331,7 @@ final class GitBranchesView: NSView, NSTableViewDataSource, NSTableViewDelegate,
         menu.removeAllItems()
         let row = tableView.clickedRow
         guard row >= 0, row < rows.count else { return }
-        guard case let .branch(fullName, _, scope, _, isCurrent, _) = rows[row] else { return }
+        guard case .branch(let fullName, _, let scope, _, let isCurrent, _) = rows[row] else { return }
         let populated = buildBranchMenu(fullName: fullName, scope: scope, isCurrent: isCurrent)
         let items = populated.items
         populated.removeAllItems()
@@ -414,13 +410,13 @@ final class GitBranchesView: NSView, NSTableViewDataSource, NSTableViewDelegate,
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         guard row >= 0, row < rows.count else { return nil }
         switch rows[row] {
-        case let .section(_, _, title, count, isCollapsed):
+        case .section(_, _, let title, let count, let isCollapsed):
             let cell = (tableView.makeView(withIdentifier: Self.sectionCellID, owner: self) as? GitBranchSectionCellView)
                 ?? GitBranchSectionCellView(identifier: Self.sectionCellID)
             cell.configure(title: title, count: count, isCollapsed: isCollapsed)
             return cell
 
-        case let .folder(_, scope, displayName, fullPath, depth, leafCount, isCollapsed):
+        case .folder(_, let scope, let displayName, let fullPath, let depth, let leafCount, let isCollapsed):
             let cell = (tableView.makeView(withIdentifier: Self.folderCellID, owner: self) as? GitBranchFolderCellView)
                 ?? GitBranchFolderCellView(identifier: Self.folderCellID)
             cell.configure(
@@ -433,7 +429,7 @@ final class GitBranchesView: NSView, NSTableViewDataSource, NSTableViewDelegate,
             )
             return cell
 
-        case let .branch(fullName, displayName, scope, depth, isCurrent, matchRanges):
+        case .branch(let fullName, let displayName, let scope, let depth, let isCurrent, let matchRanges):
             let cell = (tableView.makeView(withIdentifier: Self.branchCellID, owner: self) as? GitBranchItemCellView)
                 ?? GitBranchItemCellView(identifier: Self.branchCellID)
             cell.configure(
@@ -454,7 +450,7 @@ final class GitBranchesView: NSView, NSTableViewDataSource, NSTableViewDelegate,
             }
             return cell
 
-        case let .createBranch(name, baseBranch):
+        case .createBranch(let name, let baseBranch):
             let cell = (tableView.makeView(withIdentifier: Self.createCellID, owner: self) as? GitBranchCreateCellView)
                 ?? GitBranchCreateCellView(identifier: Self.createCellID)
             cell.configure(name: name, baseBranch: baseBranch)

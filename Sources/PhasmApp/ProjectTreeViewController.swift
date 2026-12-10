@@ -590,7 +590,10 @@ final class ProjectTreeViewController: NSViewController {
     }
 
     private func displayDirectoryName(for directory: URL) -> String {
-        if let rel = relativePath(for: directory), !rel.isEmpty {
+        if let rootURL = currentRootURL,
+           let rel = PathUtilities.relativePath(for: directory, rootURL: rootURL),
+           !rel.isEmpty
+        {
             return rel
         }
         return directory.lastPathComponent
@@ -1224,10 +1227,6 @@ final class ProjectTreeViewController: NSViewController {
         }
     }
 
-    private func relativePath(for url: URL) -> String? {
-        relativePath(forResolvedPath: url.resolvingSymlinksInPath().path)
-    }
-
     private func relativePath(forResolvedPath itemPath: String) -> String? {
         guard let rootPath = resolvedRootPath() else { return nil }
         let prefix = rootPath.hasSuffix("/") ? rootPath : rootPath + "/"
@@ -1266,15 +1265,6 @@ final class ProjectTreeViewController: NSViewController {
         }
     }
 
-    private func gitStatusColor(for kind: GitFileChangeKind) -> NSColor {
-        switch kind {
-        case .modified, .typeChanged: return PhasmColors.gitModified
-        case .added, .untracked: return PhasmColors.gitAdded
-        case .deleted, .unmerged: return PhasmColors.gitDeleted
-        case .renamed, .copied: return PhasmColors.accentBlue
-        }
-    }
-
     private func gitBadge(for node: ProjectOutlineNode) -> (text: String, color: NSColor)? {
         guard let relPath = relativePath(forResolvedPath: node.resolvedPath) else {
             return nil
@@ -1284,7 +1274,7 @@ final class ProjectTreeViewController: NSViewController {
             guard let kind = directoryStatusByRelativePath[relPath] else {
                 return nil
             }
-            return ("•", gitStatusColor(for: kind))
+            return ("•", GitStatusBadgeStyle.style(for: kind).color)
         }
 
         guard let entry = statusByRelativePath[relPath],
@@ -1293,18 +1283,8 @@ final class ProjectTreeViewController: NSViewController {
             return nil
         }
 
-        let letter: String
-        switch kind {
-        case .modified: letter = "M"
-        case .added: letter = "A"
-        case .deleted: letter = "D"
-        case .renamed: letter = "R"
-        case .copied: letter = "C"
-        case .typeChanged: letter = "T"
-        case .unmerged: letter = "U"
-        case .untracked: letter = "?"
-        }
-        return (letter, gitStatusColor(for: kind))
+        let style = GitStatusBadgeStyle.style(for: kind)
+        return (style.letter, style.color)
     }
 }
 

@@ -217,19 +217,19 @@ struct GitUnifiedChangesTests {
         try await service.stage(in: repo, paths: ["README.md", "a.txt", "README.md", ""])
         status = try await service.status(in: repo)
         #expect(Set(status.stagedEntries.map(\.path)) == Set(["README.md", "a.txt"]))
-        #expect(Set(status.untrackedEntries.map(\.path)) == Set(["b.txt"]))
+        #expect(Set(status.entries.filter(\.isUntracked).map(\.path)) == Set(["b.txt"]))
 
         // Unstage subset
         try await service.unstage(in: repo, paths: ["a.txt", "a.txt"])
         status = try await service.status(in: repo)
         #expect(status.stagedEntries.map(\.path) == ["README.md"])
-        #expect(Set(status.untrackedEntries.map(\.path)) == Set(["a.txt", "b.txt"]))
+        #expect(Set(status.entries.filter(\.isUntracked).map(\.path)) == Set(["a.txt", "b.txt"]))
 
         // Unstage remaining
         try await service.unstage(in: repo, paths: ["README.md"])
         status = try await service.status(in: repo)
         #expect(status.stagedEntries.isEmpty)
-        #expect(status.unstagedEntries.map(\.path) == ["README.md"])
+        #expect(status.entries.filter(\.isUnstaged).map(\.path) == ["README.md"])
 
         // 2. Unborn repo (no HEAD)
         let unbornRepo = try makeTempDir()
@@ -246,7 +246,7 @@ struct GitUnifiedChangesTests {
         try await service.unstage(in: unbornRepo, paths: ["x.txt"])
         unbornStatus = try await service.status(in: unbornRepo)
         #expect(unbornStatus.stagedEntries.map(\.path) == ["y.txt"])
-        #expect(unbornStatus.untrackedEntries.map(\.path) == ["x.txt"])
+        #expect(unbornStatus.entries.filter(\.isUntracked).map(\.path) == ["x.txt"])
 
         try await service.unstage(in: unbornRepo, paths: [])
         unbornStatus = try await service.status(in: unbornRepo)

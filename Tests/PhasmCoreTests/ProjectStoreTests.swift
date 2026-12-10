@@ -62,7 +62,8 @@ struct ProjectStoreTests {
             updatedAt: savedDate
         )
 
-        try store.saveProject(project)
+        store.saveProjectAsync(project)
+        store.flushPendingWrites()
         let loaded = try #require(store.loadProject(id: projectID))
         #expect(loaded == project)
 
@@ -235,7 +236,8 @@ struct ProjectStoreTests {
             sectionHeightRatios: [:]
         )
 
-        try store.saveProject(project)
+        store.saveProjectAsync(project)
+        store.flushPendingWrites()
         let loaded = try #require(store.loadProject(id: project.id))
 
         let restored = loaded.restoreAppState(restoreTerminals: true).appState
@@ -357,7 +359,7 @@ struct ProjectStoreTests {
         #expect(ws.activeTab?.isPinned == true)
     }
 
-    @Test("listProjects sorts by updatedAt descending, loadLastProject tracks session, and deleteProject removes project")
+    @Test("listProjects sorts by updatedAt descending, and deleteProject removes project and clears legacy session pointer")
     func listLoadLastAndDeleteProject() throws {
         let tempRoot = FileManager.default.temporaryDirectory
             .appendingPathComponent("PhasmProjectStoreLifecycle-\(UUID().uuidString)", isDirectory: true)
@@ -365,7 +367,7 @@ struct ProjectStoreTests {
 
         let store = PhasmProjectStore(baseDirectory: tempRoot)
         #expect(store.listProjects().isEmpty)
-        #expect(store.loadLastProject() == nil)
+        #expect(store.loadMultiWindow() == nil)
 
         let older = PhasmProject(
             id: UUID(),
@@ -383,19 +385,20 @@ struct ProjectStoreTests {
             updatedAt: Date(timeIntervalSince1970: 1500)
         )
 
-        try store.saveProject(older)
-        try store.saveProject(newer)
-        try store.saveProject(middle)
+        store.saveProjectAsync(older)
+        store.saveProjectAsync(newer)
+        store.saveProjectAsync(middle)
+        store.flushPendingWrites()
 
         let listed = store.listProjects()
         #expect(listed.map(\.id) == [newer.id, middle.id, older.id])
 
-        try store.setLastProjectID(middle.id)
-        #expect(store.loadLastProject()?.id == middle.id)
+        try Data(#"{"lastProjectID":"\#(middle.id.uuidString)"}"#.utf8).write(to: store.sessionFileURL, options: .atomic)
+        #expect(store.loadMultiWindow()?.windows.first?.projectID == middle.id)
 
         try store.deleteProject(id: middle.id)
         #expect(store.loadProject(id: middle.id) == nil)
-        #expect(store.loadLastProject() == nil)
+        #expect(store.loadMultiWindow() == nil)
         #expect(store.listProjects().map(\.id) == [newer.id, older.id])
     }
 
@@ -426,7 +429,8 @@ struct ProjectStoreTests {
             sectionHeightRatios: [:]
         )
 
-        try store.saveProject(project)
+        store.saveProjectAsync(project)
+        store.flushPendingWrites()
         let loaded = try #require(store.loadProject(id: project.id))
         let restored = loaded.restoreAppState(restoreTerminals: true).appState
         let restoredWs = try #require(restored.workspaces.first)
@@ -802,7 +806,8 @@ struct ProjectStoreTests {
         #expect(project.workspaces[1].parentWorkspaceID == parentWs.id)
         #expect(project.workspaces[2].parentWorkspaceID == missingParentID)
 
-        try store.saveProject(project)
+        store.saveProjectAsync(project)
+        store.flushPendingWrites()
         let loaded = try #require(store.loadProject(id: project.id))
         #expect(loaded == project)
         #expect(loaded.workspaces[1].parentWorkspaceID == parentWs.id)

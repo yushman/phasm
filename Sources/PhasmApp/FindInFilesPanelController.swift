@@ -42,7 +42,7 @@ final class FindInFilesPanelController: NSWindowController, NSWindowDelegate, NS
     private var hasPositionedSplitDivider = false
 
     init() {
-        let panel = FindInFilesPanel(
+        let panel = PhasmKeyablePanel(
             contentRect: NSRect(x: 0, y: 0, width: 780, height: 580),
             styleMask: [.titled, .fullSizeContentView, .resizable],
             backing: .buffered,
@@ -835,12 +835,6 @@ final class FindInFilesPanelController: NSWindowController, NSWindowDelegate, NS
         closePanel()
         onSelectMatch?(match)
     }
-}
-
-@MainActor
-private final class FindInFilesPanel: NSPanel {
-    override var canBecomeKey: Bool { true }
-    override var canBecomeMain: Bool { false }
 }
 
 @MainActor

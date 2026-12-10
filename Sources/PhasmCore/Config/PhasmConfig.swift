@@ -150,7 +150,6 @@ public struct PhasmConfig: Sendable, Equatable {
     public var tabWidth: Int
     public var tabLimit: Int
     public var leftSidebarWidth: Double
-    public var rightTerminalWidth: Double
     public var ignoredDirectories: [String]
     public var largeFileThresholdBytes: Int
     public var agents: [AgentPreset]
@@ -175,7 +174,6 @@ public struct PhasmConfig: Sendable, Equatable {
         tabWidth: Int = 4,
         tabLimit: Int = 10,
         leftSidebarWidth: Double = 250,
-        rightTerminalWidth: Double = 420,
         ignoredDirectories: [String] = [".DS_Store", ".build", ".git", ".swiftpm", "node_modules"],
         largeFileThresholdBytes: Int = 1_048_576,
         agents: [AgentPreset] = PhasmConfig.defaultAgents,
@@ -199,7 +197,6 @@ public struct PhasmConfig: Sendable, Equatable {
         self.tabWidth = tabWidth
         self.tabLimit = max(0, min(tabLimit, 100))
         self.leftSidebarWidth = leftSidebarWidth
-        self.rightTerminalWidth = rightTerminalWidth
         self.ignoredDirectories = ignoredDirectories
         self.largeFileThresholdBytes = largeFileThresholdBytes
         self.agents = agents
@@ -759,10 +756,6 @@ public enum PhasmConfigLoader {
             if let num = parseDouble(rawValue), num >= 120, num <= 1000 {
                 config.leftSidebarWidth = num
             }
-        case "rightterminalwidth":
-            if let num = parseDouble(rawValue), num >= 120, num <= 1600 {
-                config.rightTerminalWidth = num
-            }
         case "ignoreddirectories":
             if let array = parseStringArray(rawValue) {
                 config.ignoredDirectories = array
@@ -805,11 +798,14 @@ public enum PhasmConfigLoader {
         }
     }
 
-    private static func normalizeKey(section: String, key: String) -> String {
+    static func normalizeKey(section: String, key: String) -> String {
         let cleanKey = key.replacingOccurrences(of: "_", with: "").lowercased()
         let cleanSection = section.replacingOccurrences(of: "_", with: "").lowercased()
 
         if cleanSection.isEmpty {
+            if cleanKey == "enablenotifications" {
+                return "pinimportantnotifications"
+            }
             return cleanKey
         }
         if cleanSection == "editor" {
@@ -829,7 +825,6 @@ public enum PhasmConfigLoader {
         if cleanSection == "layout" || cleanSection == "ui" || cleanSection == "sidebar" {
             switch cleanKey {
             case "leftwidth": return "leftsidebarwidth"
-            case "rightwidth": return "rightterminalwidth"
             default: return cleanKey
             }
         }
@@ -909,7 +904,7 @@ public enum PhasmConfigLoader {
             }
             let rawKey = trimmed[..<eqIndex].trimmingCharacters(in: .whitespacesAndNewlines)
             let rawVal = trimmed[trimmed.index(after: eqIndex)...].trimmingCharacters(in: .whitespacesAndNewlines)
-            let key = unquoteSimpleKey(rawKey)
+            let key = unquoteKey(rawKey)
             guard !key.isEmpty, !rawVal.isEmpty else {
                 hasSyntaxError = true
                 continue
@@ -1060,7 +1055,7 @@ public enum PhasmConfigLoader {
         return result
     }
 
-    private static func findAssignmentEquals(in line: String) -> String.Index? {
+    static func findAssignmentEquals(in line: String) -> String.Index? {
         var inDoubleQuote = false
         var inSingleQuote = false
         var escaped = false
@@ -1090,7 +1085,7 @@ public enum PhasmConfigLoader {
         return nil
     }
 
-    private static func unquoteSimpleKey(_ raw: String) -> String {
+    static func unquoteKey(_ raw: String) -> String {
         parseString(raw) ?? raw
     }
 
@@ -1253,7 +1248,7 @@ public enum PhasmConfigLoader {
             guard let eqIndex = findAssignmentEquals(in: pair) else { return nil }
             let rawKey = pair[..<eqIndex].trimmingCharacters(in: .whitespacesAndNewlines)
             let rawVal = pair[pair.index(after: eqIndex)...].trimmingCharacters(in: .whitespacesAndNewlines)
-            let key = unquoteSimpleKey(rawKey)
+            let key = unquoteKey(rawKey)
             guard !key.isEmpty, let value = parseString(rawVal) else { return nil }
             map[key] = value
         }

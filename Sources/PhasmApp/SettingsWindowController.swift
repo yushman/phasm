@@ -45,7 +45,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     private var isSyncingControls = false
 
     private let settingsWindow: SettingsWindow
-    private let rootView = SettingsRootView()
+    private let rootView = PhasmSurfaceView { PhasmColors.mainBackground }
     private let tabSegment = NSSegmentedControl(
         labels: ["General & Editor", "Agents & Hooks", "File Types"],
         trackingMode: .selectOne,
@@ -54,10 +54,10 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     )
     private let topDivider = PhasmHairlineView()
     private let scrollView = NSScrollView()
-    private let documentView = SettingsFlippedView()
+    private let documentView = PhasmFlippedView()
     private let contentStack = NSStackView()
     private let footerDivider = PhasmHairlineView()
-    private let footerView = SettingsFooterView()
+    private let footerView = PhasmSurfaceView { PhasmColors.elevatedSurface }
 
     // General & Editor controls
     private let generalStack = NSStackView()
@@ -73,7 +73,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     )
     private let tabLimitField = NSTextField()
     private let tabLimitStepper = NSStepper()
-    private let tabLimitUnitLabel = SettingsLabel(text: "tabs", size: 11.5, weight: .regular, role: .secondary, wraps: false)
+    private let tabLimitUnitLabel = PhasmThemedLabel(text: "tabs", size: 11.5, weight: .regular, role: .secondary, wraps: false)
     private let formatOnSaveCheckbox = NSButton(
         checkboxWithTitle: "Format documents automatically on save",
         target: nil,
@@ -140,7 +140,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     private var isUpdatingFileTypes = false
 
     // Footer controls
-    private let globalConfigPathLabel = SettingsLabel(
+    private let globalConfigPathLabel = PhasmThemedLabel(
         text: "~/.config/phasm/config.toml",
         size: 11.5,
         weight: .regular,
@@ -403,7 +403,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         fontSizeStepper.action = #selector(fontSizeStepperChanged)
         fontSizeStepper.translatesAutoresizingMaskIntoConstraints = false
 
-        let ptLabel = SettingsLabel(text: "pt", size: 11.5, weight: .regular, role: .secondary, wraps: false)
+        let ptLabel = PhasmThemedLabel(text: "pt", size: 11.5, weight: .regular, role: .secondary, wraps: false)
         let fontSizeControl = NSStackView(views: [fontSizeField, fontSizeStepper, ptLabel])
         fontSizeControl.orientation = .horizontal
         fontSizeControl.alignment = .centerY
@@ -517,7 +517,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         terminalFontSizeStepper.action = #selector(terminalFontSizeStepperChanged)
         terminalFontSizeStepper.translatesAutoresizingMaskIntoConstraints = false
 
-        let terminalPtLabel = SettingsLabel(text: "pt", size: 11.5, weight: .regular, role: .secondary, wraps: false)
+        let terminalPtLabel = PhasmThemedLabel(text: "pt", size: 11.5, weight: .regular, role: .secondary, wraps: false)
         let terminalFontSizeControl = NSStackView(views: [terminalFontSizeField, terminalFontSizeStepper, terminalPtLabel])
         terminalFontSizeControl.orientation = .horizontal
         terminalFontSizeControl.alignment = .centerY
@@ -537,7 +537,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         restoreTerminalsCheckbox.action = #selector(restoreTerminalsToggled)
         restoreTerminalsCheckbox.translatesAutoresizingMaskIntoConstraints = false
 
-        let restoreTerminalsHint = SettingsLabel(
+        let restoreTerminalsHint = PhasmThemedLabel(
             text: "Re-launches open terminal tabs in their last directory using their original command.",
             size: 11.5,
             weight: .regular,
@@ -589,7 +589,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         pinImportantNotificationsCheckbox.action = #selector(pinImportantNotificationsToggled)
         pinImportantNotificationsCheckbox.translatesAutoresizingMaskIntoConstraints = false
 
-        let notificationsHint = SettingsLabel(
+        let notificationsHint = PhasmThemedLabel(
             text: "Keep important notifications (agent requests and errors) pinned until dismissed. When off, they auto-dismiss like common notifications.",
             size: 11.5,
             weight: .regular,
@@ -616,7 +616,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         checkForUpdatesCheckbox.action = #selector(checkForUpdatesAutomaticallyToggled)
         checkForUpdatesCheckbox.translatesAutoresizingMaskIntoConstraints = false
 
-        let updatesHint = SettingsLabel(
+        let updatesHint = PhasmThemedLabel(
             text: "Silently checks GitHub Releases on launch (at most once every 24 hours).",
             size: 11.5,
             weight: .regular,
@@ -670,7 +670,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         agentControlCheckbox.action = #selector(agentControlToggled)
         agentControlCheckbox.translatesAutoresizingMaskIntoConstraints = false
 
-        let controlHint = SettingsLabel(
+        let controlHint = PhasmThemedLabel(
             text: "Required for terminal hooks and subagent tracking. Programs supporting OSC 7501 report status automatically without enabling Agent Control.",
             size: 11.5,
             weight: .regular,
@@ -697,7 +697,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         showPromptButtonCheckbox.action = #selector(showPromptButtonToggled)
         showPromptButtonCheckbox.translatesAutoresizingMaskIntoConstraints = false
 
-        let promptHint = SettingsLabel(
+        let promptHint = PhasmThemedLabel(
             text: "Show floating prompt editor button in agent terminals (⌘⇧E).",
             size: 11.5,
             weight: .regular,
@@ -795,7 +795,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         headerRow.translatesAutoresizingMaskIntoConstraints = false
 
         let headerTitle = SettingsSectionHeader(title: "Default File Associations")
-        let headerSubtitle = SettingsLabel(
+        let headerSubtitle = PhasmThemedLabel(
             text: "Open selected code and text files in Phasm when double-clicked in Finder.",
             size: 11.5,
             weight: .regular,
@@ -1182,7 +1182,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         }
 
         if state.agents.isEmpty {
-            let emptyLabel = SettingsLabel(
+            let emptyLabel = PhasmThemedLabel(
                 text: "No CLI agents configured. Click Add Agent or Reset Defaults.",
                 size: 12,
                 weight: .regular,
@@ -1656,7 +1656,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         let container = NSView()
         container.translatesAutoresizingMaskIntoConstraints = false
 
-        let titleLabel = SettingsLabel(text: title, size: 12.5, weight: .medium, role: .primary, wraps: false)
+        let titleLabel = PhasmThemedLabel(text: title, size: 12.5, weight: .medium, role: .primary, wraps: false)
         let labelStack = NSStackView(views: [titleLabel])
         labelStack.orientation = .vertical
         labelStack.alignment = .leading
@@ -1664,7 +1664,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         labelStack.translatesAutoresizingMaskIntoConstraints = false
 
         if let subtitle, !subtitle.isEmpty {
-            let subLabel = SettingsLabel(text: subtitle, size: 11, weight: .regular, role: .secondary)
+            let subLabel = PhasmThemedLabel(text: subtitle, size: 11, weight: .regular, role: .secondary)
             labelStack.addArrangedSubview(subLabel)
         }
 
@@ -1722,129 +1722,11 @@ private final class SettingsWindow: NSWindow {
 }
 
 @MainActor
-private final class SettingsRootView: NSView, PhasmThemeRefreshable {
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
-        wantsLayer = true
-        applyAppearance()
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        applyAppearance()
-    }
-
-    func refreshTheme() {
-        applyAppearance()
-    }
-
-    private func applyAppearance() {
-        layer?.backgroundColor = PhasmColors.mainBackground.resolvedCGColor(in: self)
-    }
-}
-
-@MainActor
-private final class SettingsFooterView: NSView, PhasmThemeRefreshable {
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
-        wantsLayer = true
-        applyAppearance()
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        applyAppearance()
-    }
-
-    func refreshTheme() {
-        applyAppearance()
-    }
-
-    private func applyAppearance() {
-        layer?.backgroundColor = PhasmColors.elevatedSurface.resolvedCGColor(in: self)
-    }
-}
-
-@MainActor
-private final class SettingsFlippedView: NSView {
-    override var isFlipped: Bool { true }
-}
-
-@MainActor
-private final class SettingsLabel: NSTextField, PhasmThemeRefreshable {
-    enum Role {
-        case primary
-        case secondary
-        case tertiary
-    }
-
-    private let role: Role
-
-    init(
-        text: String,
-        size: CGFloat,
-        weight: NSFont.Weight,
-        role: Role,
-        alignment: NSTextAlignment = .left,
-        wraps: Bool = true,
-        monospace: Bool = false
-    ) {
-        self.role = role
-        super.init(frame: .zero)
-        stringValue = text
-        isEditable = false
-        isSelectable = false
-        isBezeled = false
-        drawsBackground = false
-        font = monospace
-            ? .monospacedSystemFont(ofSize: size, weight: weight)
-            : .systemFont(ofSize: size, weight: weight)
-        self.alignment = alignment
-        lineBreakMode = wraps ? .byWordWrapping : .byTruncatingTail
-        maximumNumberOfLines = wraps ? 0 : 1
-        translatesAutoresizingMaskIntoConstraints = false
-        applyAppearance()
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        applyAppearance()
-    }
-
-    func refreshTheme() {
-        applyAppearance()
-    }
-
-    private func applyAppearance() {
-        switch role {
-        case .primary: textColor = PhasmColors.textPrimary
-        case .secondary: textColor = PhasmColors.textSecondary
-        case .tertiary: textColor = PhasmColors.textTertiary
-        }
-    }
-}
-
-@MainActor
 private final class SettingsSectionHeader: NSView {
     init(title: String) {
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
-        let label = SettingsLabel(
+        let label = PhasmThemedLabel(
             text: title.uppercased(),
             size: 10.5,
             weight: .semibold,
@@ -2122,8 +2004,8 @@ private final class SettingsFileTypeRowView: NSView {
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
 
-        let titleLabel = SettingsLabel(text: title, size: 12.5, weight: .medium, role: .primary, wraps: false)
-        let extLabel = SettingsLabel(
+        let titleLabel = PhasmThemedLabel(text: title, size: 12.5, weight: .medium, role: .primary, wraps: false)
+        let extLabel = PhasmThemedLabel(
             text: extensionsSubtitle,
             size: 11,
             weight: .regular,
@@ -2208,8 +2090,8 @@ private final class SettingsHookRowView: NSView {
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
 
-        let nameLabel = SettingsLabel(text: name, size: 12.5, weight: .medium, role: .primary, wraps: false)
-        let pathLabel = SettingsLabel(
+        let nameLabel = PhasmThemedLabel(text: name, size: 12.5, weight: .medium, role: .primary, wraps: false)
+        let pathLabel = PhasmThemedLabel(
             text: pathSubtitle,
             size: 11,
             weight: .regular,
@@ -2309,8 +2191,8 @@ private final class SettingsAgentRowView: NSView {
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
 
-        let nameLabel = SettingsLabel(text: agent.name, size: 12.5, weight: .medium, role: .primary, wraps: false)
-        let cmdLabel = SettingsLabel(
+        let nameLabel = PhasmThemedLabel(text: agent.name, size: 12.5, weight: .medium, role: .primary, wraps: false)
+        let cmdLabel = PhasmThemedLabel(
             text: agent.command,
             size: 11.5,
             weight: .regular,
@@ -2412,7 +2294,7 @@ private enum SettingsAgentPrompt {
 
 @MainActor
 private final class AgentPromptController: NSObject, NSWindowDelegate, NSTextFieldDelegate {
-    private let panel: AgentPromptPanel
+    private let panel: PhasmCancelablePanel
     private let nameField = NSTextField()
     private let commandField = NSTextField()
     private let confirmButton: PhasmPillButton
@@ -2424,7 +2306,7 @@ private final class AgentPromptController: NSObject, NSWindowDelegate, NSTextFie
         initialName: String,
         initialCommand: String
     ) {
-        self.panel = AgentPromptPanel(
+        self.panel = PhasmCancelablePanel(
             contentRect: NSRect(x: 0, y: 0, width: 390, height: 190),
             styleMask: [.titled, .fullSizeContentView],
             backing: .buffered,
@@ -2465,9 +2347,9 @@ private final class AgentPromptController: NSObject, NSWindowDelegate, NSTextFie
         let container = PhasmHudPanelContainerView()
         panel.contentView = container
 
-        let titleLabel = SettingsLabel(text: title, size: 13.5, weight: .semibold, role: .primary, wraps: false)
-        let nameLabel = SettingsLabel(text: "Name", size: 11.5, weight: .medium, role: .secondary, wraps: false)
-        let cmdLabel = SettingsLabel(text: "Command", size: 11.5, weight: .medium, role: .secondary, wraps: false)
+        let titleLabel = PhasmThemedLabel(text: title, size: 13.5, weight: .semibold, role: .primary, wraps: false)
+        let nameLabel = PhasmThemedLabel(text: "Name", size: 11.5, weight: .medium, role: .secondary, wraps: false)
+        let cmdLabel = PhasmThemedLabel(text: "Command", size: 11.5, weight: .medium, role: .secondary, wraps: false)
 
         nameField.placeholderString = "e.g. Claude Code"
         nameField.stringValue = initialName
@@ -2581,16 +2463,5 @@ private final class AgentPromptController: NSObject, NSWindowDelegate, NSTextFie
     @objc private func confirmTapped() {
         guard confirmButton.isEnabled else { return }
         NSApp.stopModal(withCode: .OK)
-    }
-}
-
-private final class AgentPromptPanel: NSPanel {
-    var onCancel: (() -> Void)?
-
-    override var canBecomeKey: Bool { true }
-    override var canBecomeMain: Bool { false }
-
-    override func cancelOperation(_ sender: Any?) {
-        onCancel?()
     }
 }

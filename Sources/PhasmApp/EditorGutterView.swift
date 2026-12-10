@@ -6,8 +6,8 @@ import STTextView
 final class EditorGutterView: NSView {
     weak var textView: STTextView?
 
-    var lineIndex: EditorLineIndex = EditorLineIndex(text: "")
-    var foldState: EditorFoldState = EditorFoldState()
+    var lineIndex = EditorLineIndex(text: "")
+    var foldState = EditorFoldState()
     var gitGutterMarkers: [Int: GitGutterLineKind] = [:]
     var selectedLines: Set<Int> = []
     var highlightSelectedLine: Bool = true

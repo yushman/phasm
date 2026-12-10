@@ -149,7 +149,7 @@ final class PushPreviewContentView: NSView, PhasmThemeRefreshable {
     private let diffView = DiffContentView()
     private let noFileSelectedLabel = NSTextField(labelWithString: "Select a file to inspect its diff")
 
-    private var currentTabID: UUID = UUID()
+    private var currentTabID = UUID()
     private var currentWorkspaceRootURL: URL?
     private var state = PushPreviewViewState()
     private var availableTerminals: [DiffTerminalTarget] = []
@@ -1075,7 +1075,7 @@ private final class PushPreviewFileCellView: NSTableCellView {
     }
 
     func configure(change: GitCommitFileChange, fileURL: URL, isDark: Bool) {
-        let (code, color) = statusBadge(for: change.status)
+        let (code, color) = GitStatusBadgeStyle.badge(for: change.status)
         badgeLabel.stringValue = code
         badgeLabel.textColor = color
 
@@ -1100,27 +1100,6 @@ private final class PushPreviewFileCellView: NSTableCellView {
             toolTip = "\(previousPath) → \(change.path)"
         } else {
             toolTip = change.path
-        }
-    }
-
-    private func statusBadge(for kind: GitFileChangeKind) -> (String, NSColor) {
-        switch kind {
-        case .added:
-            return ("A", PhasmColors.gitAdded)
-        case .modified:
-            return ("M", PhasmColors.gitModified)
-        case .deleted:
-            return ("D", PhasmColors.gitDeleted)
-        case .renamed:
-            return ("R", PhasmColors.accentBlue)
-        case .copied:
-            return ("C", PhasmColors.accentBlue)
-        case .typeChanged:
-            return ("T", PhasmColors.gitModified)
-        case .untracked:
-            return ("?", PhasmColors.gitAdded)
-        case .unmerged:
-            return ("U", PhasmColors.gitDeleted)
         }
     }
 }

@@ -5,11 +5,11 @@ struct GitHistoryViewState: Equatable {
     var commits: [GitCommitSummary] = []
     var isLoading: Bool = false
     var hasMore: Bool = false
-    var fileFilterPath: String? = nil
-    var expandedCommitHash: String? = nil
+    var fileFilterPath: String?
+    var expandedCommitHash: String?
     var commitFilesByHash: [String: [GitCommitFileChange]] = [:]
-    var loadingCommitFilesHash: String? = nil
-    var errorMessage: String? = nil
+    var loadingCommitFilesHash: String?
+    var errorMessage: String?
 }
 
 @MainActor
@@ -151,15 +151,6 @@ final class LeftSidebarViewController: NSViewController {
                 gitPanelView.setGitStagingMode(gitStagingMode)
             }
         }
-    }
-
-    func setGitStagingMode(_ mode: GitStagingMode) {
-        gitStagingMode = mode
-    }
-
-    func setActiveGitTab(_ tab: GitPanelTab) {
-        loadViewIfNeeded()
-        gitPanelView.setActiveTab(tab)
     }
 
     private let canonicalSectionOrder: [SidebarSection] = [.workspaces, .git]
@@ -1796,7 +1787,6 @@ private final class SidebarSectionContainerView: NSView, PhasmThemeRefreshable {
     private let headerView = NSView()
     private let titleLabel = NSTextField(labelWithString: "")
     private let addButton: PhasmHoverButton?
-    private var trailingAccessoryView: NSView?
     private var isFocused = false
 
     init(title: String, addSymbolName: String? = nil, addLucideName: String? = nil, addToolTip: String? = nil) {
@@ -1878,35 +1868,6 @@ private final class SidebarSectionContainerView: NSView, PhasmThemeRefreshable {
             return true
         }
         return super.performKeyEquivalent(with: event)
-    }
-
-    func setHeaderTrailingAccessory(_ accessoryView: NSView) {
-        trailingAccessoryView?.removeFromSuperview()
-        trailingAccessoryView = accessoryView
-        accessoryView.translatesAutoresizingMaskIntoConstraints = false
-        headerView.addSubview(accessoryView)
-
-        let trailingConstraint: NSLayoutConstraint
-        if let addButton {
-            trailingConstraint = accessoryView.trailingAnchor.constraint(
-                equalTo: addButton.leadingAnchor,
-                constant: -PhasmSpacing.xs
-            )
-        } else {
-            trailingConstraint = accessoryView.trailingAnchor.constraint(
-                equalTo: headerView.trailingAnchor,
-                constant: -PhasmSpacing.sm
-            )
-        }
-
-        NSLayoutConstraint.activate([
-            accessoryView.leadingAnchor.constraint(
-                greaterThanOrEqualTo: titleLabel.trailingAnchor,
-                constant: PhasmSpacing.xs
-            ),
-            trailingConstraint,
-            accessoryView.centerYAnchor.constraint(equalTo: headerView.centerYAnchor),
-        ])
     }
 
     override func viewDidChangeEffectiveAppearance() {
@@ -2636,7 +2597,7 @@ private final class TerminalWorkRowCellView: NSView, PhasmThemeRefreshable {
                 expandButton.image = PhasmIcons.lucide(iconName, size: 10, fallbackSymbol: fallback)
             }
 
-            let dotColor = agentStatusColor(agentState.status)
+            let dotColor = PhasmColors.agentStatusColor(for: agentState.status)
             let badgeText = agentState.statusBadgeText
             lastDotColor = dotColor
             lastStatusColor = dotColor
@@ -2749,21 +2710,6 @@ private final class TerminalWorkRowCellView: NSView, PhasmThemeRefreshable {
         topRowCenterYConstraint?.isActive = true
     }
 
-    private func agentStatusColor(_ status: AgentSessionStatus) -> NSColor {
-        switch status {
-        case .working:
-            return PhasmColors.runningGreen
-        case .needsInput:
-            return PhasmColors.bellAmber
-        case .done:
-            return PhasmColors.accentBlue
-        case .error:
-            return PhasmColors.gitDeleted
-        case .idle:
-            return PhasmColors.textTertiary
-        }
-    }
-
     @objc private func expandTapped() {
         onToggleExpand?()
     }
@@ -2851,18 +2797,18 @@ private final class TerminalSubagentRowCellView: NSView, PhasmThemeRefreshable {
         treeGuide.refreshTheme()
         alphaValue = isInActiveWorkspaceBlock ? 1.0 : 0.72
         guard let subagent = lastSubagent else { return }
+        let dotColor = subagent.status == .done
+            ? PhasmColors.textTertiary
+            : PhasmColors.agentStatusColor(for: subagent.status)
+        statusDot.layer?.backgroundColor = dotColor.resolvedCGColor(in: self)
         switch subagent.status {
         case .working:
-            statusDot.layer?.backgroundColor = PhasmColors.runningGreen.resolvedCGColor(in: self)
             nameLabel.textColor = PhasmColors.textPrimary
         case .needsInput:
-            statusDot.layer?.backgroundColor = PhasmColors.bellAmber.resolvedCGColor(in: self)
             nameLabel.textColor = PhasmColors.bellAmber
         case .error:
-            statusDot.layer?.backgroundColor = PhasmColors.gitDeleted.resolvedCGColor(in: self)
             nameLabel.textColor = PhasmColors.gitDeleted
         case .done, .idle:
-            statusDot.layer?.backgroundColor = PhasmColors.textTertiary.resolvedCGColor(in: self)
             nameLabel.textColor = PhasmColors.textSecondary
         }
     }

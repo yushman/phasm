@@ -1,6 +1,6 @@
 import AppKit
-import os
 import PhasmCore
+import os
 
 @MainActor
 final class UpdateWindowController: NSWindowController, NSWindowDelegate, PhasmThemeRefreshable {
@@ -24,35 +24,35 @@ final class UpdateWindowController: NSWindowController, NSWindowDelegate, PhasmT
     private var isInstalling = false
 
     private let updateWindow: UpdatePanelWindow
-    private let rootView = UpdateRootView()
+    private let rootView = PhasmSurfaceView { PhasmColors.mainBackground }
 
     // Header
     private let iconBadge = UpdateIconBadgeView()
-    private let titleLabel = UpdateLabel(text: "", size: 15, weight: .semibold, role: .primary)
-    private let subtitleLabel = UpdateLabel(text: "", size: 12.5, weight: .regular, role: .secondary)
+    private let titleLabel = PhasmThemedLabel(text: "", size: 15, weight: .semibold, role: .primary)
+    private let subtitleLabel = PhasmThemedLabel(text: "", size: 12.5, weight: .regular, role: .secondary)
 
     // Warning banner (non-writable / non-bundle fallback)
     private let warningBanner = UpdateWarningBannerView()
 
     // Release notes container
     private let notesCard = UpdateCardView()
-    private let notesHeaderLabel = UpdateLabel(text: "Release Notes", size: 11.5, weight: .semibold, role: .secondary)
+    private let notesHeaderLabel = PhasmThemedLabel(text: "Release Notes", size: 11.5, weight: .semibold, role: .secondary)
     private let notesScrollView = NSScrollView()
     private let notesTextView = NSTextView()
 
     // Progress / status area
     private let progressContainer = NSStackView()
     private let progressBar = NSProgressIndicator()
-    private let statusLabel = UpdateLabel(text: "", size: 12, weight: .regular, role: .secondary)
+    private let statusLabel = PhasmThemedLabel(text: "", size: 12, weight: .regular, role: .secondary)
 
     // Checking spinner
     private let checkingContainer = NSStackView()
     private let checkingSpinner = NSProgressIndicator()
-    private let checkingLabel = UpdateLabel(text: "Checking for updates…", size: 13, weight: .medium, role: .secondary)
+    private let checkingLabel = PhasmThemedLabel(text: "Checking for updates…", size: 13, weight: .medium, role: .secondary)
 
     // Footer
     private let footerDivider = PhasmHairlineView()
-    private let footerView = UpdateFooterView()
+    private let footerView = PhasmSurfaceView(translatesAutoresizingMaskIntoConstraints: false) { PhasmColors.elevatedSurface }
     private let skipButton = PhasmPillButton(title: "Skip This Version", fontSize: 12, weight: .medium, horizontalPadding: 11, verticalPadding: 5)
     private let copyCommandButton = PhasmPillButton(
         title: "Copy Command",
@@ -768,29 +768,6 @@ private final class UpdatePanelWindow: NSWindow {
 }
 
 @MainActor
-private final class UpdateRootView: NSView, PhasmThemeRefreshable {
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
-        wantsLayer = true
-        refreshTheme()
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        refreshTheme()
-    }
-
-    func refreshTheme() {
-        layer?.backgroundColor = PhasmColors.mainBackground.resolvedColor(for: effectiveAppearance).cgColor
-    }
-}
-
-@MainActor
 private final class UpdateCardView: NSView, PhasmThemeRefreshable {
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -814,30 +791,6 @@ private final class UpdateCardView: NSView, PhasmThemeRefreshable {
     func refreshTheme() {
         layer?.backgroundColor = PhasmColors.elevatedSurface.resolvedColor(for: effectiveAppearance).cgColor
         layer?.borderColor = PhasmColors.panelBorder.resolvedColor(for: effectiveAppearance).cgColor
-    }
-}
-
-@MainActor
-private final class UpdateFooterView: NSView, PhasmThemeRefreshable {
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
-        translatesAutoresizingMaskIntoConstraints = false
-        wantsLayer = true
-        refreshTheme()
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        refreshTheme()
-    }
-
-    func refreshTheme() {
-        layer?.backgroundColor = PhasmColors.elevatedSurface.resolvedColor(for: effectiveAppearance).cgColor
     }
 }
 
@@ -886,7 +839,7 @@ private final class UpdateIconBadgeView: NSView, PhasmThemeRefreshable {
 
 @MainActor
 private final class UpdateWarningBannerView: NSView, PhasmThemeRefreshable {
-    private let label = UpdateLabel(text: "", size: 11.5, weight: .regular, role: .primary)
+    private let label = PhasmThemedLabel(text: "", size: 11.5, weight: .regular, role: .primary)
 
     var text: String {
         get { label.stringValue }
@@ -924,49 +877,5 @@ private final class UpdateWarningBannerView: NSView, PhasmThemeRefreshable {
         let amber = PhasmColors.bellAmber.resolvedColor(for: effectiveAppearance)
         layer?.backgroundColor = amber.withAlphaComponent(0.12).cgColor
         layer?.borderColor = amber.withAlphaComponent(0.35).cgColor
-    }
-}
-
-@MainActor
-private final class UpdateLabel: NSTextField, PhasmThemeRefreshable {
-    enum Role {
-        case primary
-        case secondary
-    }
-
-    private let role: Role
-
-    init(text: String, size: CGFloat, weight: NSFont.Weight, role: Role) {
-        self.role = role
-        super.init(frame: .zero)
-        stringValue = text
-        font = .systemFont(ofSize: size, weight: weight)
-        isEditable = false
-        isSelectable = false
-        isBezeled = false
-        drawsBackground = false
-        lineBreakMode = .byWordWrapping
-        maximumNumberOfLines = 0
-        translatesAutoresizingMaskIntoConstraints = false
-        refreshTheme()
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        refreshTheme()
-    }
-
-    func refreshTheme() {
-        switch role {
-        case .primary:
-            textColor = PhasmColors.textPrimary
-        case .secondary:
-            textColor = PhasmColors.textSecondary
-        }
     }
 }

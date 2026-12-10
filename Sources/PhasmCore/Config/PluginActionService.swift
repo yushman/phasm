@@ -62,17 +62,8 @@ public enum PluginActionError: Error, LocalizedError, Sendable, Equatable {
 public enum PluginActionService {
     public static let defaultTimeoutSeconds: TimeInterval = 30
 
-    private static let safeShellScalars = CharacterSet(
-        charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/._-:"
-    )
-
     public static func shellQuote(_ value: String) -> String {
-        guard !value.isEmpty else { return "''" }
-        let isSafe = value.unicodeScalars.allSatisfy { safeShellScalars.contains($0) }
-        if isSafe {
-            return value
-        }
-        return "'" + value.replacingOccurrences(of: "'", with: "'\\''") + "'"
+        ShellQuoting.quoteIfNeeded(value, allowColon: true)
     }
 
     public static func injectedVariables(
@@ -338,10 +329,6 @@ public enum PluginActionService {
         }
     }
 
-    private final class DataBox: @unchecked Sendable {
-        var data = Data()
-    }
-
     private static func runProcess(
         executableURL: URL,
         arguments: [String],
@@ -373,8 +360,8 @@ public enum PluginActionService {
 
                     guard state.attachProcess(process) else { return }
 
-                    let stdoutBox = DataBox()
-                    let stderrBox = DataBox()
+                    let stdoutBox = ProcessDataBox()
+                    let stderrBox = ProcessDataBox()
                     let readGroup = DispatchGroup()
 
                     process.terminationHandler = { terminatedProcess in

@@ -447,7 +447,7 @@ public enum MarkdownRenderer {
                 continue
             }
 
-            if (ch == "*" || ch == "_"), i + 1 < count, chars[i + 1] == ch {
+            if ch == "*" || ch == "_", i + 1 < count, chars[i + 1] == ch {
                 let needsBoundary = (ch == "_")
                 let prevIsWord = i > 0 && isWordChar(chars[i - 1])
                 if !needsBoundary || !prevIsWord {
@@ -542,11 +542,11 @@ public enum MarkdownRenderer {
             }
 
             // Fenced code block
-            if let fence = parseFenceOpen(line) {
+            if let fence = MarkdownBlockSyntax.parseFenceOpen(line) {
                 i += 1
                 var codeLines: [String] = []
                 while i < lines.count {
-                    if isFenceClose(lines[i], char: fence.char, minLength: fence.length) {
+                    if MarkdownBlockSyntax.isFenceClose(lines[i], char: fence.char, minLength: fence.length) {
                         i += 1
                         break
                     }
@@ -569,7 +569,7 @@ public enum MarkdownRenderer {
             }
 
             // ATX heading
-            if let heading = parseHeading(line) {
+            if let heading = MarkdownBlockSyntax.parseATXHeading(line) {
                 let slug = allocateHeadingSlug(for: heading.text, usedCounts: &usedHeadingSlugs)
                 html.append("<h\(heading.level) id=\"\(escapeHTML(slug))\">\(renderInline(heading.text))</h\(heading.level)>")
                 i += 1
@@ -577,7 +577,7 @@ public enum MarkdownRenderer {
             }
 
             // Horizontal rule
-            if isHorizontalRule(line) {
+            if MarkdownBlockSyntax.isHorizontalRule(line) {
                 html.append("<hr>")
                 i += 1
                 continue
@@ -723,9 +723,9 @@ public enum MarkdownRenderer {
 
     private static func startsNewBlock(_ lines: [String], at index: Int) -> Bool {
         let line = lines[index]
-        if parseFenceOpen(line) != nil { return true }
-        if parseHeading(line) != nil { return true }
-        if isHorizontalRule(line) { return true }
+        if MarkdownBlockSyntax.parseFenceOpen(line) != nil { return true }
+        if MarkdownBlockSyntax.parseATXHeading(line) != nil { return true }
+        if MarkdownBlockSyntax.isHorizontalRule(line) { return true }
         if isBlockquoteLine(line) { return true }
         if parseListItem(line) != nil { return true }
         if line.trimmingCharacters(in: .whitespaces).hasPrefix("<!--") { return true }
@@ -737,60 +737,6 @@ public enum MarkdownRenderer {
             return true
         }
         return false
-    }
-
-    private struct FenceOpen {
-        let char: Character
-        let length: Int
-        let language: String?
-    }
-
-    private static func parseFenceOpen(_ line: String) -> FenceOpen? {
-        let trimmed = line.drop(while: { $0 == " " })
-        guard let first = trimmed.first, first == "`" || first == "~" else { return nil }
-        let fenceCount = trimmed.prefix(while: { $0 == first }).count
-        guard fenceCount >= 3 else { return nil }
-        let rest = String(trimmed.dropFirst(fenceCount)).trimmingCharacters(in: .whitespaces)
-        if first == "`" && rest.contains("`") { return nil }
-        let lang = rest.split(whereSeparator: { $0.isWhitespace }).first.map(String.init)
-        return FenceOpen(char: first, length: fenceCount, language: lang)
-    }
-
-    private static func isFenceClose(_ line: String, char: Character, minLength: Int) -> Bool {
-        let trimmed = line.trimmingCharacters(in: .whitespaces)
-        guard trimmed.count >= minLength else { return false }
-        return trimmed.allSatisfy { $0 == char }
-    }
-
-    private static func parseHeading(_ line: String) -> (level: Int, text: String)? {
-        let trimmed = line.drop(while: { $0 == " " })
-        var level = 0
-        var idx = trimmed.startIndex
-        while idx < trimmed.endIndex && trimmed[idx] == "#" && level < 6 {
-            level += 1
-            idx = trimmed.index(after: idx)
-        }
-        guard level >= 1 else { return nil }
-        if idx < trimmed.endIndex && trimmed[idx] != " " && trimmed[idx] != "\t" {
-            return nil
-        }
-        var content = String(trimmed[idx...]).trimmingCharacters(in: .whitespaces)
-        while content.hasSuffix("#") {
-            let withoutHash = content.dropLast()
-            if withoutHash.isEmpty || withoutHash.last == " " || withoutHash.last == "\t" {
-                content = String(withoutHash).trimmingCharacters(in: .whitespaces)
-            } else {
-                break
-            }
-        }
-        return (level, content)
-    }
-
-    private static func isHorizontalRule(_ line: String) -> Bool {
-        let compact = line.filter { $0 != " " && $0 != "\t" }
-        guard compact.count >= 3, let first = compact.first else { return false }
-        guard first == "-" || first == "*" || first == "_" else { return false }
-        return compact.allSatisfy { $0 == first }
     }
 
     private static func isBlockquoteLine(_ line: String) -> Bool {
@@ -1042,7 +988,7 @@ public enum MarkdownRenderer {
             }
 
             // Bold: **text** or __text__
-            if (ch == "*" || ch == "_"), i + 1 < count, chars[i + 1] == ch {
+            if ch == "*" || ch == "_", i + 1 < count, chars[i + 1] == ch {
                 let needsBoundary = (ch == "_")
                 let prevIsWord = i > 0 && isWordChar(chars[i - 1])
                 if !needsBoundary || !prevIsWord {

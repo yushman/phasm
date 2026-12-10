@@ -226,7 +226,7 @@ public enum PhasmConfigWriter: Sendable {
                 continue
             }
 
-            if let eqIndex = findAssignmentEquals(in: code) {
+            if let eqIndex = PhasmConfigLoader.findAssignmentEquals(in: code) {
                 let valuePart = String(code[code.index(after: eqIndex)...])
                 updateDelimiterDepth(valuePart, bracketDepth: &bracketDepth, braceDepth: &braceDepth)
             }
@@ -383,10 +383,10 @@ public enum PhasmConfigWriter: Sendable {
                 continue
             }
 
-            if let eqIndex = findAssignmentEquals(in: code) {
+            if let eqIndex = PhasmConfigLoader.findAssignmentEquals(in: code) {
                 let rawKeyPart = String(code[..<eqIndex])
                 let rawKeyTrimmed = rawKeyPart.trimmingCharacters(in: .whitespacesAndNewlines)
-                let unquotedKey = unquoteKey(rawKeyTrimmed)
+                let unquotedKey = PhasmConfigLoader.unquoteKey(rawKeyTrimmed)
                 let valuePart = String(code[code.index(after: eqIndex)...])
                 updateDelimiterDepth(valuePart, bracketDepth: &bracketDepth, braceDepth: &braceDepth)
 
@@ -491,17 +491,17 @@ public enum PhasmConfigWriter: Sendable {
                 continue
             }
 
-            if let eqIndex = findAssignmentEquals(in: code) {
+            if let eqIndex = PhasmConfigLoader.findAssignmentEquals(in: code) {
                 let rawKeyPart = String(code[..<eqIndex])
                 let rawKeyTrimmed = rawKeyPart.trimmingCharacters(in: .whitespacesAndNewlines)
-                let unquotedKey = unquoteKey(rawKeyTrimmed)
+                let unquotedKey = PhasmConfigLoader.unquoteKey(rawKeyTrimmed)
                 let valuePart = String(code[code.index(after: eqIndex)...])
 
                 updateDelimiterDepth(valuePart, bracketDepth: &bracketDepth, braceDepth: &braceDepth)
 
                 var removedThisLine = false
                 if currentArrayTable == nil && !inAgentEnvSubtable && !unquotedKey.isEmpty {
-                    let normalized = normalizeKey(section: currentSection, key: unquotedKey)
+                    let normalized = PhasmConfigLoader.normalizeKey(section: currentSection, key: unquotedKey)
                     if let entryValue = valuesByNormalizedKey[normalized], bracketDepth == 0, braceDepth == 0 {
                         if let newValue = entryValue {
                             lines[index] = rebuildAssignmentLine(
@@ -643,59 +643,6 @@ public enum PhasmConfigWriter: Sendable {
         value.replacingOccurrences(of: "_", with: "").lowercased()
     }
 
-    private static func normalizeKey(section: String, key: String) -> String {
-        let cleanKey = normalizeIdentifier(key)
-        let cleanSection = normalizeIdentifier(section)
-
-        if cleanSection.isEmpty {
-            if cleanKey == "enablenotifications" {
-                return "pinimportantnotifications"
-            }
-            return cleanKey
-        }
-        if cleanSection == "editor" {
-            switch cleanKey {
-            case "fontname": return "editorfontname"
-            case "fontsize": return "editorfontsize"
-            default: return cleanKey
-            }
-        }
-        if cleanSection == "terminal" {
-            switch cleanKey {
-            case "fontname": return "terminalfontname"
-            case "fontsize": return "terminalfontsize"
-            default: return cleanKey
-            }
-        }
-        if cleanSection == "layout" || cleanSection == "ui" || cleanSection == "sidebar" {
-            switch cleanKey {
-            case "leftwidth": return "leftsidebarwidth"
-            case "rightwidth": return "rightterminalwidth"
-            default: return cleanKey
-            }
-        }
-        if cleanSection == "features" || cleanSection == "experimental" {
-            switch cleanKey {
-            case "agentcontrol", "enableagentcontrol": return "enableagentcontrol"
-            case "notifications", "enablenotifications", "pinimportantnotifications": return "pinimportantnotifications"
-            default: return cleanKey
-            }
-        }
-        if cleanSection == "notifications" {
-            switch cleanKey {
-            case "enabled", "enable", "enablenotifications", "pinimportant", "pinimportantnotifications": return "pinimportantnotifications"
-            default: return cleanKey
-            }
-        }
-        if cleanSection == "git" {
-            switch cleanKey {
-            case "stagingmode": return "gitstagingmode"
-            default: return cleanKey
-            }
-        }
-        return cleanKey
-    }
-
     private static func rebuildAssignmentLine(
         originalLine: String,
         rawKeyTrimmed: String,
@@ -739,36 +686,6 @@ public enum PhasmConfigWriter: Sendable {
         return (line, "")
     }
 
-    private static func findAssignmentEquals(in code: String) -> String.Index? {
-        var inDoubleQuote = false
-        var inSingleQuote = false
-        var escaped = false
-
-        for index in code.indices {
-            let ch = code[index]
-            if inDoubleQuote {
-                if escaped {
-                    escaped = false
-                } else if ch == "\\" {
-                    escaped = true
-                } else if ch == "\"" {
-                    inDoubleQuote = false
-                }
-            } else if inSingleQuote {
-                if ch == "'" {
-                    inSingleQuote = false
-                }
-            } else if ch == "\"" {
-                inDoubleQuote = true
-            } else if ch == "'" {
-                inSingleQuote = true
-            } else if ch == "=" {
-                return index
-            }
-        }
-        return nil
-    }
-
     private static func updateDelimiterDepth(
         _ code: String,
         bracketDepth: inout Int,
@@ -803,10 +720,6 @@ public enum PhasmConfigWriter: Sendable {
                 }
             }
         }
-    }
-
-    private static func unquoteKey(_ raw: String) -> String {
-        PhasmConfigLoader.parseString(raw) ?? raw
     }
 
     private static func formatNumber(_ value: Double) -> String {

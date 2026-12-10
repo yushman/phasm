@@ -94,17 +94,14 @@ public enum ClaudeHookMapper {
     }
 
     private static func extractExternalSessionID(from json: [String: Any]) -> String? {
-        stringValue(json["session_id"])
-            ?? stringValue(json["sessionId"])
-            ?? stringValue(json["conversation_id"])
-            ?? stringValue(json["conversationId"])
-            ?? stringValue(json["thread_id"])
+        HookSupportHelpers.extractExternalSessionID(
+            from: json,
+            keys: ["session_id", "sessionId", "conversation_id", "conversationId", "thread_id"]
+        )
     }
 
     private static func stringValue(_ raw: Any?) -> String? {
-        guard let str = raw as? String else { return nil }
-        let trimmed = str.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? nil : trimmed
+        HookSupportHelpers.stringValue(raw)
     }
 }
 
@@ -122,14 +119,14 @@ public enum ClaudeHooksConfig {
         sessionID: UUID? = nil,
         socketPath: String? = nil
     ) -> String {
-        var parts = [shellQuoteIfNeeded(phasmExecutablePath), "hook", "claude"]
+        var parts = [ShellQuoting.quoteIfNeeded(phasmExecutablePath), "hook", "claude"]
         if let sessionID {
             parts.append("--session")
             parts.append(sessionID.uuidString)
         }
         if let socketPath, !socketPath.isEmpty {
             parts.append("--socket")
-            parts.append(shellQuoteIfNeeded(socketPath))
+            parts.append(ShellQuoting.quoteIfNeeded(socketPath))
         }
         return parts.joined(separator: " ")
     }
@@ -175,18 +172,7 @@ public enum ClaudeHooksConfig {
     }
 
     public static func isClaudeCommand(_ command: String) -> Bool {
-        let tokens = command
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .split(whereSeparator: { $0.isWhitespace })
-        for token in tokens {
-            let str = String(token)
-            if let eqIndex = str.firstIndex(of: "="), eqIndex != str.startIndex, !str.hasPrefix("-") {
-                continue
-            }
-            let basename = URL(fileURLWithPath: str).lastPathComponent.lowercased()
-            return basename == "claude"
-        }
-        return false
+        AgentSessionResume.detectKind(inCommand: command) == .claude
     }
 
     public static func commandWithSettings(_ command: String, settingsFilePath: String) -> String {
@@ -195,20 +181,8 @@ public enum ClaudeHooksConfig {
         if tokens.contains(where: { $0 == "--settings" || $0.hasPrefix("--settings=") }) {
             return trimmed
         }
-        let quotedPath = shellQuoteIfNeeded(settingsFilePath)
+        let quotedPath = ShellQuoting.quoteIfNeeded(settingsFilePath)
         return "\(trimmed) --settings \(quotedPath)"
-    }
-
-    private static func shellQuoteIfNeeded(_ value: String) -> String {
-        let safe = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "/._-"))
-        if !value.isEmpty && value.unicodeScalars.allSatisfy({ safe.contains($0) }) {
-            return value
-        }
-        return shellQuoteSingle(value)
-    }
-
-    private static func shellQuoteSingle(_ value: String) -> String {
-        "'\(value.replacingOccurrences(of: "'", with: "'\\''"))'"
     }
 }
 
@@ -341,21 +315,10 @@ public enum ClaudeHooksInstaller {
     }
 
     private static func readSettingsObject(at url: URL) throws -> [String: Any] {
-        guard FileManager.default.fileExists(atPath: url.path) else {
-            return [:]
-        }
-        let data = try Data(contentsOf: url)
-        guard !data.isEmpty else { return [:] }
-        guard let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            return [:]
-        }
-        return obj
+        try HookSupportHelpers.readJSONObject(at: url)
     }
 
     private static func writeSettingsObject(_ object: [String: Any], to url: URL) throws {
-        let dir = url.deletingLastPathComponent()
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let data = try JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys])
-        try data.write(to: url, options: .atomic)
+        try HookSupportHelpers.writeJSONObject(object, to: url, options: [.prettyPrinted, .sortedKeys])
     }
 }

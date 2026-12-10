@@ -1,9 +1,9 @@
 import AppKit
 import Foundation
-import os
 import PhasmCore
-import ShikiCore
 import STTextView
+import ShikiCore
+import os
 
 struct TextMateTokenSpan: Equatable, Sendable {
     let range: NSRange
@@ -55,13 +55,6 @@ final class TextMateGrammarStore: @unchecked Sendable {
         queue.sync {
             guard let grammar = grammarLocked(for: language) else { return nil }
             return tokenizeLinesLocked(lines, grammar: grammar, isCancelled: { false })
-        }
-    }
-
-    func tokenizeHunk(_ hunk: GitDiffHunk, language: EditorSyntaxLanguage) -> DiffHunkTokenStreams? {
-        queue.sync {
-            guard let grammar = grammarLocked(for: language) else { return nil }
-            return tokenizeHunkLocked(hunk, grammar: grammar, isCancelled: { false })
         }
     }
 
@@ -319,11 +312,9 @@ final class TextMateGrammarStore: @unchecked Sendable {
         guard clampedEnd >= 0 else { return }
 
         var firstMissing: Int?
-        for idx in 0...clampedEnd {
-            if lines[idx].endState == nil {
-                firstMissing = idx
-                break
-            }
+        for idx in 0...clampedEnd where lines[idx].endState == nil {
+            firstMissing = idx
+            break
         }
         guard let startIdx = firstMissing else { return }
 

@@ -33,8 +33,6 @@ public struct GitTurnSnapshot: Sendable, Equatable {
     public let isInProgress: Bool
 
     public var isEmpty: Bool { files.isEmpty }
-    public var totalAdditions: Int { files.reduce(0) { $0 + $1.additions } }
-    public var totalDeletions: Int { files.reduce(0) { $0 + $1.deletions } }
 
     public init(
         baselineTreeSHA: String,
@@ -83,7 +81,7 @@ public enum GitTurnDiffParser {
                 continue
             }
             let code = statusToken.first ?? "M"
-            if (code == "R" || code == "C"), i + 2 < tokens.count {
+            if code == "R" || code == "C", i + 2 < tokens.count {
                 let oldPath = tokens[i + 1]
                 let newPath = tokens[i + 2]
                 let stat = statsByPath[newPath]

@@ -77,7 +77,6 @@ enum PhasmSpacing {
     static let m: CGFloat = 16
     static let l: CGFloat = 24
     static let xl: CGFloat = 32
-    static let xxl: CGFloat = 48
 }
 
 enum PhasmRadius {
@@ -296,6 +295,21 @@ enum PhasmColors {
             dark: NSColor(srgbRed: 0.6118, green: 0.6392, blue: 0.6863, alpha: 1), // #9CA3AF
             light: NSColor(srgbRed: 0.4196, green: 0.4275, blue: 0.4588, alpha: 1)
         )
+    }
+
+    static func agentStatusColor(for status: AgentSessionStatus) -> NSColor {
+        switch status {
+        case .working:
+            return runningGreen
+        case .needsInput:
+            return bellAmber
+        case .done:
+            return accentBlue
+        case .error:
+            return gitDeleted
+        case .idle:
+            return textTertiary
+        }
     }
 
     private static func dynamic(dark: NSColor, light: NSColor) -> NSColor {
@@ -1196,5 +1210,117 @@ extension PhasmHudPanelContainerView: PhasmThemeRefreshable {
 extension PhasmTitlebarDragView: PhasmThemeRefreshable {
     func refreshTheme() {
         applyBackgroundColor()
+    }
+}
+
+@MainActor
+final class PhasmSurfaceView: NSView, PhasmThemeRefreshable {
+    private let backgroundColorProvider: @MainActor () -> NSColor
+
+    init(
+        frame frameRect: NSRect = .zero,
+        translatesAutoresizingMaskIntoConstraints: Bool = true,
+        backgroundColor: @escaping @MainActor () -> NSColor
+    ) {
+        self.backgroundColorProvider = backgroundColor
+        super.init(frame: frameRect)
+        self.translatesAutoresizingMaskIntoConstraints = translatesAutoresizingMaskIntoConstraints
+        wantsLayer = true
+        refreshTheme()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        refreshTheme()
+    }
+
+    func refreshTheme() {
+        layer?.backgroundColor = backgroundColorProvider().resolvedCGColor(in: self)
+    }
+}
+
+@MainActor
+final class PhasmFlippedView: NSView {
+    override var isFlipped: Bool { true }
+}
+
+@MainActor
+final class PhasmThemedLabel: NSTextField, PhasmThemeRefreshable {
+    enum Role {
+        case primary
+        case secondary
+        case tertiary
+    }
+
+    private let role: Role
+
+    init(
+        text: String,
+        size: CGFloat,
+        weight: NSFont.Weight,
+        role: Role,
+        alignment: NSTextAlignment = .left,
+        wraps: Bool = true,
+        monospace: Bool = false
+    ) {
+        self.role = role
+        super.init(frame: .zero)
+        stringValue = text
+        isEditable = false
+        isSelectable = false
+        isBezeled = false
+        drawsBackground = false
+        font = monospace
+            ? .monospacedSystemFont(ofSize: size, weight: weight)
+            : .systemFont(ofSize: size, weight: weight)
+        self.alignment = alignment
+        lineBreakMode = wraps ? .byWordWrapping : .byTruncatingTail
+        maximumNumberOfLines = wraps ? 0 : 1
+        translatesAutoresizingMaskIntoConstraints = false
+        refreshTheme()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        refreshTheme()
+    }
+
+    func refreshTheme() {
+        switch role {
+        case .primary:
+            textColor = PhasmColors.textPrimary
+        case .secondary:
+            textColor = PhasmColors.textSecondary
+        case .tertiary:
+            textColor = PhasmColors.textTertiary
+        }
+    }
+}
+
+@MainActor
+final class PhasmKeyablePanel: NSPanel {
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { false }
+}
+
+@MainActor
+final class PhasmCancelablePanel: NSPanel {
+    var onCancel: (() -> Void)?
+
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { false }
+
+    override func cancelOperation(_ sender: Any?) {
+        onCancel?()
     }
 }

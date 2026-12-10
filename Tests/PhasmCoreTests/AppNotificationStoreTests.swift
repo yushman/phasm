@@ -149,6 +149,7 @@ struct AppNotificationStoreTests {
 
         store.clearAll()
         #expect(store.isEmpty)
+        // swiftlint:disable:next empty_count
         #expect(store.count == 0)
     }
 

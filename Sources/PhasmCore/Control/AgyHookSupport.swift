@@ -99,11 +99,10 @@ public enum AgyHookMapper {
     }
 
     private static func extractExternalSessionID(from json: [String: Any]) -> String? {
-        stringValue(json["conversationId"])
-            ?? stringValue(json["conversation_id"])
-            ?? stringValue(json["sessionId"])
-            ?? stringValue(json["session_id"])
-            ?? stringValue(json["thread_id"])
+        HookSupportHelpers.extractExternalSessionID(
+            from: json,
+            keys: ["conversationId", "conversation_id", "sessionId", "session_id", "thread_id"]
+        )
     }
 
     public static func stdoutResponse(for data: Data) -> String {
@@ -116,30 +115,15 @@ public enum AgyHookMapper {
     }
 
     private static func firstQuestionText(from args: [String: Any]?) -> String? {
-        guard let args else { return nil }
-        if let questions = args["questions"] as? [[String: Any]] {
-            for item in questions {
-                if let text = stringValue(item["question"])
-                    ?? stringValue(item["text"])
-                    ?? stringValue(item["header"]) {
-                    return text
-                }
-            }
-        }
-        if let questions = args["questions"] as? [String] {
-            for item in questions {
-                if let text = stringValue(item) {
-                    return text
-                }
-            }
-        }
-        return stringValue(args["question"])
+        HookSupportHelpers.firstQuestionText(
+            from: args,
+            itemKeys: ["question", "text", "header"],
+            fallbackKeys: ["question"]
+        )
     }
 
     private static func stringValue(_ raw: Any?) -> String? {
-        guard let str = raw as? String else { return nil }
-        let trimmed = str.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? nil : trimmed
+        HookSupportHelpers.stringValue(raw)
     }
 }
 
@@ -147,10 +131,6 @@ public enum AgyHooksConfig {
     public static let entryKey = "phasm"
     public static let toolMatcher = "ask_question|invoke_subagent"
     public static let defaultTimeoutSeconds = 5
-    public static let flatEvents: [String] = [
-        "PreInvocation",
-        "Stop",
-    ]
     public static let groupedEvents: [String] = [
         "PreToolUse",
         "PostToolUse",
@@ -167,14 +147,14 @@ public enum AgyHooksConfig {
         sessionID: UUID? = nil,
         socketPath: String? = nil
     ) -> String {
-        var parts = [shellQuoteIfNeeded(phasmExecutablePath), "hook", "agy"]
+        var parts = [ShellQuoting.quoteIfNeeded(phasmExecutablePath), "hook", "agy"]
         if let sessionID {
             parts.append("--session")
             parts.append(sessionID.uuidString)
         }
         if let socketPath, !socketPath.isEmpty {
             parts.append("--socket")
-            parts.append(shellQuoteIfNeeded(socketPath))
+            parts.append(ShellQuoting.quoteIfNeeded(socketPath))
         }
         return parts.joined(separator: " ")
     }
@@ -210,18 +190,6 @@ public enum AgyHooksConfig {
             "matcher": matcher,
             "hooks": [hookHandlerEntry(command: command)],
         ]
-    }
-
-    private static func shellQuoteIfNeeded(_ value: String) -> String {
-        let safe = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "/._-"))
-        if !value.isEmpty && value.unicodeScalars.allSatisfy({ safe.contains($0) }) {
-            return value
-        }
-        return shellQuoteSingle(value)
-    }
-
-    private static func shellQuoteSingle(_ value: String) -> String {
-        "'\(value.replacingOccurrences(of: "'", with: "'\\''"))'"
     }
 }
 
@@ -351,24 +319,10 @@ public enum AgyHooksInstaller {
     }
 
     private static func readHooksObject(at url: URL) throws -> [String: Any] {
-        guard FileManager.default.fileExists(atPath: url.path) else {
-            return [:]
-        }
-        let data = try Data(contentsOf: url)
-        guard !data.isEmpty else { return [:] }
-        guard let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            return [:]
-        }
-        return obj
+        try HookSupportHelpers.readJSONObject(at: url)
     }
 
     private static func writeHooksObject(_ object: [String: Any], to url: URL) throws {
-        let dir = url.deletingLastPathComponent()
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let data = try JSONSerialization.data(
-            withJSONObject: object,
-            options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
-        )
-        try data.write(to: url, options: .atomic)
+        try HookSupportHelpers.writeJSONObject(object, to: url)
     }
 }

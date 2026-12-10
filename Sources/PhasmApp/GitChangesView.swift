@@ -197,8 +197,8 @@ final class GitChangesView: NSView, PhasmThemeRefreshable {
             return true
         }
         if modifiers == .command,
-           (event.keyCode == 36 || event.keyCode == 76),
-           (firstResponderView === commitTextView || firstResponderView.isDescendant(of: commitFieldContainer)) {
+           event.keyCode == 36 || event.keyCode == 76,
+           firstResponderView === commitTextView || firstResponderView.isDescendant(of: commitFieldContainer) {
             commitPrimaryTapped()
             return true
         }
@@ -1576,7 +1576,7 @@ private final class GitChangesListTableView: NSTableView {
 
     override func keyDown(with event: NSEvent) {
         let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-        if event.keyCode == 49, modifiers.isEmpty, selectedRowIndexes.count > 0 {
+        if event.keyCode == 49, modifiers.isEmpty, !selectedRowIndexes.isEmpty {
             onSpaceKey?()
             return
         }

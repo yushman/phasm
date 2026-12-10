@@ -17,7 +17,7 @@ private final class CollectedOutput: @unchecked Sendable {
     var string: String {
         lock.lock()
         defer { lock.unlock() }
-        return String(decoding: buffer, as: UTF8.self)
+        return String(bytes: buffer, encoding: .utf8) ?? ""
     }
 }
 

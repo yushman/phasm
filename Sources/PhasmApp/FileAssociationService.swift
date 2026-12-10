@@ -137,18 +137,6 @@ enum FileAssociationService {
         return result
     }
 
-    static func currentDefaultAppName(for ext: String) -> String? {
-        let normalized = normalizeExtension(ext)
-        guard !normalized.isEmpty,
-              let type = UTType(filenameExtension: normalized),
-              let appURL = NSWorkspace.shared.urlForApplication(toOpen: type)
-        else {
-            return nil
-        }
-
-        return resolvedAppName(for: appURL, bundle: Bundle(url: appURL))
-    }
-
     private static func resolvedAppName(for appURL: URL, bundle: Bundle?) -> String {
         if let bundle {
             if let displayName = bundle.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String,
@@ -163,27 +151,6 @@ enum FileAssociationService {
             }
         }
         return appURL.deletingPathExtension().lastPathComponent
-    }
-
-    static func isPhasmDefault(for extensions: [String]) -> (matched: Int, total: Int) {
-        let normalized = extensions.map(normalizeExtension).filter { !$0.isEmpty }
-        guard let phasmBundleID = Bundle.main.bundleIdentifier else {
-            return (0, normalized.count)
-        }
-
-        var matched = 0
-        for ext in normalized {
-            guard let type = UTType(filenameExtension: ext),
-                  let appURL = NSWorkspace.shared.urlForApplication(toOpen: type),
-                  let appBundleID = Bundle(url: appURL)?.bundleIdentifier
-            else {
-                continue
-            }
-            if appBundleID == phasmBundleID {
-                matched += 1
-            }
-        }
-        return (matched, normalized.count)
     }
 
     static func setPhasmAsDefault(for extensions: [String]) async -> (succeeded: [String], failed: [(String, Error)]) {

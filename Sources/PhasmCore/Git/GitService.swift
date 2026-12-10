@@ -3,6 +3,7 @@ import Foundation
 
 public enum GitServiceError: Error, LocalizedError, Sendable, Equatable {
     case commandFailed(arguments: [String], exitCode: Int32, stderr: String, stdout: String = "")
+    case timedOut(arguments: [String], timeout: TimeInterval)
     case invalidOutput(String)
     case emptyCommitMessage
 
@@ -23,6 +24,9 @@ public enum GitServiceError: Error, LocalizedError, Sendable, Equatable {
                 parts.append("Hint: \(hint)")
             }
             return parts.joined(separator: "\n\n")
+        case .timedOut(let arguments, let timeout):
+            let command = "git \(arguments.joined(separator: " "))"
+            return "\(command) timed out after \(Int(timeout.rounded()))s."
         case .invalidOutput(let message):
             return message
         case .emptyCommitMessage:
@@ -32,6 +36,10 @@ public enum GitServiceError: Error, LocalizedError, Sendable, Equatable {
 }
 
 public actor GitService {
+    private static let readOnlyTimeout: TimeInterval = 15
+    private static let mutationTimeout: TimeInterval = 30
+    private static let networkTimeout: TimeInterval = 120
+
     public let gitExecutableURL: URL
     private let onCommandExecuted: (@Sendable (GitCommandLogEntry) -> Void)?
 
@@ -46,6 +54,15 @@ public actor GitService {
     public func status(in repoURL: URL) async throws -> GitRepositoryStatus {
         let result = try await runGit(["status", "--porcelain=v2", "--branch", "-uall"], in: repoURL)
         return GitStatusParser.parse(result.stdout)
+    }
+
+    public func isUntracked(in rootURL: URL, path: String) async throws -> Bool {
+        guard !path.isEmpty else { return false }
+        let result = try await runGit(
+            ["ls-files", "--others", "--exclude-standard", "--", path],
+            in: rootURL
+        )
+        return !result.stdout.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     public func diff(
@@ -115,25 +132,25 @@ public actor GitService {
     }
 
     public func stage(in repoURL: URL, path: String) async throws {
-        _ = try await runGit(["add", "--", path], in: repoURL, logOutput: true)
+        _ = try await runGit(["add", "--", path], in: repoURL, logOutput: true, readOnly: false)
     }
 
     public func stage(in repoURL: URL, paths: [String]) async throws {
         let uniquePaths = Self.deduplicatedNonEmptyPaths(paths)
         guard !uniquePaths.isEmpty else { return }
-        _ = try await runGit(["add", "--"] + uniquePaths, in: repoURL, logOutput: true)
+        _ = try await runGit(["add", "--"] + uniquePaths, in: repoURL, logOutput: true, readOnly: false)
     }
 
     public func stageAll(in repoURL: URL) async throws {
-        _ = try await runGit(["add", "-A"], in: repoURL, logOutput: true)
+        _ = try await runGit(["add", "-A"], in: repoURL, logOutput: true, readOnly: false)
     }
 
     public func unstage(in repoURL: URL, path: String) async throws {
         let headExists = (try? await runGit(["rev-parse", "--verify", "HEAD"], in: repoURL)) != nil
         if headExists {
-            _ = try await runGit(["restore", "--staged", "--", path], in: repoURL, logOutput: true)
+            _ = try await runGit(["restore", "--staged", "--", path], in: repoURL, logOutput: true, readOnly: false)
         } else {
-            _ = try await runGit(["rm", "--cached", "-q", "--", path], in: repoURL, logOutput: true)
+            _ = try await runGit(["rm", "--cached", "-q", "--", path], in: repoURL, logOutput: true, readOnly: false)
         }
     }
 
@@ -142,9 +159,9 @@ public actor GitService {
         guard !uniquePaths.isEmpty else { return }
         let headExists = (try? await runGit(["rev-parse", "--verify", "HEAD"], in: repoURL)) != nil
         if headExists {
-            _ = try await runGit(["reset", "-q", "HEAD", "--"] + uniquePaths, in: repoURL, logOutput: true)
+            _ = try await runGit(["reset", "-q", "HEAD", "--"] + uniquePaths, in: repoURL, logOutput: true, readOnly: false)
         } else {
-            _ = try await runGit(["rm", "--cached", "-q", "--ignore-unmatch", "--"] + uniquePaths, in: repoURL, logOutput: true)
+            _ = try await runGit(["rm", "--cached", "-q", "--ignore-unmatch", "--"] + uniquePaths, in: repoURL, logOutput: true, readOnly: false)
         }
     }
 
@@ -163,14 +180,14 @@ public actor GitService {
     public func unstageAll(in repoURL: URL) async throws {
         let headExists = (try? await runGit(["rev-parse", "--verify", "HEAD"], in: repoURL)) != nil
         if headExists {
-            _ = try await runGit(["reset", "-q", "HEAD"], in: repoURL, logOutput: true)
+            _ = try await runGit(["reset", "-q", "HEAD"], in: repoURL, logOutput: true, readOnly: false)
         } else {
-            _ = try await runGit(["rm", "-r", "--cached", "-q", "--ignore-unmatch", "."], in: repoURL, logOutput: true)
+            _ = try await runGit(["rm", "-r", "--cached", "-q", "--ignore-unmatch", "."], in: repoURL, logOutput: true, readOnly: false)
         }
     }
 
     public func restore(in repoURL: URL, path: String) async throws {
-        _ = try await runGit(["restore", "--worktree", "--", path], in: repoURL, logOutput: true)
+        _ = try await runGit(["restore", "--worktree", "--", path], in: repoURL, logOutput: true, readOnly: false)
     }
 
     public func discard(in repoURL: URL, path: String, isUntracked: Bool) async throws {
@@ -200,23 +217,23 @@ public actor GitService {
                 try fm.removeItem(at: candidateURL)
             }
         } else {
-            _ = try await runGit(["restore", "--worktree", "--", path], in: repoURL, logOutput: true)
+            _ = try await runGit(["restore", "--worktree", "--", path], in: repoURL, logOutput: true, readOnly: false)
         }
     }
 
     public func fetch(in repoURL: URL) async throws {
-        _ = try await runGit(["fetch", "--prune"], in: repoURL, logOutput: true)
+        _ = try await runGit(["fetch", "--prune"], in: repoURL, logOutput: true, readOnly: false, timeout: Self.networkTimeout)
     }
 
     public func pull(in repoURL: URL) async throws {
-        _ = try await runGit(["pull"], in: repoURL, logOutput: true)
+        _ = try await runGit(["pull"], in: repoURL, logOutput: true, readOnly: false, timeout: Self.networkTimeout)
     }
 
     public func push(in repoURL: URL, forceWithLease: Bool = false) async throws {
         let hasUpstream = (try? await runGit(["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"], in: repoURL)) != nil
         if hasUpstream {
             let args = forceWithLease ? ["push", "--force-with-lease"] : ["push"]
-            _ = try await runGit(args, in: repoURL, logOutput: true)
+            _ = try await runGit(args, in: repoURL, logOutput: true, readOnly: false, timeout: Self.networkTimeout)
             return
         }
 
@@ -238,7 +255,7 @@ public actor GitService {
         let args = forceWithLease
             ? ["push", "--force-with-lease", "-u", remote, branch]
             : ["push", "-u", remote, branch]
-        _ = try await runGit(args, in: repoURL, logOutput: true)
+        _ = try await runGit(args, in: repoURL, logOutput: true, readOnly: false, timeout: Self.networkTimeout)
     }
 
     public func pushPreview(in repoURL: URL) async throws -> GitPushPreview {
@@ -262,7 +279,7 @@ public actor GitService {
                 }
 
                 let logResult = try await runGit(
-                    ["log", "--format=\(GitHistoryParser.logFormat)", "\(upstream)..HEAD"],
+                    ["log", "-n", "200", "--format=\(GitHistoryParser.logFormat)", "\(upstream)..HEAD"],
                     in: repoURL
                 )
                 let commits = GitHistoryParser.parseLog(logResult.stdout)
@@ -300,7 +317,7 @@ public actor GitService {
         }
 
         let logResult = try await runGit(
-            ["log", "--format=\(GitHistoryParser.logFormat)", "HEAD", "--not", "--remotes"],
+            ["log", "-n", "200", "--format=\(GitHistoryParser.logFormat)", "HEAD", "--not", "--remotes"],
             in: repoURL
         )
         let commits = GitHistoryParser.parseLog(logResult.stdout)
@@ -382,23 +399,23 @@ public actor GitService {
             args.append("--reverse")
         }
         args.append("-")
-        _ = try await runGit(args, in: repoURL, stdinData: Data(patch.utf8), logOutput: true)
+        _ = try await runGit(args, in: repoURL, stdinData: Data(patch.utf8), logOutput: true, readOnly: false)
     }
 
     public func commit(in repoURL: URL, message: String, amend: Bool = false) async throws {
         let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
         if amend {
             if trimmed.isEmpty {
-                _ = try await runGit(["commit", "--amend", "--no-edit"], in: repoURL, logOutput: true)
+                _ = try await runGit(["commit", "--amend", "--no-edit"], in: repoURL, logOutput: true, readOnly: false)
             } else {
-                _ = try await runGit(["commit", "--amend", "-m", trimmed], in: repoURL, logOutput: true)
+                _ = try await runGit(["commit", "--amend", "-m", trimmed], in: repoURL, logOutput: true, readOnly: false)
             }
             return
         }
         guard !trimmed.isEmpty else {
             throw GitServiceError.emptyCommitMessage
         }
-        _ = try await runGit(["commit", "-m", trimmed], in: repoURL, logOutput: true)
+        _ = try await runGit(["commit", "-m", trimmed], in: repoURL, logOutput: true, readOnly: false)
     }
 
     public func branches(in repoURL: URL) async throws -> [String] {
@@ -411,7 +428,7 @@ public actor GitService {
 
     public func switchBranch(in repoURL: URL, name: String) async throws {
         let validated = try validateBranchName(name)
-        _ = try await runGit(["switch", validated], in: repoURL, logOutput: true)
+        _ = try await runGit(["switch", validated], in: repoURL, logOutput: true, readOnly: false)
     }
 
     public func createBranch(in repoURL: URL, name: String, from baseBranch: String? = nil) async throws {
@@ -420,7 +437,7 @@ public actor GitService {
         if let baseBranch {
             args.append(try validateBranchName(baseBranch))
         }
-        _ = try await runGit(args, in: repoURL, logOutput: true)
+        _ = try await runGit(args, in: repoURL, logOutput: true, readOnly: false)
     }
 
     public func updateBranch(in repoURL: URL, name: String) async throws {
@@ -428,7 +445,7 @@ public actor GitService {
         let currentBranch = (try? await runGit(["rev-parse", "--abbrev-ref", "HEAD"], in: repoURL))?
             .stdout.trimmingCharacters(in: .whitespacesAndNewlines)
         if currentBranch == validated {
-            _ = try await runGit(["pull", "--ff-only"], in: repoURL, logOutput: true)
+            _ = try await runGit(["pull", "--ff-only"], in: repoURL, logOutput: true, readOnly: false, timeout: Self.networkTimeout)
             return
         }
 
@@ -443,18 +460,18 @@ public actor GitService {
         let remoteBranch = mergeRef.hasPrefix("refs/heads/")
             ? String(mergeRef.dropFirst("refs/heads/".count))
             : mergeRef
-        _ = try await runGit(["fetch", remote, "\(remoteBranch):\(validated)"], in: repoURL, logOutput: true)
+        _ = try await runGit(["fetch", remote, "\(remoteBranch):\(validated)"], in: repoURL, logOutput: true, readOnly: false, timeout: Self.networkTimeout)
     }
 
     public func renameBranch(in repoURL: URL, from oldName: String, to newName: String) async throws {
         let validatedOld = try validateBranchName(oldName)
         let validatedNew = try validateBranchName(newName)
-        _ = try await runGit(["branch", "-m", validatedOld, validatedNew], in: repoURL, logOutput: true)
+        _ = try await runGit(["branch", "-m", validatedOld, validatedNew], in: repoURL, logOutput: true, readOnly: false)
     }
 
     public func deleteBranch(in repoURL: URL, name: String) async throws {
         let validated = try validateBranchName(name)
-        _ = try await runGit(["branch", "-d", validated], in: repoURL, logOutput: true)
+        _ = try await runGit(["branch", "-d", validated], in: repoURL, logOutput: true, readOnly: false)
     }
 
     public func remoteBranches(in repoURL: URL) async throws -> [String] {
@@ -503,30 +520,30 @@ public actor GitService {
         }
         let localExists = (try? await runGit(["show-ref", "--verify", "--quiet", "refs/heads/\(localBranch)"], in: repoURL)) != nil
         if localExists {
-            _ = try await runGit(["switch", localBranch], in: repoURL, logOutput: true)
+            _ = try await runGit(["switch", localBranch], in: repoURL, logOutput: true, readOnly: false)
         } else {
-            _ = try await runGit(["switch", "--track", validated], in: repoURL, logOutput: true)
+            _ = try await runGit(["switch", "--track", validated], in: repoURL, logOutput: true, readOnly: false)
         }
     }
 
     public func mergeBranch(in repoURL: URL, name: String) async throws {
         let validated = try validateBranchName(name)
-        _ = try await runGit(["merge", "--no-edit", validated], in: repoURL, logOutput: true)
+        _ = try await runGit(["merge", "--no-edit", validated], in: repoURL, logOutput: true, readOnly: false)
     }
 
     public func checkoutCommit(in repoURL: URL, hash: String) async throws {
         let validated = try validateCommitHash(hash)
-        _ = try await runGit(["switch", "--detach", validated], in: repoURL, logOutput: true)
+        _ = try await runGit(["switch", "--detach", validated], in: repoURL, logOutput: true, readOnly: false)
     }
 
     public func cherryPick(in repoURL: URL, hash: String) async throws {
         let validated = try validateCommitHash(hash)
-        _ = try await runGit(["cherry-pick", validated], in: repoURL, logOutput: true)
+        _ = try await runGit(["cherry-pick", validated], in: repoURL, logOutput: true, readOnly: false)
     }
 
     public func revertCommit(in repoURL: URL, hash: String) async throws {
         let validated = try validateCommitHash(hash)
-        _ = try await runGit(["revert", "--no-edit", validated], in: repoURL, logOutput: true)
+        _ = try await runGit(["revert", "--no-edit", validated], in: repoURL, logOutput: true, readOnly: false)
     }
 
     public func stashList(in repoURL: URL) async throws -> [GitStashEntry] {
@@ -550,7 +567,7 @@ public actor GitService {
                 args.append(trimmed)
             }
         }
-        _ = try await runGit(args, in: repoURL, logOutput: true)
+        _ = try await runGit(args, in: repoURL, logOutput: true, readOnly: false)
     }
 
     public func stashPop(in repoURL: URL, reference: String? = nil) async throws {
@@ -561,17 +578,17 @@ public actor GitService {
                 args.append(try validateStashReference(trimmed))
             }
         }
-        _ = try await runGit(args, in: repoURL, logOutput: true)
+        _ = try await runGit(args, in: repoURL, logOutput: true, readOnly: false)
     }
 
     public func stashApply(in repoURL: URL, reference: String) async throws {
         let validated = try validateStashReference(reference)
-        _ = try await runGit(["stash", "apply", validated], in: repoURL, logOutput: true)
+        _ = try await runGit(["stash", "apply", validated], in: repoURL, logOutput: true, readOnly: false)
     }
 
     public func stashDrop(in repoURL: URL, reference: String) async throws {
         let validated = try validateStashReference(reference)
-        _ = try await runGit(["stash", "drop", validated], in: repoURL, logOutput: true)
+        _ = try await runGit(["stash", "drop", validated], in: repoURL, logOutput: true, readOnly: false)
     }
 
     public func commitLog(
@@ -639,8 +656,8 @@ public actor GitService {
         }
 
         let env = ["GIT_INDEX_FILE": tempIndexURL.path]
-        _ = try await runGit(["add", "-A"], in: repoURL, extraEnvironment: env)
-        let writeResult = try await runGit(["write-tree"], in: repoURL, extraEnvironment: env)
+        _ = try await runGit(["add", "-A"], in: repoURL, extraEnvironment: env, readOnly: false)
+        let writeResult = try await runGit(["write-tree"], in: repoURL, extraEnvironment: env, readOnly: false)
         let sha = writeResult.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !sha.isEmpty else {
             throw GitServiceError.invalidOutput("git write-tree returned an empty tree SHA.")
@@ -779,7 +796,8 @@ public actor GitService {
             )
         }
 
-        let repoStatus = try? await status(in: wt.path)
+        let repoStatus = (try? await runGit(["status", "--porcelain=v2", "--branch", "-unormal"], in: wt.path))
+            .map { GitStatusParser.parse($0.stdout) }
         let resolvedBranch = wt.branch ?? (repoStatus?.branch.isDetached == true ? nil : repoStatus?.branch.head)
         return WorkspaceWorktreeSummary(
             path: wt.path,
@@ -821,7 +839,7 @@ public actor GitService {
         if let validatedBase {
             args.append(validatedBase)
         }
-        _ = try await runGit(args, in: repoURL, logOutput: true)
+        _ = try await runGit(args, in: repoURL, logOutput: true, readOnly: false)
     }
 
     public func removeWorktree(
@@ -834,12 +852,12 @@ public actor GitService {
             args.append(contentsOf: ["--force", "--force"])
         }
         args.append(path.standardizedFileURL.path)
-        _ = try await runGit(args, in: repoURL, logOutput: true)
+        _ = try await runGit(args, in: repoURL, logOutput: true, readOnly: false)
         try await pruneWorktrees(in: repoURL)
     }
 
     public func pruneWorktrees(in repoURL: URL) async throws {
-        _ = try await runGit(["worktree", "prune"], in: repoURL, logOutput: true)
+        _ = try await runGit(["worktree", "prune"], in: repoURL, logOutput: true, readOnly: false)
     }
 
     public func mergeAndRemoveWorktree(
@@ -856,9 +874,9 @@ public actor GitService {
         }
 
         do {
-            _ = try await runGit(["merge", "--no-edit", validatedBranch], in: repoURL, logOutput: true)
+            _ = try await runGit(["merge", "--no-edit", validatedBranch], in: repoURL, logOutput: true, readOnly: false)
         } catch {
-            _ = try? await runGit(["merge", "--abort"], in: repoURL)
+            _ = try? await runGit(["merge", "--abort"], in: repoURL, readOnly: false)
             throw error
         }
 
@@ -904,30 +922,72 @@ public actor GitService {
         let exitCode: Int32
     }
 
-    private func runGit(
-        _ arguments: [String],
-        in repoURL: URL,
-        stdinData: Data? = nil,
-        acceptedExitCodes: Set<Int32> = [0],
-        logOutput: Bool = false,
-        extraEnvironment: [String: String] = [:]
-    ) async throws -> CommandOutput {
-        let executableURL = gitExecutableURL
-        let workingDir = repoURL.standardizedFileURL
+    private final class GitProcessRunner: @unchecked Sendable {
+        private enum TerminationReason {
+            case none
+            case cancelled
+            case timedOut
+        }
 
-        let output: CommandOutput = try await withCheckedThrowingContinuation { continuation in
+        private static let killGraceMilliseconds = 500
+        private static let eofGraceMilliseconds = 250
+
+        private let lock = NSLock()
+        private let ioQueue = DispatchQueue(label: "com.phasm.git.process-io", qos: .userInitiated)
+        private let arguments: [String]
+        private let timeout: TimeInterval
+
+        private var process: Process?
+        private var continuation: CheckedContinuation<CommandOutput, Error>?
+        private var stdoutData = Data()
+        private var stderrData = Data()
+        private var stdoutSource: DispatchSourceRead?
+        private var stderrSource: DispatchSourceRead?
+        private var stdoutDone = false
+        private var stderrDone = false
+        private var processTerminated = false
+        private var exitCode: Int32 = -1
+        private var terminationReason: TerminationReason = .none
+        private var timeoutTimer: DispatchSourceTimer?
+        private var killTimer: DispatchSourceTimer?
+        private var eofGraceTimer: DispatchSourceTimer?
+        private var didStart = false
+        private var didResume = false
+        private var pendingCancelBeforeStart = false
+
+        init(arguments: [String], timeout: TimeInterval) {
+            self.arguments = arguments
+            self.timeout = timeout
+        }
+
+        func start(
+            executableURL: URL,
+            fullArguments: [String],
+            workingDir: URL,
+            environment: [String: String],
+            stdinData: Data?,
+            continuation: CheckedContinuation<CommandOutput, Error>
+        ) {
+            let cancelledEarly: Bool = lock.withLock {
+                self.continuation = continuation
+                if pendingCancelBeforeStart {
+                    didResume = true
+                    self.continuation = nil
+                    return true
+                }
+                didStart = true
+                return false
+            }
+            if cancelledEarly {
+                continuation.resume(throwing: CancellationError())
+                return
+            }
+
             let process = Process()
             process.executableURL = executableURL
-            process.arguments = ["-c", "core.quotePath=false"] + arguments
+            process.arguments = fullArguments
             process.currentDirectoryURL = workingDir
-
-            var env = ProcessInfo.processInfo.environment
-            env["GIT_TERMINAL_PROMPT"] = "0"
-            env["LC_ALL"] = "C"
-            for (key, value) in extraEnvironment {
-                env[key] = value
-            }
-            process.environment = env
+            process.environment = environment
 
             let stdoutPipe = Pipe()
             let stderrPipe = Pipe()
@@ -941,58 +1001,69 @@ public actor GitService {
                 process.standardInput = FileHandle.nullDevice
             }
 
-            final class DataBox: @unchecked Sendable {
-                var stdout = Data()
-                var stderr = Data()
+            process.terminationHandler = { [weak self] finishedProcess in
+                self?.handleTermination(status: finishedProcess.terminationStatus)
             }
 
-            let box = DataBox()
-            let ioGroup = DispatchGroup()
-
-            ioGroup.enter()
-            ioGroup.enter()
-
-            process.terminationHandler = { finishedProcess in
-                let exitCode = finishedProcess.terminationStatus
-                ioGroup.notify(queue: .global(qos: .userInitiated)) {
-                    let stdout = String(data: box.stdout, encoding: .utf8) ?? ""
-                    let stderr = String(data: box.stderr, encoding: .utf8) ?? ""
-                    continuation.resume(
-                        returning: CommandOutput(
-                            stdout: stdout,
-                            stderr: stderr,
-                            exitCode: exitCode
-                        )
-                    )
+            let cancelledBeforeRun: Bool = lock.withLock {
+                if pendingCancelBeforeStart || terminationReason == .cancelled {
+                    didResume = true
+                    self.continuation = nil
+                    return true
                 }
+                self.process = process
+                return false
+            }
+            if cancelledBeforeRun {
+                Self.closePipes(stdout: stdoutPipe, stderr: stderrPipe, stdin: stdinPipe)
+                continuation.resume(throwing: CancellationError())
+                return
             }
 
             do {
                 try process.run()
             } catch {
-                ioGroup.leave()
-                ioGroup.leave()
-                try? stdoutPipe.fileHandleForReading.close()
-                try? stdoutPipe.fileHandleForWriting.close()
-                try? stderrPipe.fileHandleForReading.close()
-                try? stderrPipe.fileHandleForWriting.close()
-                try? stdinPipe?.fileHandleForReading.close()
-                try? stdinPipe?.fileHandleForWriting.close()
-                continuation.resume(throwing: error)
+                Self.closePipes(stdout: stdoutPipe, stderr: stderrPipe, stdin: stdinPipe)
+                let cont: CheckedContinuation<CommandOutput, Error>? = lock.withLock {
+                    self.process = nil
+                    guard !didResume else { return nil }
+                    didResume = true
+                    let c = self.continuation
+                    self.continuation = nil
+                    return c
+                }
+                cont?.resume(throwing: error)
                 return
             }
 
-            DispatchQueue.global(qos: .userInitiated).async {
-                box.stdout = (try? stdoutPipe.fileHandleForReading.readToEnd()) ?? Data()
-                try? stdoutPipe.fileHandleForReading.close()
-                ioGroup.leave()
+            try? stdoutPipe.fileHandleForWriting.close()
+            try? stderrPipe.fileHandleForWriting.close()
+            if let stdinPipe {
+                try? stdinPipe.fileHandleForReading.close()
             }
 
-            DispatchQueue.global(qos: .userInitiated).async {
-                box.stderr = (try? stderrPipe.fileHandleForReading.readToEnd()) ?? Data()
-                try? stderrPipe.fileHandleForReading.close()
-                ioGroup.leave()
+            let outSource = makeReadSource(for: stdoutPipe.fileHandleForReading, isStdout: true)
+            let errSource = makeReadSource(for: stderrPipe.fileHandleForReading, isStdout: false)
+
+            lock.withLock {
+                self.stdoutSource = outSource
+                self.stderrSource = errSource
+                if timeout > 0 && !processTerminated && !didResume {
+                    let timer = DispatchSource.makeTimerSource(queue: ioQueue)
+                    timer.schedule(deadline: .now() + timeout)
+                    timer.setEventHandler { [weak self] in
+                        self?.handleTimeout()
+                    }
+                    self.timeoutTimer = timer
+                    timer.resume()
+                }
+                if terminationReason != .none {
+                    terminateProcessLocked()
+                }
             }
+
+            outSource.resume()
+            errSource.resume()
 
             if let stdinData, let stdinPipe {
                 DispatchQueue.global(qos: .userInitiated).async {
@@ -1001,6 +1072,263 @@ public actor GitService {
                     try? stdinPipe.fileHandleForWriting.close()
                 }
             }
+        }
+
+        func cancel() {
+            lock.withLock {
+                guard !didResume else { return }
+                if terminationReason == .none {
+                    terminationReason = .cancelled
+                }
+                if !didStart || process == nil {
+                    pendingCancelBeforeStart = true
+                    return
+                }
+                terminateProcessLocked()
+            }
+        }
+
+        private func makeReadSource(for handle: FileHandle, isStdout: Bool) -> DispatchSourceRead {
+            let fd = handle.fileDescriptor
+            let flags = fcntl(fd, F_GETFL)
+            if flags >= 0 {
+                _ = fcntl(fd, F_SETFL, flags | O_NONBLOCK)
+            }
+            let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: ioQueue)
+            source.setEventHandler { [weak self] in
+                self?.drainPipe(fd: fd, isStdout: isStdout)
+            }
+            source.setCancelHandler {
+                try? handle.close()
+            }
+            return source
+        }
+
+        private func drainPipe(fd: Int32, isStdout: Bool) {
+            var buffer = [UInt8](repeating: 0, count: 16_384)
+            var chunk = Data()
+            var reachedEOF = false
+
+            while true {
+                let bytesRead = Darwin.read(fd, &buffer, buffer.count)
+                if bytesRead > 0 {
+                    chunk.append(contentsOf: buffer[0..<bytesRead])
+                } else if bytesRead == 0 {
+                    reachedEOF = true
+                    break
+                } else {
+                    let err = errno
+                    if err == EINTR {
+                        continue
+                    }
+                    if err == EAGAIN || err == EWOULDBLOCK {
+                        break
+                    }
+                    reachedEOF = true
+                    break
+                }
+            }
+
+            let completion: (CheckedContinuation<CommandOutput, Error>, Result<CommandOutput, Error>)? = lock.withLock {
+                if !chunk.isEmpty {
+                    if isStdout {
+                        stdoutData.append(chunk)
+                    } else {
+                        stderrData.append(chunk)
+                    }
+                }
+                guard reachedEOF else { return nil }
+                if isStdout {
+                    stdoutDone = true
+                    stdoutSource?.cancel()
+                    stdoutSource = nil
+                } else {
+                    stderrDone = true
+                    stderrSource?.cancel()
+                    stderrSource = nil
+                }
+                if processTerminated && stdoutDone && stderrDone {
+                    return finishLocked()
+                }
+                return nil
+            }
+
+            if let (cont, result) = completion {
+                cont.resume(with: result)
+            }
+        }
+
+        private func handleTimeout() {
+            lock.withLock {
+                guard !didResume, !processTerminated else { return }
+                if terminationReason == .none {
+                    terminationReason = .timedOut
+                }
+                terminateProcessLocked()
+            }
+        }
+
+        private func handleTermination(status: Int32) {
+            let completion: (CheckedContinuation<CommandOutput, Error>, Result<CommandOutput, Error>)? = lock.withLock {
+                processTerminated = true
+                exitCode = status
+                timeoutTimer?.cancel()
+                timeoutTimer = nil
+                killTimer?.cancel()
+                killTimer = nil
+
+                if stdoutDone && stderrDone {
+                    return finishLocked()
+                }
+
+                if eofGraceTimer == nil && !didResume {
+                    let timer = DispatchSource.makeTimerSource(queue: ioQueue)
+                    timer.schedule(deadline: .now() + .milliseconds(Self.eofGraceMilliseconds))
+                    timer.setEventHandler { [weak self] in
+                        self?.handleEOFGraceTimeout()
+                    }
+                    eofGraceTimer = timer
+                    timer.resume()
+                }
+                return nil
+            }
+
+            if let (cont, result) = completion {
+                cont.resume(with: result)
+            }
+        }
+
+        private func handleEOFGraceTimeout() {
+            let completion: (CheckedContinuation<CommandOutput, Error>, Result<CommandOutput, Error>)? = lock.withLock {
+                eofGraceTimer?.cancel()
+                eofGraceTimer = nil
+                guard !didResume else { return nil }
+                stdoutSource?.cancel()
+                stdoutSource = nil
+                stderrSource?.cancel()
+                stderrSource = nil
+                stdoutDone = true
+                stderrDone = true
+                return finishLocked()
+            }
+
+            if let (cont, result) = completion {
+                cont.resume(with: result)
+            }
+        }
+
+        private func terminateProcessLocked() {
+            guard !processTerminated, let process, process.isRunning else { return }
+            let pid = process.processIdentifier
+            process.terminate()
+            guard pid > 0, killTimer == nil else { return }
+            let timer = DispatchSource.makeTimerSource(queue: ioQueue)
+            timer.schedule(deadline: .now() + .milliseconds(Self.killGraceMilliseconds))
+            timer.setEventHandler { [weak self] in
+                guard let self else { return }
+                let shouldKill: Bool = self.lock.withLock {
+                    guard !self.processTerminated,
+                          let proc = self.process,
+                          proc.isRunning,
+                          proc.processIdentifier == pid
+                    else {
+                        return false
+                    }
+                    return true
+                }
+                if shouldKill {
+                    _ = Darwin.kill(pid, SIGKILL)
+                }
+            }
+            killTimer = timer
+            timer.resume()
+        }
+
+        private func finishLocked() -> (CheckedContinuation<CommandOutput, Error>, Result<CommandOutput, Error>)? {
+            guard !didResume, let cont = continuation else { return nil }
+            didResume = true
+            continuation = nil
+            timeoutTimer?.cancel()
+            timeoutTimer = nil
+            killTimer?.cancel()
+            killTimer = nil
+            eofGraceTimer?.cancel()
+            eofGraceTimer = nil
+
+            let result: Result<CommandOutput, Error>
+            switch terminationReason {
+            case .cancelled:
+                result = .failure(CancellationError())
+            case .timedOut:
+                result = .failure(GitServiceError.timedOut(arguments: arguments, timeout: timeout))
+            case .none:
+                let stdout = String(data: stdoutData, encoding: .utf8) ?? ""
+                let stderr = String(data: stderrData, encoding: .utf8) ?? ""
+                result = .success(CommandOutput(stdout: stdout, stderr: stderr, exitCode: exitCode))
+            }
+            return (cont, result)
+        }
+
+        private static func closePipes(stdout: Pipe, stderr: Pipe, stdin: Pipe?) {
+            try? stdout.fileHandleForReading.close()
+            try? stdout.fileHandleForWriting.close()
+            try? stderr.fileHandleForReading.close()
+            try? stderr.fileHandleForWriting.close()
+            try? stdin?.fileHandleForReading.close()
+            try? stdin?.fileHandleForWriting.close()
+        }
+    }
+
+    private func runGit(
+        _ arguments: [String],
+        in repoURL: URL,
+        stdinData: Data? = nil,
+        acceptedExitCodes: Set<Int32> = [0],
+        logOutput: Bool = false,
+        extraEnvironment: [String: String] = [:],
+        readOnly: Bool = true,
+        timeout: TimeInterval? = nil
+    ) async throws -> CommandOutput {
+        try Task.checkCancellation()
+
+        let executableURL = gitExecutableURL
+        let workingDir = repoURL.standardizedFileURL
+        let effectiveTimeout = timeout ?? (readOnly ? Self.readOnlyTimeout : Self.mutationTimeout)
+
+        var fullArguments = ["-c", "core.quotePath=false"]
+        if readOnly {
+            fullArguments.append(contentsOf: ["--no-optional-locks", "-c", "gc.auto=0"])
+        }
+        fullArguments.append(contentsOf: arguments)
+
+        var env = ProcessInfo.processInfo.environment
+        env["GIT_TERMINAL_PROMPT"] = "0"
+        env["GCM_INTERACTIVE"] = "never"
+        env["GIT_ASKPASS"] = ""
+        env["SSH_ASKPASS"] = ""
+        env["SSH_ASKPASS_REQUIRE"] = "never"
+        env["LC_ALL"] = "C"
+        if readOnly {
+            env["GIT_OPTIONAL_LOCKS"] = "0"
+        }
+        for (key, value) in extraEnvironment {
+            env[key] = value
+        }
+
+        let runner = GitProcessRunner(arguments: arguments, timeout: effectiveTimeout)
+        let output: CommandOutput = try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                runner.start(
+                    executableURL: executableURL,
+                    fullArguments: fullArguments,
+                    workingDir: workingDir,
+                    environment: env,
+                    stdinData: stdinData,
+                    continuation: continuation
+                )
+            }
+        } onCancel: {
+            runner.cancel()
         }
 
         let succeeded = acceptedExitCodes.contains(output.exitCode)

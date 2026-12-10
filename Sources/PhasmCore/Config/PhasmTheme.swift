@@ -463,16 +463,6 @@ public enum PhasmThemePresets {
         nord,
         solarizedLight,
     ]
-
-    public static func preset(id: String) -> PhasmColorPalette? {
-        let lowered = id.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let slug = AgentPreset.makeID(from: lowered)
-        return all.first {
-            $0.id.lowercased() == lowered
-                || $0.id.lowercased() == slug
-                || $0.name.caseInsensitiveCompare(lowered) == .orderedSame
-        }
-    }
 }
 
 public enum GhosttyThemeParser {
@@ -749,11 +739,9 @@ public enum GhosttyThemeParser {
         guard !trimmed.isEmpty else { return nil }
         if trimmed.contains(",") {
             let parts = trimmed.split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            for part in parts {
-                if part.lowercased().hasPrefix("dark:") {
-                    let name = String(part.dropFirst(5)).trimmingCharacters(in: .whitespacesAndNewlines)
-                    if !name.isEmpty { return name }
-                }
+            for part in parts where part.lowercased().hasPrefix("dark:") {
+                let name = String(part.dropFirst(5)).trimmingCharacters(in: .whitespacesAndNewlines)
+                if !name.isEmpty { return name }
             }
             if let first = parts.first {
                 if let colonIdx = first.firstIndex(of: ":") {
@@ -766,12 +754,6 @@ public enum GhosttyThemeParser {
         return trimmed
     }
 
-    private static func isStrictlyInside(_ candidate: URL, directory: URL) -> Bool {
-        let dirPath = directory.path
-        let prefix = dirPath.hasSuffix("/") ? dirPath : dirPath + "/"
-        return candidate.path.hasPrefix(prefix)
-    }
-
     private static func loadThemeFile(
         named name: String,
         in directories: [URL]
@@ -781,12 +763,12 @@ public enum GhosttyThemeParser {
         for dir in directories {
             let standardizedDir = dir.standardizedFileURL
             let candidate = standardizedDir.appendingPathComponent(name).standardizedFileURL
-            guard isStrictlyInside(candidate, directory: standardizedDir) else {
+            guard PathUtilities.isStrictlyInside(candidate, directory: standardizedDir) else {
                 continue
             }
             let resolvedDir = standardizedDir.resolvingSymlinksInPath()
             let resolvedCandidate = candidate.resolvingSymlinksInPath()
-            guard isStrictlyInside(resolvedCandidate, directory: resolvedDir) else {
+            guard PathUtilities.isStrictlyInside(resolvedCandidate, directory: resolvedDir) else {
                 continue
             }
             let path = resolvedCandidate.path

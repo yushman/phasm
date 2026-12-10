@@ -129,10 +129,6 @@ public struct TerminalPromptState: Sendable, Equatable {
         historyByLeafID[leafID]?.entries ?? []
     }
 
-    public func historyBuffer(for leafID: UUID) -> PromptHistoryBuffer {
-        historyByLeafID[leafID] ?? PromptHistoryBuffer(capacity: historyCapacity)
-    }
-
     @discardableResult
     public mutating func recordSubmission(
         _ rawText: String,

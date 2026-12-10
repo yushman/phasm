@@ -192,7 +192,7 @@ public enum GitHistoryParser {
             guard parts.count >= 2, let codeChar = parts[0].first else { continue }
             let kind = GitFileChangeKind(porcelainCode: codeChar) ?? .modified
 
-            if (kind == .renamed || kind == .copied), parts.count >= 3 {
+            if kind == .renamed || kind == .copied, parts.count >= 3 {
                 let previousPath = GitStatusParser.unquoteGitPath(parts[1])
                 let newPath = GitStatusParser.unquoteGitPath(parts[2])
                 results.append(GitCommitFileChange(path: newPath, previousPath: previousPath, status: kind))

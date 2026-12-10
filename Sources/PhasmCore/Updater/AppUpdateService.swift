@@ -92,7 +92,7 @@ public struct SemanticVersion: Comparable, Sendable, Equatable, Hashable, Custom
                 let right = rhs.prerelease[idx]
                 if left == right { continue }
                 switch (Int(left), Int(right)) {
-                case let (lNum?, rNum?):
+                case (let lNum?, let rNum?):
                     return lNum < rNum
                 case (_?, nil):
                     return true
@@ -240,16 +240,10 @@ public struct AppUpdateStateStore: @unchecked Sendable {
         }
         return skippedSemver == version
     }
-
-    public func clearSkippedVersion() {
-        userDefaults.removeObject(forKey: skippedVersionKey)
-    }
 }
 
 public enum AppUpdateService: Sendable {
-    public static let repositorySlug = "yushman/phasm"
     public static let latestReleaseAPIURL = URL(string: "https://api.github.com/repos/yushman/phasm/releases/latest")!
-    public static let releasesPageURL = URL(string: "https://github.com/yushman/phasm/releases")!
 
     private struct GitHubReleasePayload: Decodable {
         struct Asset: Decodable {
@@ -386,13 +380,6 @@ public enum AppUpdateService: Sendable {
         }
         let digest = hasher.finalize()
         return digest.map { String(format: "%02x", $0) }.joined()
-    }
-
-    public static func verifySHA256(fileURL: URL, expectedHex: String) throws -> Bool {
-        let normalizedExpected = expectedHex.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard normalizedExpected.count == 64 else { return false }
-        let actual = try sha256Hex(forFileAt: fileURL)
-        return actual == normalizedExpected
     }
 
     public static func evaluateInstallability(
@@ -682,11 +669,7 @@ public enum AppUpdateService: Sendable {
         process.standardError = FileHandle.nullDevice
         process.standardInput = FileHandle.nullDevice
 
-        final class DataBox: @unchecked Sendable {
-            var data = Data()
-        }
-
-        let dataBox = DataBox()
+        let dataBox = ProcessDataBox()
         let readDone = DispatchSemaphore(value: 0)
         let terminated = DispatchSemaphore(value: 0)
         process.terminationHandler = { _ in
@@ -913,10 +896,10 @@ public enum AppUpdateService: Sendable {
         newAppURL: URL,
         stagingDirectory: URL
     ) -> String {
-        let currentPath = shellQuote(currentAppURL.standardizedFileURL.path)
-        let newPath = shellQuote(newAppURL.standardizedFileURL.path)
-        let stagingPath = shellQuote(stagingDirectory.standardizedFileURL.path)
-        let backupPath = shellQuote("\(currentAppURL.standardizedFileURL.path).backup.\(pid)")
+        let currentPath = ShellQuoting.quoteSingle(currentAppURL.standardizedFileURL.path)
+        let newPath = ShellQuoting.quoteSingle(newAppURL.standardizedFileURL.path)
+        let stagingPath = ShellQuoting.quoteSingle(stagingDirectory.standardizedFileURL.path)
+        let backupPath = ShellQuoting.quoteSingle("\(currentAppURL.standardizedFileURL.path).backup.\(pid)")
 
         return """
         #!/bin/sh
@@ -985,10 +968,6 @@ public enum AppUpdateService: Sendable {
     }
 
     public static func manualInstallCommand(for release: AppUpdateRelease) -> String {
-        "curl -fsSL \(shellQuote(release.zipDownloadURL.absoluteString)) -o /tmp/\(release.zipAssetName) && ditto -xk /tmp/\(release.zipAssetName) /Applications && xattr -cr /Applications/Phasm.app"
-    }
-
-    private static func shellQuote(_ value: String) -> String {
-        "'\(value.replacingOccurrences(of: "'", with: "'\\''"))'"
+        "curl -fsSL \(ShellQuoting.quoteSingle(release.zipDownloadURL.absoluteString)) -o /tmp/\(release.zipAssetName) && ditto -xk /tmp/\(release.zipAssetName) /Applications && xattr -cr /Applications/Phasm.app"
     }
 }

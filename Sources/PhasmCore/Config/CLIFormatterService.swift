@@ -76,41 +76,12 @@ public enum CLIFormatterService {
             return isExecutableFile(candidateURL.path) ? candidateURL : nil
         }
 
-        var checkedPaths = Set<String>()
-
-        func firstExecutable(inDirectories directories: [String]) -> URL? {
-            for rawDirectory in directories where !rawDirectory.isEmpty {
-                let expandedDirectory = (rawDirectory as NSString).expandingTildeInPath
-                let candidatePath = URL(fileURLWithPath: expandedDirectory, isDirectory: true)
-                    .standardizedFileURL
-                    .appendingPathComponent(expanded, isDirectory: false)
-                    .path
-                guard checkedPaths.insert(candidatePath).inserted else { continue }
-                if isExecutableFile(candidatePath) {
-                    return URL(fileURLWithPath: candidatePath)
-                }
-            }
-            return nil
-        }
-
-        func firstExecutable(inPathList pathList: String?) -> URL? {
-            guard let pathList, !pathList.isEmpty else { return nil }
-            let directories = pathList
-                .split(separator: ":", omittingEmptySubsequences: true)
-                .map(String.init)
-            return firstExecutable(inDirectories: directories)
-        }
-
-        if let match = firstExecutable(inPathList: environment["PATH"]) {
-            return match
-        }
-
-        if let match = firstExecutable(inDirectories: fallbackDirectories(for: environment)) {
-            return match
-        }
-
-        let shellPath = loginShellPathProvider.map { $0() } ?? defaultLoginShellPath(environment: environment)
-        return firstExecutable(inPathList: shellPath)
+        return ExecutableLookup.findExecutable(
+            named: expanded,
+            environment: environment,
+            isExecutableFile: isExecutableFile,
+            loginShellPathProvider: loginShellPathProvider
+        )
     }
 
     public static func format(
@@ -152,18 +123,6 @@ public enum CLIFormatterService {
         )
     }
 
-    private static func fallbackDirectories(for environment: [String: String]) -> [String] {
-        let home = environment["HOME"].flatMap { $0.isEmpty ? nil : $0 } ?? NSHomeDirectory()
-        return [
-            "/opt/homebrew/bin",
-            "/usr/local/bin",
-            (home as NSString).appendingPathComponent(".local/bin"),
-            (home as NSString).appendingPathComponent(".cargo/bin"),
-            "/usr/bin",
-            "/bin",
-        ]
-    }
-
     private static func enrichedEnvironment(
         base: [String: String],
         executableDirectory: String
@@ -175,7 +134,7 @@ public enum CLIFormatterService {
         var seen = Set(existingEntries)
         var merged = existingEntries
 
-        for dir in [executableDirectory] + fallbackDirectories(for: base) {
+        for dir in [executableDirectory] + ExecutableLookup.fallbackDirectories(for: base) {
             if !dir.isEmpty && seen.insert(dir).inserted {
                 merged.append(dir)
             }
@@ -244,11 +203,7 @@ public enum CLIFormatterService {
         process.standardError = FileHandle.nullDevice
         process.standardInput = FileHandle.nullDevice
 
-        final class DataBox: @unchecked Sendable {
-            var data = Data()
-        }
-
-        let dataBox = DataBox()
+        let dataBox = ProcessDataBox()
         let readDone = DispatchSemaphore(value: 0)
         let terminated = DispatchSemaphore(value: 0)
         process.terminationHandler = { _ in
@@ -355,12 +310,7 @@ public enum CLIFormatterService {
                 process.standardOutput = stdoutPipe
                 process.standardError = stderrPipe
 
-                final class DataBox: @unchecked Sendable {
-                    var stdout = Data()
-                    var stderr = Data()
-                }
-
-                let dataBox = DataBox()
+                let dataBox = ProcessOutputBox()
                 let ioGroup = DispatchGroup()
 
                 let timeoutWorkItem = DispatchWorkItem {

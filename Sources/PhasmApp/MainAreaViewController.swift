@@ -1363,8 +1363,8 @@ final class MainAreaViewController: NSViewController {
     }
 }
 
-private extension NSPasteboard.PasteboardType {
-    static let phasmMainTabDrag = NSPasteboard.PasteboardType("com.phasm.mainTabDrag")
+extension NSPasteboard.PasteboardType {
+    fileprivate static let phasmMainTabDrag = NSPasteboard.PasteboardType("com.phasm.mainTabDrag")
 }
 
 private struct MainTabDragPayload: Codable {
@@ -2111,11 +2111,9 @@ final class MainTabGroupViewController: NSViewController {
         let stackPoint = tabsStack.convert(windowLocation, from: nil)
 
         var insertionIndex = pills.count
-        for (index, pill) in pills.enumerated() {
-            if stackPoint.x < pill.frame.midX {
-                insertionIndex = index
-                break
-            }
+        for (index, pill) in pills.enumerated() where stackPoint.x < pill.frame.midX {
+            insertionIndex = index
+            break
         }
 
         var clampedCategoryBounds: ClosedRange<Int>?
@@ -3004,7 +3002,7 @@ private final class MainTabPillView: NSControl, NSDraggingSource, PhasmThemeRefr
         case .terminal(let session):
             kindIcon.image = PhasmIcons.terminalIcon(for: session, size: 13)
             if let agentStatus, agentStatus != .idle {
-                kindIcon.contentTintColor = statusColor(for: agentStatus)
+                kindIcon.contentTintColor = PhasmColors.agentStatusColor(for: agentStatus)
             } else {
                 switch session.activity {
                 case .running:
@@ -3018,24 +3016,9 @@ private final class MainTabPillView: NSControl, NSDraggingSource, PhasmThemeRefr
         }
     }
 
-    private func statusColor(for status: AgentSessionStatus) -> NSColor {
-        switch status {
-        case .working:
-            return PhasmColors.runningGreen
-        case .needsInput:
-            return PhasmColors.bellAmber
-        case .done:
-            return PhasmColors.accentBlue
-        case .error:
-            return PhasmColors.gitDeleted
-        case .idle:
-            return PhasmColors.textTertiary
-        }
-    }
-
     private func applyAppearance(agentBadge: NSTextField) {
         agentBadge.layer?.backgroundColor = PhasmColors.accentBlue.withAlphaComponent(0.15).resolvedCGColor(in: self)
-        statusDot.layer?.backgroundColor = agentStatus.map { statusColor(for: $0).resolvedCGColor(in: self) }
+        statusDot.layer?.backgroundColor = agentStatus.map { PhasmColors.agentStatusColor(for: $0).resolvedCGColor(in: self) }
         applyBackground()
     }
 

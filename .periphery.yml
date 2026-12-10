@@ -1,0 +1,17 @@
+retain_public: false
+retain_objc_accessible: true
+retain_codable_properties: true
+retain_equatable_properties: true
+retain_hashable_properties: true
+disable_redundant_public_analysis: true
+disable_update_check: true
+relative_results: true
+index_exclude:
+  - "Vendor/**"
+  - ".build/**"
+  - ".swiftpm/**"
+  - ".tmp/**"
+report_exclude:
+  - "Vendor/**"
+  - ".build/**"
+  - "Tests/**"

@@ -119,14 +119,6 @@ public enum InlineReviewFormatter {
         return formatEditorReference(fileURL: fileURL, workspaceRoot: workspaceRoot, lineRange: range)
     }
 
-    public static func formatFileReference(
-        fileURL: URL,
-        workspaceRoot: URL?
-    ) -> String {
-        let path = FileTreeOperations.formatCopyPath(fileURL, style: .relativePath, rootURL: workspaceRoot)
-        return "@\(path) "
-    }
-
     public static func formatFileReferences(
         fileURLs: [URL],
         workspaceRoot: URL?

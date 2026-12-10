@@ -53,10 +53,10 @@ final class OnboardingSheetController: NSWindowController, NSWindowDelegate {
     var onDismiss: (() -> Void)?
 
     private let panel: OnboardingPanel
-    private let rootView = OnboardingRootView()
+    private let rootView = PhasmSurfaceView { PhasmColors.mainBackground }
     private let contentContainer = NSView()
     private let footerDivider = PhasmHairlineView()
-    private let footerView = OnboardingFooterView()
+    private let footerView = PhasmSurfaceView { PhasmColors.elevatedSurface }
     private let stepDotsView = OnboardingStepDotsView(stepCount: 6)
 
     private let skipButton = PhasmHoverButton(title: "Skip", cornerRadius: PhasmRadius.m)
@@ -275,8 +275,8 @@ final class OnboardingSheetController: NSWindowController, NSWindowDelegate {
             iconView.contentTintColor = PhasmColors.accentBlue
         }
 
-        let titleLabel = OnboardingLabel(text: "Welcome to Phasm", size: 22, weight: .semibold, role: .primary, alignment: .center)
-        let taglineLabel = OnboardingLabel(
+        let titleLabel = PhasmThemedLabel(text: "Welcome to Phasm", size: 22, weight: .semibold, role: .primary, alignment: .center)
+        let taglineLabel = PhasmThemedLabel(
             text: "A native macOS Agentic IDE uniting Ghostty terminals, a Tree-sitter editor, Git review, and multi-workspace workflows.",
             size: 13,
             weight: .regular,
@@ -562,8 +562,8 @@ final class OnboardingSheetController: NSWindowController, NSWindowDelegate {
             detail: "Edit ~/.config/phasm/config.toml or per-project .phasm.toml to define custom agents, formatters on save, declarative plugin actions, and custom themes."
         )
 
-        let themeTitle = OnboardingLabel(text: "Theme", size: 12, weight: .semibold, role: .primary, wraps: false)
-        let themeHint = OnboardingLabel(
+        let themeTitle = PhasmThemedLabel(text: "Theme", size: 12, weight: .semibold, role: .primary, wraps: false)
+        let themeHint = PhasmThemedLabel(
             text: "Applies live across the entire window",
             size: 11,
             weight: .regular,
@@ -585,7 +585,7 @@ final class OnboardingSheetController: NSWindowController, NSWindowDelegate {
         scrollView.autohidesScrollers = true
         scrollView.borderType = .noBorder
 
-        let gridDocument = OnboardingFlippedView()
+        let gridDocument = PhasmFlippedView()
         gridDocument.translatesAutoresizingMaskIntoConstraints = false
         scrollView.documentView = gridDocument
 
@@ -694,10 +694,10 @@ final class OnboardingSheetController: NSWindowController, NSWindowDelegate {
     private func handleToggleAgentHook(_ provider: OnboardingAgentHookProvider) {
         guard let onToggleAgentHook else { return }
         switch onToggleAgentHook(provider) {
-        case let .success(isInstalled):
+        case .success(let isInstalled):
             hookInstallerCard?.setInstalled(isInstalled, for: provider)
             hookInstallerCard?.setErrorMessage(nil)
-        case let .failure(error):
+        case .failure(let error):
             hookInstallerCard?.refreshStatuses()
             hookInstallerCard?.setErrorMessage(error.localizedDescription)
         }
@@ -1000,7 +1000,7 @@ private final class OnboardingAgentStatusLegendCard: NSView, PhasmThemeRefreshab
         layer?.cornerRadius = PhasmRadius.m
         layer?.borderWidth = 1
 
-        let titleLabel = OnboardingLabel(text: "Agent Events & Statuses", size: 12, weight: .semibold, role: .primary, wraps: false)
+        let titleLabel = PhasmThemedLabel(text: "Agent Events & Statuses", size: 12, weight: .semibold, role: .primary, wraps: false)
 
         let listStack = NSStackView()
         listStack.orientation = .vertical
@@ -1121,8 +1121,8 @@ private final class OnboardingHookInstallerCard: NSView, PhasmThemeRefreshable {
         layer?.cornerRadius = PhasmRadius.m
         layer?.borderWidth = 1
 
-        let titleLabel = OnboardingLabel(text: "Install Agent Hooks", size: 12, weight: .semibold, role: .primary, wraps: false)
-        let subtitleLabel = OnboardingLabel(
+        let titleLabel = PhasmThemedLabel(text: "Install Agent Hooks", size: 12, weight: .semibold, role: .primary, wraps: false)
+        let subtitleLabel = PhasmThemedLabel(
             text: "Enable live Working / Needs Input status and agent-touched file tracking.",
             size: 11,
             weight: .regular,
@@ -1232,14 +1232,14 @@ private final class OnboardingHookButton: NSView, PhasmThemeRefreshable {
         }
     }
 
-    private let nameLabel: OnboardingLabel
+    private let nameLabel: PhasmThemedLabel
     private let statusLabel = NSTextField(labelWithString: "")
     private var isHovered = false
     private var hoverTrackingArea: NSTrackingArea?
 
     init(provider: OnboardingAgentHookProvider, isInstalled: Bool) {
         self.isInstalled = isInstalled
-        self.nameLabel = OnboardingLabel(text: provider.displayName, size: 11.5, weight: .medium, role: .primary, wraps: false)
+        self.nameLabel = PhasmThemedLabel(text: provider.displayName, size: 11.5, weight: .medium, role: .primary, wraps: false)
         super.init(frame: .zero)
 
         translatesAutoresizingMaskIntoConstraints = false
@@ -1371,124 +1371,6 @@ private final class OnboardingPanel: NSPanel {
 }
 
 @MainActor
-private final class OnboardingRootView: NSView, PhasmThemeRefreshable {
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
-        wantsLayer = true
-        applyAppearance()
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        applyAppearance()
-    }
-
-    func refreshTheme() {
-        applyAppearance()
-    }
-
-    private func applyAppearance() {
-        layer?.backgroundColor = PhasmColors.mainBackground.resolvedCGColor(in: self)
-    }
-}
-
-@MainActor
-private final class OnboardingFooterView: NSView, PhasmThemeRefreshable {
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
-        wantsLayer = true
-        applyAppearance()
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        applyAppearance()
-    }
-
-    func refreshTheme() {
-        applyAppearance()
-    }
-
-    private func applyAppearance() {
-        layer?.backgroundColor = PhasmColors.elevatedSurface.resolvedCGColor(in: self)
-    }
-}
-
-@MainActor
-private final class OnboardingFlippedView: NSView {
-    override var isFlipped: Bool { true }
-}
-
-@MainActor
-private final class OnboardingLabel: NSTextField, PhasmThemeRefreshable {
-    enum Role {
-        case primary
-        case secondary
-        case tertiary
-    }
-
-    private let role: Role
-
-    init(
-        text: String,
-        size: CGFloat,
-        weight: NSFont.Weight,
-        role: Role,
-        alignment: NSTextAlignment = .left,
-        wraps: Bool = true
-    ) {
-        self.role = role
-        super.init(frame: .zero)
-        stringValue = text
-        isEditable = false
-        isSelectable = false
-        isBezeled = false
-        drawsBackground = false
-        font = .systemFont(ofSize: size, weight: weight)
-        self.alignment = alignment
-        lineBreakMode = wraps ? .byWordWrapping : .byTruncatingTail
-        maximumNumberOfLines = wraps ? 0 : 1
-        translatesAutoresizingMaskIntoConstraints = false
-        applyAppearance()
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        applyAppearance()
-    }
-
-    func refreshTheme() {
-        applyAppearance()
-    }
-
-    private func applyAppearance() {
-        switch role {
-        case .primary:
-            textColor = PhasmColors.textPrimary
-        case .secondary:
-            textColor = PhasmColors.textSecondary
-        case .tertiary:
-            textColor = PhasmColors.textTertiary
-        }
-    }
-}
-
-@MainActor
 private final class OnboardingStepHeader: NSView, PhasmThemeRefreshable {
     private let iconBadge = NSView()
     private let iconView = NSImageView()
@@ -1507,8 +1389,8 @@ private final class OnboardingStepHeader: NSView, PhasmThemeRefreshable {
         iconView.translatesAutoresizingMaskIntoConstraints = false
         iconBadge.addSubview(iconView)
 
-        let titleLabel = OnboardingLabel(text: title, size: 17, weight: .semibold, role: .primary)
-        let subtitleLabel = OnboardingLabel(text: subtitle, size: 12.5, weight: .regular, role: .secondary)
+        let titleLabel = PhasmThemedLabel(text: title, size: 17, weight: .semibold, role: .primary)
+        let subtitleLabel = PhasmThemedLabel(text: subtitle, size: 12.5, weight: .regular, role: .secondary)
 
         addSubview(iconBadge)
         addSubview(titleLabel)
@@ -1586,8 +1468,8 @@ private final class OnboardingFeatureCard: NSView, PhasmThemeRefreshable {
         iconView.translatesAutoresizingMaskIntoConstraints = false
         iconBadge.addSubview(iconView)
 
-        let titleLabel = OnboardingLabel(text: title, size: 12.5, weight: .semibold, role: .primary, wraps: false)
-        let detailLabel = OnboardingLabel(text: detail, size: 11.5, weight: .regular, role: .secondary)
+        let titleLabel = PhasmThemedLabel(text: title, size: 12.5, weight: .semibold, role: .primary, wraps: false)
+        let detailLabel = PhasmThemedLabel(text: detail, size: 11.5, weight: .regular, role: .secondary)
 
         let titleRow = NSStackView(views: [titleLabel])
         titleRow.orientation = .horizontal
@@ -1781,7 +1663,7 @@ private final class OnboardingShortcutGridCard: NSView, PhasmThemeRefreshable {
         keysStack.spacing = 4
         keysStack.setContentHuggingPriority(.required, for: .horizontal)
 
-        let titleLabel = OnboardingLabel(text: title, size: 11.5, weight: .regular, role: .secondary, wraps: false)
+        let titleLabel = PhasmThemedLabel(text: title, size: 11.5, weight: .regular, role: .secondary, wraps: false)
 
         cell.addArrangedSubview(keysStack)
         cell.addArrangedSubview(titleLabel)
@@ -1813,7 +1695,7 @@ private final class OnboardingConfigNoteView: NSView, PhasmThemeRefreshable {
         iconView.imageScaling = .scaleProportionallyDown
         iconView.translatesAutoresizingMaskIntoConstraints = false
 
-        let label = OnboardingLabel(text: text, size: 11, weight: .regular, role: .secondary)
+        let label = PhasmThemedLabel(text: text, size: 11, weight: .regular, role: .secondary)
 
         addSubview(iconView)
         addSubview(label)
@@ -1878,7 +1760,7 @@ private final class OnboardingThemeCardView: NSView, PhasmThemeRefreshable {
     }
 
     private let previewView: OnboardingThemePreviewView
-    private let titleLabel: OnboardingLabel
+    private let titleLabel: PhasmThemedLabel
     private let checkIcon = NSImageView()
     private var isHovered = false
     private var hoverTrackingArea: NSTrackingArea?
@@ -1887,7 +1769,7 @@ private final class OnboardingThemeCardView: NSView, PhasmThemeRefreshable {
         self.theme = option.theme
         self.isSelectedTheme = isSelected
         self.previewView = OnboardingThemePreviewView(style: option.previewStyle)
-        self.titleLabel = OnboardingLabel(text: option.title, size: 11, weight: .medium, role: .primary, wraps: false)
+        self.titleLabel = PhasmThemedLabel(text: option.title, size: 11, weight: .medium, role: .primary, wraps: false)
         super.init(frame: .zero)
 
         wantsLayer = true
@@ -2028,7 +1910,7 @@ private final class OnboardingThemePreviewView: NSView {
                 secondary: NSColor.black.withAlphaComponent(0.4)
             )
 
-        case let .solid(background, elevated, foreground, accent, secondary):
+        case .solid(let background, let elevated, let foreground, let accent, let secondary):
             background.setFill()
             bounds.fill()
 

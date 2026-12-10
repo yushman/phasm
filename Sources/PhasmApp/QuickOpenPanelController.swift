@@ -33,7 +33,7 @@ final class QuickOpenPanelController: NSWindowController, NSWindowDelegate, NSTe
     private var filterGeneration: UInt64 = 0
 
     init() {
-        let panel = QuickOpenPanel(
+        let panel = PhasmKeyablePanel(
             contentRect: NSRect(x: 0, y: 0, width: 640, height: 390),
             styleMask: [.titled, .fullSizeContentView],
             backing: .buffered,
@@ -382,12 +382,6 @@ final class QuickOpenPanelController: NSWindowController, NSWindowDelegate, NSTe
         }
         return url.standardizedFileURL.path
     }
-}
-
-@MainActor
-private final class QuickOpenPanel: NSPanel {
-    override var canBecomeKey: Bool { true }
-    override var canBecomeMain: Bool { false }
 }
 
 @MainActor

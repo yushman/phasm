@@ -278,7 +278,7 @@ final class DiffContentView: NSView, PhasmThemeRefreshable {
         stackView.edgeInsets = NSEdgeInsets(top: 12, left: 12, bottom: 16, right: 12)
         stackView.translatesAutoresizingMaskIntoConstraints = false
 
-        let documentView = FlippedDocumentView()
+        let documentView = PhasmFlippedView()
         documentView.translatesAutoresizingMaskIntoConstraints = false
         documentView.addSubview(stackView)
 
@@ -485,11 +485,6 @@ final class DiffContentView: NSView, PhasmThemeRefreshable {
         }
     }
 
-    var hunkProgress: (current: Int, total: Int)? {
-        guard let count = currentDiff?.hunks.count, count > 0 else { return nil }
-        return (selectedHunkIndex + 1, count)
-    }
-
     func selectNextHunk() {
         guard !hunkCards.isEmpty else { return }
         selectedHunkIndex = min(selectedHunkIndex + 1, hunkCards.count - 1)
@@ -503,9 +498,9 @@ final class DiffContentView: NSView, PhasmThemeRefreshable {
     }
 
     private func clearRenderedCards() {
-        stackView.arrangedSubviews.forEach {
-            stackView.removeArrangedSubview($0)
-            $0.removeFromSuperview()
+        for view in stackView.arrangedSubviews {
+            stackView.removeArrangedSubview(view)
+            view.removeFromSuperview()
         }
         hunkCards.removeAll()
         unmatchedCommentsCard = nil
@@ -1042,11 +1037,6 @@ private final class DiffModeSegmentedControl: NSView, PhasmThemeRefreshable {
         selectedMode = .sideBySide
         onModeChanged?(.sideBySide)
     }
-}
-
-@MainActor
-private final class FlippedDocumentView: NSView {
-    override var isFlipped: Bool { true }
 }
 
 @MainActor

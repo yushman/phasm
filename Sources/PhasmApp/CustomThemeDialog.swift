@@ -95,7 +95,7 @@ final class CustomThemeWindowController: NSWindowController, NSWindowDelegate, N
     }
 
     private let dialogWindow: CustomThemeWindow
-    private let rootView = CustomThemeRootView()
+    private let rootView = PhasmSurfaceView { PhasmColors.mainBackground }
     private let headerDivider = PhasmHairlineView(orientation: .horizontal)
     private let splitDivider = PhasmHairlineView(orientation: .vertical)
     private let footerDivider = PhasmHairlineView(orientation: .horizontal)
@@ -514,7 +514,7 @@ final class CustomThemeWindowController: NSWindowController, NSWindowDelegate, N
         leftScrollView.translatesAutoresizingMaskIntoConstraints = false
         parent.addSubview(leftScrollView)
 
-        let documentView = FlippedStackContainerView()
+        let documentView = PhasmFlippedView()
         documentView.translatesAutoresizingMaskIntoConstraints = false
 
         let stack = NSStackView()
@@ -1063,36 +1063,4 @@ private final class CustomThemeWindow: NSWindow {
     override func cancelOperation(_ sender: Any?) {
         onEscape?()
     }
-}
-
-@MainActor
-private final class CustomThemeRootView: NSView, PhasmThemeRefreshable {
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
-        wantsLayer = true
-        applyAppearance()
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        applyAppearance()
-    }
-
-    func refreshTheme() {
-        applyAppearance()
-    }
-
-    private func applyAppearance() {
-        layer?.backgroundColor = PhasmColors.mainBackground.resolvedCGColor(in: self)
-    }
-}
-
-@MainActor
-private final class FlippedStackContainerView: NSView {
-    override var isFlipped: Bool { true }
 }

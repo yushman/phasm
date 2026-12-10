@@ -19,9 +19,9 @@ struct MultiWindowStateTests {
         let projectA = PhasmProject(id: UUID(), name: "Alpha")
         let projectB = PhasmProject(id: UUID(), name: "Beta")
         let projectC = PhasmProject(id: UUID(), name: "Gamma")
-        try store.saveProject(projectA)
-        try store.saveProject(projectB)
-        try store.saveProject(projectC)
+        store.saveProjectAsync(projectA)
+        store.saveProjectAsync(projectB)
+        store.saveProjectAsync(projectC)
 
         let win1 = WindowSnapshot(
             id: UUID(),
@@ -44,7 +44,8 @@ struct MultiWindowStateTests {
             activeWindowID: win2.id
         )
 
-        try store.saveMultiWindow(state)
+        store.saveMultiWindowAsync(state)
+        store.flushPendingWrites()
         let loaded = try #require(store.loadMultiWindow())
 
         #expect(loaded == state)
@@ -72,8 +73,10 @@ struct MultiWindowStateTests {
             sectionHeightRatios: [:]
         )
 
-        try store.saveProject(project)
-        try store.setLastProjectID(project.id)
+        store.saveProjectAsync(project)
+        store.flushPendingWrites()
+        try FileManager.default.createDirectory(at: store.baseDirectory, withIntermediateDirectories: true)
+        try Data(#"{"lastProjectID":"\#(project.id.uuidString)"}"#.utf8).write(to: store.sessionFileURL, options: .atomic)
 
         let migrated = try #require(store.loadMultiWindow())
         #expect(migrated.version == MultiWindowState.currentVersion)
@@ -86,30 +89,6 @@ struct MultiWindowStateTests {
         let restored = loadedProject.restoreAppState().appState
         #expect(restored.workspaces.count == 1)
         #expect(restored.workspaces[0].activeTab?.id == fileTab.id)
-        #expect(store.loadLastProject()?.id == project.id)
-    }
-
-    @Test("loadLastProject reads active window project from v2 MultiWindowState and falls back to first window")
-    func loadLastProjectSupportsMultiWindowFormat() throws {
-        let (store, cleanup) = makeTempStore()
-        defer { cleanup() }
-
-        let projectA = PhasmProject(id: UUID(), name: "A")
-        let projectB = PhasmProject(id: UUID(), name: "B")
-        try store.saveProject(projectA)
-        try store.saveProject(projectB)
-
-        let winA = WindowSnapshot(projectID: projectA.id)
-        let winB = WindowSnapshot(projectID: projectB.id)
-        try store.saveMultiWindow(MultiWindowState(windows: [winA, winB], activeWindowID: winB.id))
-
-        #expect(store.loadLastProject()?.id == projectB.id)
-
-        // When activeWindowID is nil in JSON, falls back to first window
-        var stateWithNilActive = MultiWindowState(windows: [winA, winB], activeWindowID: winA.id)
-        stateWithNilActive.activeWindowID = nil
-        try store.saveMultiWindow(stateWithNilActive)
-        #expect(store.loadLastProject()?.id == projectA.id)
     }
 
     @Test("deleteProject prunes deleted project windows from MultiWindowState")
@@ -119,19 +98,19 @@ struct MultiWindowStateTests {
 
         let projectA = PhasmProject(id: UUID(), name: "A")
         let projectB = PhasmProject(id: UUID(), name: "B")
-        try store.saveProject(projectA)
-        try store.saveProject(projectB)
+        store.saveProjectAsync(projectA)
+        store.saveProjectAsync(projectB)
 
         let winA = WindowSnapshot(projectID: projectA.id)
         let winB = WindowSnapshot(projectID: projectB.id)
-        try store.saveMultiWindow(MultiWindowState(windows: [winA, winB], activeWindowID: winB.id))
+        store.saveMultiWindowAsync(MultiWindowState(windows: [winA, winB], activeWindowID: winB.id))
+        store.flushPendingWrites()
 
         try store.deleteProject(id: projectB.id)
 
         let updated = try #require(store.loadMultiWindow())
         #expect(updated.windows.map(\.projectID) == [projectA.id])
         #expect(updated.activeWindowID == winA.id)
-        #expect(store.loadLastProject()?.id == projectA.id)
     }
 
     @Test("Missing, corrupt, empty, or null-pointer session file returns nil")
@@ -141,7 +120,6 @@ struct MultiWindowStateTests {
 
         // Missing file
         #expect(store.loadMultiWindow() == nil)
-        #expect(store.loadLastProject() == nil)
 
         try FileManager.default.createDirectory(at: store.baseDirectory, withIntermediateDirectories: true)
 
@@ -154,7 +132,7 @@ struct MultiWindowStateTests {
         #expect(store.loadMultiWindow() == nil)
 
         // Explicit null legacy pointer
-        try store.setLastProjectID(nil)
+        try Data(#"{"lastProjectID":null}"#.utf8).write(to: store.sessionFileURL, options: .atomic)
         #expect(store.loadMultiWindow() == nil)
     }
 

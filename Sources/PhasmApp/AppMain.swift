@@ -1,6 +1,6 @@
 import AppKit
-import os
 import PhasmCore
+import os
 
 @main
 @MainActor
@@ -394,7 +394,10 @@ final class PhasmAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidat
             self?.saveMultiWindowSession()
         }
         controller.onProjectsListChanged = { [weak self] in
-            self?.windowControllers.forEach { $0.invalidateProjectsCache() }
+            guard let self else { return }
+            for controller in self.windowControllers {
+                controller.invalidateProjectsCache()
+            }
         }
         controller.onAgentControlConfigChanged = { [weak self] in
             self?.syncAgentControlServer()
@@ -557,10 +560,8 @@ final class PhasmAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidat
                 for controller in windowControllers where !ordered.contains(where: { $0 === controller }) {
                     ordered.append(controller)
                 }
-                for controller in ordered {
-                    if controller.handleControlEvent(event) {
-                        return .success
-                    }
+                for controller in ordered where controller.handleControlEvent(event) {
+                    return .success
                 }
             }
             return .failure("unknown session_id")
@@ -2315,6 +2316,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 
     private var fileWatchers: [UUID: FileWatcher] = [:]
     private var pendingWatchedChanges: [UUID: [URL]] = [:]
+    private var pendingWatchedGitMetadataChanges: Set<UUID> = []
     private var pendingWatchedChangeTasks: [UUID: Task<Void, Never>] = [:]
     private var gitStatuses: [UUID: GitRepositoryStatus] = [:]
     private var gitBranches: [UUID: [String]] = [:]
@@ -2324,6 +2326,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     private var turnDiffTrackers: [UUID: WorkspaceTurnDiffTracker] = [:]
     private var turnDiffBaselineGenerations: [UUID: UInt64] = [:]
     private var turnDiffCaptureGenerations: [UUID: UInt64] = [:]
+    private var turnDiffBaselineTasks: [UUID: Task<Void, Never>] = [:]
+    private var turnDiffCaptureTasks: [UUID: Task<Void, Never>] = [:]
     private var gitWorktrees: [UUID: [WorkspaceWorktreeSummary]] = [:]
     private var activeGitTab: GitPanelTab = .changes
     private var gitHistoryStates: [UUID: GitHistoryViewState] = [:]
@@ -2334,6 +2338,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     private let gitHistoryPageSize = 100
     private var busyGitRemoteWorkspaces: Set<UUID> = []
     private var gitRefreshGenerations: [UUID: UInt64] = [:]
+    private var gitRefreshTasks: [UUID: Task<Void, Never>] = [:]
+    private var pendingGitRefreshWorkspaces: Set<UUID> = []
+    private var pendingGitRefreshIncludeWorktrees: Set<UUID> = []
     private var diffLoadGenerations: [UUID: UInt64] = [:]
     private var gitGutterGenerations: [UUID: UInt64] = [:]
     private var configLoadGenerations: [UUID: UInt64] = [:]
@@ -2686,6 +2693,23 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         }
         pendingWatchedChangeTasks.removeAll()
         pendingWatchedChanges.removeAll()
+        pendingWatchedGitMetadataChanges.removeAll()
+
+        for task in gitRefreshTasks.values {
+            task.cancel()
+        }
+        gitRefreshTasks.removeAll()
+        pendingGitRefreshWorkspaces.removeAll()
+        pendingGitRefreshIncludeWorktrees.removeAll()
+
+        for task in turnDiffBaselineTasks.values {
+            task.cancel()
+        }
+        turnDiffBaselineTasks.removeAll()
+        for task in turnDiffCaptureTasks.values {
+            task.cancel()
+        }
+        turnDiffCaptureTasks.removeAll()
 
         for watcher in fileWatchers.values {
             watcher.stop()
@@ -2738,7 +2762,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 
                     if needsPerSessionClaudeHooks,
                        let phasmPath,
-                       (ClaudeHooksConfig.isClaudeCommand(rawBase) || session.externalAgentKind == .claude),
+                       ClaudeHooksConfig.isClaudeCommand(rawBase) || session.externalAgentKind == .claude,
                        let settingsURL = self.writeClaudeHookSettings(sessionID: session.id, phasmPath: phasmPath) {
                         launchCommand = ClaudeHooksConfig.commandWithSettings(
                             launchCommand,
@@ -2919,19 +2943,20 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             return
 
         case .captureBaseline:
+            turnDiffBaselineTasks.removeValue(forKey: workspaceID)?.cancel()
             let generation = (turnDiffBaselineGenerations[workspaceID] ?? 0) &+ 1
             turnDiffBaselineGenerations[workspaceID] = generation
-            Task { [weak self] in
-                let treeSHA: String? = await Task.detached(priority: .utility) {
-                    try? await service.captureWorkingTreeSnapshot(in: rootURL)
-                }.value
+            turnDiffBaselineTasks[workspaceID] = Task(priority: .utility) { [weak self] in
+                let treeSHA = try? await service.captureWorkingTreeSnapshot(in: rootURL)
                 guard let self,
+                      !Task.isCancelled,
                       !self.isTerminating,
                       self.turnDiffBaselineGenerations[workspaceID] == generation,
                       self.appState.workspaces.contains(where: { $0.id == workspaceID })
                 else {
                     return
                 }
+                self.turnDiffBaselineTasks.removeValue(forKey: workspaceID)
                 var tracker = self.turnDiffTrackers[workspaceID] ?? WorkspaceTurnDiffTracker()
                 let nextAction = tracker.completeBaselineCapture(treeSHA: treeSHA)
                 self.turnDiffTrackers[workspaceID] = tracker
@@ -2939,35 +2964,38 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             }
 
         case .captureAfter(let baselineTreeSHA, let finalize):
+            turnDiffCaptureTasks.removeValue(forKey: workspaceID)?.cancel()
             let generation = (turnDiffCaptureGenerations[workspaceID] ?? 0) &+ 1
             turnDiffCaptureGenerations[workspaceID] = generation
-            Task { [weak self] in
-                let snapshot: GitTurnSnapshot? = await Task.detached(priority: .utility) {
-                    guard let afterTreeSHA = try? await service.captureWorkingTreeSnapshot(in: rootURL) else {
-                        return nil
-                    }
-                    guard let files = try? await service.treeDiffFiles(
-                        in: rootURL,
-                        from: baselineTreeSHA,
-                        to: afterTreeSHA
-                    ) else {
-                        return nil
-                    }
-                    return GitTurnSnapshot(
+            turnDiffCaptureTasks[workspaceID] = Task(priority: .utility) { [weak self] in
+                let snapshot: GitTurnSnapshot?
+                if let afterTreeSHA = try? await service.captureWorkingTreeSnapshot(in: rootURL),
+                   !Task.isCancelled,
+                   let files = try? await service.treeDiffFiles(
+                       in: rootURL,
+                       from: baselineTreeSHA,
+                       to: afterTreeSHA
+                   )
+                {
+                    snapshot = GitTurnSnapshot(
                         baselineTreeSHA: baselineTreeSHA,
                         afterTreeSHA: afterTreeSHA,
                         files: files,
                         isInProgress: !finalize
                     )
-                }.value
+                } else {
+                    snapshot = nil
+                }
                 guard let self,
+                      !Task.isCancelled,
                       !self.isTerminating,
                       self.turnDiffCaptureGenerations[workspaceID] == generation,
-                      self.appState.workspaces.contains(where: { $0.id == workspaceID }),
-                      let snapshot
+                      self.appState.workspaces.contains(where: { $0.id == workspaceID })
                 else {
                     return
                 }
+                self.turnDiffCaptureTasks.removeValue(forKey: workspaceID)
+                guard let snapshot else { return }
                 var tracker = self.turnDiffTrackers[workspaceID] ?? WorkspaceTurnDiffTracker()
                 let previous = tracker.lastNonEmptySnapshot
                 tracker.applyCapturedSnapshot(snapshot)
@@ -3356,7 +3384,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             }
             openFileAndFocusEditor(targetURL)
             mainAreaController.refreshProjectTrees(in: workspace)
-            refreshGitState(for: workspace.id)
+            refreshGitState(for: workspace.id, includeWorktrees: false)
         } catch {
             showErrorAlert(error)
         }
@@ -3520,7 +3548,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         guard event.type == .flagsChanged else { return }
         let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         let forbiddenModifiers: NSEvent.ModifierFlags = [.command, .option, .control, .function]
-        guard modifiers.intersection(forbiddenModifiers).isEmpty else {
+        guard modifiers.isDisjoint(with: forbiddenModifiers) else {
             shiftPressInProgress = false
             lastShiftTapTime = 0
             return
@@ -3733,18 +3761,6 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         leftController.submitCommitFromShortcut()
     }
 
-    func focusCommitInput() {
-        guard appState.activeWorkspace != nil else { return }
-        if !appState.isSidebarVisible || !appState.visibleSections.contains(.git) || activeGitTab != .changes {
-            appState.isSidebarVisible = true
-            appState.visibleSections.insert(.git)
-            appState.focusedSection = .git
-            activeGitTab = .changes
-            syncUI()
-        }
-        leftController.focusCommitInput()
-    }
-
     func amendLastCommitFromMenu() {
         guard appState.activeWorkspace != nil else { return }
         if !appState.isSidebarVisible || !appState.visibleSections.contains(.git) || activeGitTab != .changes {
@@ -3827,7 +3843,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
               let tabID = mainAreaController.activeEditorTabID(in: workspace),
               let editor = mainAreaController.editorController(for: tabID),
               let ctx = editor.currentBlameContext(),
-              let relPath = relativePath(for: ctx.fileURL, rootURL: workspace.rootURL),
+              let relPath = PathUtilities.relativePath(for: ctx.fileURL, rootURL: workspace.rootURL),
               !relPath.isEmpty
         else {
             return
@@ -4242,7 +4258,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             showAlert(title: "Not a Git Repository", message: "The active workspace is not a Git repository.")
             return
         }
-        guard let relPath = relativePath(for: fileURL, rootURL: workspace.rootURL), !relPath.isEmpty else {
+        guard let relPath = PathUtilities.relativePath(for: fileURL, rootURL: workspace.rootURL), !relPath.isEmpty else {
             return
         }
 
@@ -4273,7 +4289,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         guard let workspace = appState.activeWorkspace else { return }
         let wsID = workspace.id
         let rootURL = workspace.rootURL
-        guard let relPath = relativePath(for: fileURL, rootURL: rootURL), !relPath.isEmpty else {
+        guard let relPath = PathUtilities.relativePath(for: fileURL, rootURL: rootURL), !relPath.isEmpty else {
             return
         }
 
@@ -4577,6 +4593,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     private func closeWorkspaceWithoutConfirmation(id workspaceID: UUID) {
         pendingWatchedChangeTasks.removeValue(forKey: workspaceID)?.cancel()
         pendingWatchedChanges.removeValue(forKey: workspaceID)
+        pendingWatchedGitMetadataChanges.remove(workspaceID)
+        gitRefreshTasks.removeValue(forKey: workspaceID)?.cancel()
+        pendingGitRefreshWorkspaces.remove(workspaceID)
+        pendingGitRefreshIncludeWorktrees.remove(workspaceID)
+        turnDiffBaselineTasks.removeValue(forKey: workspaceID)?.cancel()
+        turnDiffCaptureTasks.removeValue(forKey: workspaceID)?.cancel()
         if let watcher = fileWatchers.removeValue(forKey: workspaceID) {
             watcher.stop()
         }
@@ -5299,6 +5321,23 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         }
         pendingWatchedChangeTasks.removeAll()
         pendingWatchedChanges.removeAll()
+        pendingWatchedGitMetadataChanges.removeAll()
+
+        for task in gitRefreshTasks.values {
+            task.cancel()
+        }
+        gitRefreshTasks.removeAll()
+        pendingGitRefreshWorkspaces.removeAll()
+        pendingGitRefreshIncludeWorktrees.removeAll()
+
+        for task in turnDiffBaselineTasks.values {
+            task.cancel()
+        }
+        turnDiffBaselineTasks.removeAll()
+        for task in turnDiffCaptureTasks.values {
+            task.cancel()
+        }
+        turnDiffCaptureTasks.removeAll()
         for watcher in fileWatchers.values {
             watcher.stop()
         }
@@ -5462,15 +5501,17 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     }
 
     private func handleGitMetadataChange(in workspaceID: UUID) {
-        refreshGitState(for: workspaceID)
-        if let workspace = appState.workspaces.first(where: { $0.id == workspaceID }) {
-            refreshOpenDiffTabs(in: workspace)
-        }
+        pendingWatchedGitMetadataChanges.insert(workspaceID)
+        scheduleWatchedChangeFlush(for: workspaceID)
     }
 
     private func enqueueWatchedChanges(_ urls: [URL], in workspaceID: UUID) {
         guard !urls.isEmpty else { return }
         pendingWatchedChanges[workspaceID, default: []].append(contentsOf: urls)
+        scheduleWatchedChangeFlush(for: workspaceID)
+    }
+
+    private func scheduleWatchedChangeFlush(for workspaceID: UUID) {
         guard pendingWatchedChangeTasks[workspaceID] == nil else { return }
         pendingWatchedChangeTasks[workspaceID] = Task { @MainActor [weak self] in
             await Task.yield()
@@ -5481,22 +5522,31 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 
     private func flushWatchedChanges(in workspaceID: UUID) {
         pendingWatchedChangeTasks.removeValue(forKey: workspaceID)
-        guard let pendingURLs = pendingWatchedChanges.removeValue(forKey: workspaceID), !pendingURLs.isEmpty else {
+        let pendingURLs = pendingWatchedChanges.removeValue(forKey: workspaceID) ?? []
+        let hasGitMetadataChange = pendingWatchedGitMetadataChanges.remove(workspaceID) != nil
+        guard !pendingURLs.isEmpty || hasGitMetadataChange else {
             return
         }
-        var seen: Set<URL> = []
-        var uniqueURLs: [URL] = []
-        uniqueURLs.reserveCapacity(pendingURLs.count)
-        for url in pendingURLs {
-            let normalized = url.standardizedFileURL
-            if seen.insert(normalized).inserted {
-                uniqueURLs.append(normalized)
+        if !pendingURLs.isEmpty {
+            var seen: Set<URL> = []
+            var uniqueURLs: [URL] = []
+            uniqueURLs.reserveCapacity(pendingURLs.count)
+            for url in pendingURLs {
+                let normalized = url.standardizedFileURL
+                if seen.insert(normalized).inserted {
+                    uniqueURLs.append(normalized)
+                }
+            }
+            handleWatchedChanges(uniqueURLs, in: workspaceID, includeWorktrees: hasGitMetadataChange)
+        } else if hasGitMetadataChange {
+            refreshGitState(for: workspaceID, includeWorktrees: true)
+            if let workspace = appState.workspaces.first(where: { $0.id == workspaceID }) {
+                refreshOpenDiffTabs(in: workspace)
             }
         }
-        handleWatchedChanges(uniqueURLs, in: workspaceID)
     }
 
-    private func handleWatchedChanges(_ urls: [URL], in workspaceID: UUID) {
+    private func handleWatchedChanges(_ urls: [URL], in workspaceID: UUID, includeWorktrees: Bool) {
         var reloadTargets: [(tabID: UUID, url: URL)] = []
         appState.updateWorkspace(id: workspaceID) { context in
             for url in urls {
@@ -5540,8 +5590,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 refreshOpenDiffTabs(in: workspace)
             }
             syncUI()
+        } else if includeWorktrees,
+                  let workspace = appState.workspaces.first(where: { $0.id == workspaceID }) {
+            refreshOpenDiffTabs(in: workspace)
         }
-        refreshGitState(for: workspaceID)
+        refreshGitState(for: workspaceID, includeWorktrees: includeWorktrees)
     }
 
     private func setupLayout() {
@@ -6652,7 +6705,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             onSuccess: { [weak self] in
                 guard let self else { return }
                 self.syncUI()
-                self.refreshGitState(for: wsID)
+                self.refreshGitState(for: wsID, includeWorktrees: false)
                 if let workspace = self.appState.workspaces.first(where: { $0.id == wsID }) {
                     self.refreshOpenDiffTabs(in: workspace)
                 }
@@ -7360,16 +7413,19 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         refreshGitState(for: wsID)
     }
 
-    private func refreshGitState(for workspaceID: UUID) {
+    private func refreshGitState(for workspaceID: UUID, includeWorktrees: Bool = true) {
         guard let workspace = appState.workspaces.first(where: { $0.id == workspaceID }) else { return }
-        let generation = (gitRefreshGenerations[workspaceID] ?? 0) &+ 1
-        gitRefreshGenerations[workspaceID] = generation
 
         let rootURL = workspace.rootURL
         let parentWorkspaceID = workspace.parentWorkspaceID
-        let shouldDiscoverWorktrees = (parentWorkspaceID == nil)
+        let shouldDiscoverWorktrees = includeWorktrees && (parentWorkspaceID == nil)
         if !FileWatcher.shouldWatchRoot(rootURL),
            !FileManager.default.fileExists(atPath: rootURL.appendingPathComponent(".git").path) {
+            gitRefreshTasks.removeValue(forKey: workspaceID)?.cancel()
+            pendingGitRefreshWorkspaces.remove(workspaceID)
+            pendingGitRefreshIncludeWorktrees.remove(workspaceID)
+            turnDiffBaselineTasks.removeValue(forKey: workspaceID)?.cancel()
+            turnDiffCaptureTasks.removeValue(forKey: workspaceID)?.cancel()
             gitStatuses.removeValue(forKey: workspaceID)
             gitBranches.removeValue(forKey: workspaceID)
             gitRemoteBranches.removeValue(forKey: workspaceID)
@@ -7384,110 +7440,127 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             gitCommitFilesGenerations.removeValue(forKey: workspaceID)
             return
         }
+
+        if gitRefreshTasks[workspaceID] != nil {
+            pendingGitRefreshWorkspaces.insert(workspaceID)
+            if includeWorktrees {
+                pendingGitRefreshIncludeWorktrees.insert(workspaceID)
+            }
+            return
+        }
+
+        let generation = (gitRefreshGenerations[workspaceID] ?? 0) &+ 1
+        gitRefreshGenerations[workspaceID] = generation
         let service = gitService
 
-        Task { [weak self] in
-            let worktreesTask = Task.detached(priority: .utility) { () -> [WorkspaceWorktreeSummary] in
-                guard shouldDiscoverWorktrees else { return [] }
-                return (try? await service.discoverWorktreeSummaries(in: rootURL, maxConcurrency: 4)) ?? []
+        gitRefreshTasks[workspaceID] = Task { [weak self] in
+            defer {
+                if let self, self.gitRefreshGenerations[workspaceID] == generation {
+                    self.gitRefreshTasks.removeValue(forKey: workspaceID)
+                    if self.pendingGitRefreshWorkspaces.remove(workspaceID) != nil {
+                        let rerunWorktrees = self.pendingGitRefreshIncludeWorktrees.remove(workspaceID) != nil
+                        self.refreshGitState(for: workspaceID, includeWorktrees: rerunWorktrees)
+                    }
+                }
             }
+
             do {
                 async let statusTask = service.status(in: rootURL)
                 async let branchesTask = service.branches(in: rootURL)
                 async let remoteBranchesTask: [String] = (try? await service.remoteBranches(in: rootURL)) ?? []
                 async let recentBranchesTask: [String] = (try? await service.recentBranches(in: rootURL)) ?? []
                 async let stashesTask: [GitStashEntry] = (try? await service.stashList(in: rootURL)) ?? []
-                let (status, branches, remoteBranches, recentBranches, stashes) = try await (
+                async let worktreesTask: [WorkspaceWorktreeSummary]? = shouldDiscoverWorktrees
+                    ? ((try? await service.discoverWorktreeSummaries(in: rootURL, maxConcurrency: 4)) ?? [])
+                    : nil
+                let (status, branches, remoteBranches, recentBranches, stashes, worktrees) = try await (
                     statusTask,
                     branchesTask,
                     remoteBranchesTask,
                     recentBranchesTask,
-                    stashesTask
+                    stashesTask,
+                    worktreesTask
                 )
-                let worktrees = await worktreesTask.value
-                await MainActor.run {
-                    guard let self,
-                          self.gitRefreshGenerations[workspaceID] == generation
-                    else { return }
-                    self.gitStatuses[workspaceID] = status
-                    self.gitBranches[workspaceID] = branches
-                    self.gitRemoteBranches[workspaceID] = remoteBranches
-                    self.gitRecentBranches[workspaceID] = recentBranches
-                    self.gitStashes[workspaceID] = stashes
-                    if shouldDiscoverWorktrees {
-                        self.gitWorktrees[workspaceID] = worktrees
-                    } else {
-                        self.gitWorktrees.removeValue(forKey: workspaceID)
-                    }
-                    if let parentID = parentWorkspaceID,
-                       var summaries = self.gitWorktrees[parentID] {
-                        let resolvedChild = rootURL.standardizedFileURL.resolvingSymlinksInPath().path
-                        if let idx = summaries.firstIndex(where: {
-                            $0.path.standardizedFileURL.resolvingSymlinksInPath().path == resolvedChild
-                        }) {
-                            let existing = summaries[idx]
-                            summaries[idx] = WorkspaceWorktreeSummary(
-                                path: existing.path,
-                                branch: status.branch.isDetached ? nil : status.branch.head,
-                                head: status.branch.oid ?? existing.head,
-                                isDetached: status.branch.isDetached,
-                                isLocked: existing.isLocked,
-                                lockReason: existing.lockReason,
-                                isPrunable: false,
-                                prunableReason: nil,
-                                dirtyCount: status.totalChangesCount,
-                                ahead: status.branch.ahead,
-                                behind: status.branch.behind
-                            )
-                            self.gitWorktrees[parentID] = summaries
-                        }
-                    }
-                    if self.appState.activeWorkspaceID == workspaceID && self.isGitHistoryVisible {
-                        if var historyState = self.gitHistoryStates[workspaceID] {
-                            historyState.commitFilesByHash.removeAll()
-                            historyState.expandedCommitHash = nil
-                            historyState.loadingCommitFilesHash = nil
-                            self.gitHistoryStates[workspaceID] = historyState
-                        }
-                        self.loadGitHistory(for: workspaceID, append: false)
-                    } else if var historyState = self.gitHistoryStates[workspaceID] {
-                        historyState.commits = []
-                        historyState.hasMore = false
-                        historyState.isLoading = false
-                        historyState.expandedCommitHash = nil
-                        historyState.commitFilesByHash.removeAll()
-                        historyState.loadingCommitFilesHash = nil
-                        historyState.errorMessage = nil
-                        self.gitHistoryStates[workspaceID] = historyState
-                        self.gitHistoryGenerations[workspaceID] = (self.gitHistoryGenerations[workspaceID] ?? 0) &+ 1
-                        self.gitCommitFilesGenerations[workspaceID] = (self.gitCommitFilesGenerations[workspaceID] ?? 0) &+ 1
-                        self.syncUI()
-                    } else {
-                        self.syncUI()
-                    }
-                    if let ws = self.appState.workspaces.first(where: { $0.id == workspaceID }) {
-                        self.refreshOpenEditorGutters(in: ws)
+                guard !Task.isCancelled else { return }
+                guard let self,
+                      self.gitRefreshGenerations[workspaceID] == generation
+                else { return }
+                self.gitStatuses[workspaceID] = status
+                self.gitBranches[workspaceID] = branches
+                self.gitRemoteBranches[workspaceID] = remoteBranches
+                self.gitRecentBranches[workspaceID] = recentBranches
+                self.gitStashes[workspaceID] = stashes
+                if parentWorkspaceID != nil {
+                    self.gitWorktrees.removeValue(forKey: workspaceID)
+                } else if let worktrees {
+                    self.gitWorktrees[workspaceID] = worktrees
+                }
+                if let parentID = parentWorkspaceID,
+                   var summaries = self.gitWorktrees[parentID] {
+                    let resolvedChild = rootURL.standardizedFileURL.resolvingSymlinksInPath().path
+                    if let idx = summaries.firstIndex(where: {
+                        $0.path.standardizedFileURL.resolvingSymlinksInPath().path == resolvedChild
+                    }) {
+                        let existing = summaries[idx]
+                        summaries[idx] = WorkspaceWorktreeSummary(
+                            path: existing.path,
+                            branch: status.branch.isDetached ? nil : status.branch.head,
+                            head: status.branch.oid ?? existing.head,
+                            isDetached: status.branch.isDetached,
+                            isLocked: existing.isLocked,
+                            lockReason: existing.lockReason,
+                            isPrunable: false,
+                            prunableReason: nil,
+                            dirtyCount: status.totalChangesCount,
+                            ahead: status.branch.ahead,
+                            behind: status.branch.behind
+                        )
+                        self.gitWorktrees[parentID] = summaries
                     }
                 }
-            } catch {
-                worktreesTask.cancel()
-                await MainActor.run {
-                    guard let self,
-                          self.gitRefreshGenerations[workspaceID] == generation
-                    else { return }
-                    self.gitStatuses.removeValue(forKey: workspaceID)
-                    self.gitBranches.removeValue(forKey: workspaceID)
-                    self.gitRemoteBranches.removeValue(forKey: workspaceID)
-                    self.gitRecentBranches.removeValue(forKey: workspaceID)
-                    self.gitStashes.removeValue(forKey: workspaceID)
-                    self.gitWorktrees.removeValue(forKey: workspaceID)
-                    self.gitHistoryStates.removeValue(forKey: workspaceID)
-                    self.gitHistoryGenerations.removeValue(forKey: workspaceID)
-                    self.gitCommitFilesGenerations.removeValue(forKey: workspaceID)
-                    self.syncUI()
-                    if let ws = self.appState.workspaces.first(where: { $0.id == workspaceID }) {
-                        self.clearOpenEditorGutters(in: ws)
+                if self.appState.activeWorkspaceID == workspaceID && self.isGitHistoryVisible {
+                    if var historyState = self.gitHistoryStates[workspaceID] {
+                        historyState.commitFilesByHash.removeAll()
+                        historyState.expandedCommitHash = nil
+                        historyState.loadingCommitFilesHash = nil
+                        self.gitHistoryStates[workspaceID] = historyState
                     }
+                    self.loadGitHistory(for: workspaceID, append: false)
+                } else if var historyState = self.gitHistoryStates[workspaceID] {
+                    historyState.commits = []
+                    historyState.hasMore = false
+                    historyState.isLoading = false
+                    historyState.expandedCommitHash = nil
+                    historyState.commitFilesByHash.removeAll()
+                    historyState.loadingCommitFilesHash = nil
+                    historyState.errorMessage = nil
+                    self.gitHistoryStates[workspaceID] = historyState
+                    self.gitHistoryGenerations[workspaceID] = (self.gitHistoryGenerations[workspaceID] ?? 0) &+ 1
+                    self.gitCommitFilesGenerations[workspaceID] = (self.gitCommitFilesGenerations[workspaceID] ?? 0) &+ 1
+                    self.syncUI()
+                } else {
+                    self.syncUI()
+                }
+                if let ws = self.appState.workspaces.first(where: { $0.id == workspaceID }) {
+                    self.refreshOpenEditorGutters(in: ws)
+                }
+            } catch {
+                guard !Task.isCancelled, !(error is CancellationError) else { return }
+                guard let self,
+                      self.gitRefreshGenerations[workspaceID] == generation
+                else { return }
+                self.gitStatuses.removeValue(forKey: workspaceID)
+                self.gitBranches.removeValue(forKey: workspaceID)
+                self.gitRemoteBranches.removeValue(forKey: workspaceID)
+                self.gitRecentBranches.removeValue(forKey: workspaceID)
+                self.gitStashes.removeValue(forKey: workspaceID)
+                self.gitWorktrees.removeValue(forKey: workspaceID)
+                self.gitHistoryStates.removeValue(forKey: workspaceID)
+                self.gitHistoryGenerations.removeValue(forKey: workspaceID)
+                self.gitCommitFilesGenerations.removeValue(forKey: workspaceID)
+                self.syncUI()
+                if let ws = self.appState.workspaces.first(where: { $0.id == workspaceID }) {
+                    self.clearOpenEditorGutters(in: ws)
                 }
             }
         }
@@ -7524,7 +7597,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         guard let tab = workspace.mainPaneRoot.tab(withID: tabID),
               case .file = tab.kind,
               let fileURL = tab.fileURL,
-              let relPath = relativePath(for: fileURL, rootURL: workspace.rootURL)
+              let relPath = PathUtilities.relativePath(for: fileURL, rootURL: workspace.rootURL)
         else {
             mainAreaController.setGitGutterMarkers([:], for: tabID)
             return
@@ -7756,7 +7829,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         switch tab.kind {
         case .diff(let staged):
             guard let fileURL = tab.fileURL,
-                  let relPath = relativePath(for: fileURL, rootURL: rootURL)
+                  let relPath = PathUtilities.relativePath(for: fileURL, rootURL: rootURL)
             else { return }
 
             let generation = (diffLoadGenerations[tabID] ?? 0) &+ 1
@@ -7776,8 +7849,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                             return (parsed, oppositeStaged, false)
                         }
 
-                        if let status = try? await service.status(in: rootURL),
-                           status.entries.contains(where: { $0.path == relPath && $0.isUntracked }) {
+                        if (try? await service.isUntracked(in: rootURL, path: relPath)) == true {
                             let untrackedRaw = try await service.untrackedDiff(in: rootURL, path: relPath)
                             if let parsed = GitDiffParser.parseSingle(untrackedRaw) {
                                 return (parsed, false, true)
@@ -7899,14 +7971,6 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         }
     }
 
-    private func relativePath(for fileURL: URL, rootURL: URL) -> String? {
-        let rootPath = rootURL.resolvingSymlinksInPath().path
-        let filePath = fileURL.resolvingSymlinksInPath().path
-        let prefix = rootPath.hasSuffix("/") ? rootPath : rootPath + "/"
-        guard filePath.hasPrefix(prefix) else { return nil }
-        return String(filePath.dropFirst(prefix.count))
-    }
-
     private func recordUserFileMutations(_ urls: [URL]) {
         appState.updateActiveWorkspace { context in
             for url in urls {
@@ -7926,7 +7990,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             mainAreaController.refreshProjectTrees(in: workspace)
             refreshOpenDiffTabs(in: workspace)
         }
-        refreshGitState(for: wsID)
+        refreshGitState(for: wsID, includeWorktrees: false)
     }
 
     private func handleFileTreeDeletedItems(at urls: [URL]) {
@@ -7946,7 +8010,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             mainAreaController.refreshProjectTrees(in: workspace)
             refreshOpenDiffTabs(in: workspace)
         }
-        refreshGitState(for: wsID)
+        refreshGitState(for: wsID, includeWorktrees: false)
     }
 
     private func addTerminalSession(workingDirectory: URL? = nil) {
@@ -7956,7 +8020,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         guard let workspace = appState.activeWorkspace else { return }
         let terminalCount = workspace.mainPaneRoot.allTabGroups
             .flatMap(\.tabs)
-            .filter { if case .terminal = $0.kind { return true }; return false }
+            .filter {
+                if case .terminal = $0.kind { return true }
+                return false
+            }
             .count
         let session = TerminalSession(
             title: "zsh \(terminalCount + 1)",
@@ -8070,7 +8137,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             if appState.workspaces[wsIndex].id == appState.activeWorkspaceID {
                 mainAreaController.requestTerminalFocus(tabID: tabID, leafID: nextFocusLeafID)
             }
-        case .closedTab(_, _):
+        case .closedTab:
             diffCache.removeValue(forKey: tabID)
             syncUI()
             if appState.workspaces[wsIndex].id == appState.activeWorkspaceID,
@@ -8346,8 +8413,6 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         switch notification.action {
         case .focusTerminal(let workspaceID, let tabID):
             focusTerminalWork(workspaceID: workspaceID, tabID: tabID)
-        case .openFile(let url):
-            openFileInMainWindow(url)
         case .openGitConsole:
             onOpenGitConsole?()
         case .none:

@@ -10,11 +10,6 @@ public enum AppNotificationKind: Sendable, Equatable {
         .common(duration: defaultDuration)
     }
 
-    public var isCommon: Bool {
-        if case .common = self { return true }
-        return false
-    }
-
     public var isImportant: Bool {
         if case .important = self { return true }
         return false
@@ -43,7 +38,6 @@ public enum AppNotificationSource: String, Sendable, Equatable, CaseIterable {
 
 public enum AppNotificationAction: Sendable, Equatable {
     case focusTerminal(workspaceID: UUID, tabID: UUID)
-    case openFile(URL)
     case openGitConsole
     case none
 }

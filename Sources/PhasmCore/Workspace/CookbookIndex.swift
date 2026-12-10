@@ -272,7 +272,7 @@ public struct CookbookIndex: Sendable, Equatable {
 
         for line in lines {
             if let fence = inFence {
-                if isFenceClose(line, char: fence.char, minLength: fence.length) {
+                if MarkdownBlockSyntax.isFenceClose(line, char: fence.char, minLength: fence.length) {
                     inFence = nil
                 } else {
                     currentBodyLines.append(line)
@@ -280,12 +280,12 @@ public struct CookbookIndex: Sendable, Equatable {
                 continue
             }
 
-            if let fence = parseFenceOpen(line) {
-                inFence = fence
+            if let fence = MarkdownBlockSyntax.parseFenceOpen(line) {
+                inFence = (fence.char, fence.length)
                 continue
             }
 
-            if let heading = parseATXHeading(line) {
+            if let heading = MarkdownBlockSyntax.parseATXHeading(line) {
                 let slug = MarkdownRenderer.allocateHeadingSlug(for: heading.text, usedCounts: &usedHeadingSlugs)
                 let cleanHeading = MarkdownRenderer.plainText(from: heading.text)
 
@@ -416,7 +416,7 @@ public struct CookbookIndex: Sendable, Equatable {
 
         for rawLine in lines {
             let trimmed = rawLine.trimmingCharacters(in: .whitespaces)
-            if trimmed.isEmpty || isTableDelimiterLine(trimmed) || isHorizontalRule(trimmed) {
+            if trimmed.isEmpty || MarkdownBlockSyntax.isTableDelimiterLine(trimmed) || MarkdownBlockSyntax.isHorizontalRule(trimmed) {
                 continue
             }
             let cleaned = stripLineMarkers(trimmed)
@@ -433,8 +433,8 @@ public struct CookbookIndex: Sendable, Equatable {
         for rawLine in lines {
             let trimmed = rawLine.trimmingCharacters(in: .whitespaces)
             if trimmed.isEmpty
-                || isTableDelimiterLine(trimmed)
-                || isHorizontalRule(trimmed)
+                || MarkdownBlockSyntax.isTableDelimiterLine(trimmed)
+                || MarkdownBlockSyntax.isHorizontalRule(trimmed)
                 || trimmed.hasPrefix("|")
             {
                 continue
@@ -481,58 +481,6 @@ public struct CookbookIndex: Sendable, Equatable {
             })
             .map(String.init)
             .filter { !$0.isEmpty }
-    }
-
-    private static func parseFenceOpen(_ line: String) -> (char: Character, length: Int)? {
-        let trimmed = line.drop(while: { $0 == " " })
-        guard let first = trimmed.first, first == "`" || first == "~" else { return nil }
-        let fenceCount = trimmed.prefix(while: { $0 == first }).count
-        guard fenceCount >= 3 else { return nil }
-        let rest = String(trimmed.dropFirst(fenceCount))
-        if first == "`" && rest.contains("`") { return nil }
-        return (first, fenceCount)
-    }
-
-    private static func isFenceClose(_ line: String, char: Character, minLength: Int) -> Bool {
-        let trimmed = line.trimmingCharacters(in: .whitespaces)
-        guard trimmed.count >= minLength else { return false }
-        return trimmed.allSatisfy { $0 == char }
-    }
-
-    private static func parseATXHeading(_ line: String) -> (level: Int, text: String)? {
-        let trimmed = line.drop(while: { $0 == " " })
-        var level = 0
-        var idx = trimmed.startIndex
-        while idx < trimmed.endIndex && trimmed[idx] == "#" && level < 6 {
-            level += 1
-            idx = trimmed.index(after: idx)
-        }
-        guard level >= 1 else { return nil }
-        if idx < trimmed.endIndex && trimmed[idx] != " " && trimmed[idx] != "\t" {
-            return nil
-        }
-        var content = String(trimmed[idx...]).trimmingCharacters(in: .whitespaces)
-        while content.hasSuffix("#") {
-            let withoutHash = content.dropLast()
-            if withoutHash.isEmpty || withoutHash.last == " " || withoutHash.last == "\t" {
-                content = String(withoutHash).trimmingCharacters(in: .whitespaces)
-            } else {
-                break
-            }
-        }
-        return (level, content)
-    }
-
-    private static func isTableDelimiterLine(_ line: String) -> Bool {
-        guard line.contains("|") && line.contains("-") else { return false }
-        return line.allSatisfy { $0 == "|" || $0 == "-" || $0 == ":" || $0 == " " || $0 == "\t" }
-    }
-
-    private static func isHorizontalRule(_ line: String) -> Bool {
-        let compact = line.filter { $0 != " " && $0 != "\t" }
-        guard compact.count >= 3, let first = compact.first else { return false }
-        guard first == "-" || first == "*" || first == "_" else { return false }
-        return compact.allSatisfy { $0 == first }
     }
 
     private static func humanizedTitle(from fileName: String) -> String {

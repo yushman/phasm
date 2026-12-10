@@ -1,0 +1,47 @@
+included:
+  - Sources
+  - Tests
+
+excluded:
+  - Vendor
+  - .build
+  - .swiftpm
+  - .tmp
+  - dist
+  - _site
+
+disabled_rules:
+  - line_length
+  - file_length
+  - type_body_length
+  - function_body_length
+  - function_parameter_count
+  - cyclomatic_complexity
+  - identifier_name
+  - large_tuple
+  - nesting
+  - trailing_comma
+  - opening_brace
+  - todo
+  - type_name
+  - trailing_whitespace
+  - vertical_whitespace
+  - blanket_disable_command
+  - force_cast
+  - force_try
+
+opt_in_rules:
+  - empty_count
+  - contains_over_first_not_nil
+  - first_where
+  - last_where
+  - sorted_first_last
+  - fatal_error_message
+  - redundant_nil_coalescing
+  - redundant_type_annotation
+  - flatmap_over_map_reduce
+  - toggle_bool
+  - yoda_condition
+
+analyzer_rules:
+  - unused_import

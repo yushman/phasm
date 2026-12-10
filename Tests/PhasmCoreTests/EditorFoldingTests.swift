@@ -209,19 +209,13 @@ struct EditorFoldingTests {
         #expect(state.isFolded(line: 1))
     }
 
-    @Test("EditorFoldState foldRegion(containingLine:), shiftFoldedLines, and reconcile")
+    @Test("EditorFoldState innermostUnfoldedRegion, shiftFoldedLines, and reconcile")
     func foldRegionQueriesAndReconcile() {
         let regions = [
             EditorFoldRegion(startLine: 1, endLine: 10),
             EditorFoldRegion(startLine: 4, endLine: 8),
         ]
         var state = EditorFoldState(regions: regions, foldedStartLines: [4])
-
-        #expect(state.foldRegion(containingLine: 1) == regions[0])
-        #expect(state.foldRegion(containingLine: 4) == regions[1])
-        #expect(state.foldRegion(containingLine: 6) == regions[1])
-        #expect(state.foldRegion(containingLine: 9) == regions[0])
-        #expect(state.foldRegion(containingLine: 11) == nil)
 
         // Innermost unfolded region containing line 6 skips already-folded line 4 and returns line 1
         #expect(state.innermostUnfoldedRegion(containingLine: 6) == regions[0])

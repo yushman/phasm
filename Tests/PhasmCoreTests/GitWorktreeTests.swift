@@ -104,8 +104,6 @@ struct GitWorktreeTests {
         #expect(generated.count == 9)
 
         #expect(GitWorktreeNaming.generatedBranchName(shortID: "abc123") == "wt-abc123")
-        #expect(GitWorktreeNaming.resolvedBranchName(from: "   ", fallbackShortID: "f00bar") == "wt-f00bar")
-        #expect(GitWorktreeNaming.resolvedBranchName(from: "  feat/login  ", fallbackShortID: "f00bar") == "feat/login")
 
         #expect(GitWorktreeNaming.sanitizeDirectoryName("feat/auth/oauth2") == "feat-auth-oauth2")
         #expect(GitWorktreeNaming.sanitizeDirectoryName("  ..--weird name!!--..  ") == "weird-name")

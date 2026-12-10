@@ -64,15 +64,6 @@ public enum ProjectSymbolIndex {
                 return true
             }
         }
-
-        var supportsHashComments: Bool {
-            switch self {
-            case .python, .ruby, .elixir, .php, .cFamily:
-                return true
-            case .swift, .jvmAndCSharp, .tsJs, .go, .rust:
-                return false
-            }
-        }
     }
 
     public static func collectSymbols(
@@ -721,10 +712,8 @@ public enum ProjectSymbolIndex {
     private static func startsWith(_ chars: [Character], at idx: Int, _ needle: String) -> Bool {
         let needleChars = Array(needle)
         guard idx + needleChars.count <= chars.count else { return false }
-        for offset in 0..<needleChars.count {
-            if chars[idx + offset] != needleChars[offset] {
-                return false
-            }
+        for offset in 0..<needleChars.count where chars[idx + offset] != needleChars[offset] {
+            return false
         }
         return true
     }

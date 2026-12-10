@@ -34,7 +34,7 @@ private final class WorktreeCreationPanelController: NSObject, NSWindowDelegate,
     private let baseBranches: [String]
     private let agents: [AgentPreset]
 
-    private let panel: WorktreeModalPanel
+    private let panel: PhasmCancelablePanel
     private let branchField = NSTextField()
     private let pathPreviewLabel = NSTextField(labelWithString: "")
     private let baseBranchPopup = NSPopUpButton(frame: .zero, pullsDown: false)
@@ -56,7 +56,7 @@ private final class WorktreeCreationPanelController: NSObject, NSWindowDelegate,
         )
         self.agents = agents
 
-        self.panel = WorktreeModalPanel(
+        self.panel = PhasmCancelablePanel(
             contentRect: NSRect(x: 0, y: 0, width: 420, height: 274),
             styleMask: [.titled, .fullSizeContentView],
             backing: .buffered,
@@ -391,18 +391,6 @@ private final class WorktreeCreationPanelController: NSObject, NSWindowDelegate,
         }
 
         return result
-    }
-}
-
-@MainActor
-private final class WorktreeModalPanel: NSPanel {
-    var onCancel: (() -> Void)?
-
-    override var canBecomeKey: Bool { true }
-    override var canBecomeMain: Bool { false }
-
-    override func cancelOperation(_ sender: Any?) {
-        onCancel?()
     }
 }
 

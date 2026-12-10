@@ -217,13 +217,6 @@ public enum GitWorktreeNaming {
         return "wt-\(id)"
     }
 
-    public static func resolvedBranchName(from input: String?, fallbackShortID: String? = nil) -> String {
-        if let trimmed = input?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty {
-            return trimmed
-        }
-        return generatedBranchName(shortID: fallbackShortID)
-    }
-
     public static func sanitizeDirectoryName(_ name: String) -> String {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         var sanitized = ""

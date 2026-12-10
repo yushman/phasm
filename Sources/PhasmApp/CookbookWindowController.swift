@@ -69,8 +69,8 @@ final class CookbookWindowController: NSWindowController, NSWindowDelegate, NSTa
     }
 
     private let cookbookWindow: CookbookWindow
-    private let rootView = CookbookRootView()
-    private let sidebarContainer = CookbookSidebarView()
+    private let rootView = PhasmSurfaceView { PhasmColors.mainBackground }
+    private let sidebarContainer = PhasmSurfaceView { PhasmColors.elevatedSurface }
     private let sidebarTitleLabel = NSTextField(labelWithString: "Phasm Cookbook")
     private let sidebarScrollView = NSScrollView()
     private let sidebarTableView = NSTableView()
@@ -461,8 +461,8 @@ final class CookbookWindowController: NSWindowController, NSWindowDelegate, NSTa
     }
 }
 
-private extension URL {
-    func deletingFragment() -> URL {
+extension URL {
+    fileprivate func deletingFragment() -> URL {
         guard var components = URLComponents(url: self, resolvingAgainstBaseURL: true) else {
             return self
         }
@@ -476,52 +476,6 @@ private final class CookbookWindow: NSWindow {
 
     override func cancelOperation(_ sender: Any?) {
         onEscape?()
-    }
-}
-
-@MainActor
-private final class CookbookRootView: NSView, PhasmThemeRefreshable {
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
-        wantsLayer = true
-        refreshTheme()
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        refreshTheme()
-    }
-
-    func refreshTheme() {
-        layer?.backgroundColor = PhasmColors.mainBackground.resolvedCGColor(in: self)
-    }
-}
-
-@MainActor
-private final class CookbookSidebarView: NSView, PhasmThemeRefreshable {
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
-        wantsLayer = true
-        refreshTheme()
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        refreshTheme()
-    }
-
-    func refreshTheme() {
-        layer?.backgroundColor = PhasmColors.elevatedSurface.resolvedCGColor(in: self)
     }
 }
 

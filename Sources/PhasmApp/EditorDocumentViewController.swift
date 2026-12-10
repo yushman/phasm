@@ -163,8 +163,8 @@ final class EditorDocumentViewController: NSViewController {
     private var isSyntaxHighlightingActive = false
     private var lastAppliedNavigation: (line: Int?, column: Int?) = (nil, nil)
     private var gitGutterMarkers: [Int: GitGutterLineKind] = [:]
-    private var lineIndex: EditorLineIndex = EditorLineIndex(text: "")
-    private var foldState: EditorFoldState = EditorFoldState()
+    private var lineIndex = EditorLineIndex(text: "")
+    private var foldState = EditorFoldState()
     nonisolated(unsafe) private var foldingTask: Task<Void, Never>?
     private var foldingGeneration: UInt64 = 0
     private var foldBadgeViews: [Int: EditorFoldBadgeButton] = [:]
@@ -419,7 +419,7 @@ final class EditorDocumentViewController: NSViewController {
 
             if case .file(let line, let column) = tab.kind,
                let line,
-               (lastAppliedNavigation.line != line || lastAppliedNavigation.column != column) {
+               lastAppliedNavigation.line != line || lastAppliedNavigation.column != column {
                 lastAppliedNavigation = (line, column)
                 scrollTo(line: line, column: column ?? 1)
             }
@@ -479,10 +479,6 @@ final class EditorDocumentViewController: NSViewController {
 
     func currentText() -> String {
         textView.text ?? ""
-    }
-
-    func currentCursorPosition() -> (line: Int, column: Int) {
-        cursorPosition
     }
 
     func currentSelectionReference(workspaceRoot: URL?) -> String? {
@@ -2586,8 +2582,8 @@ extension EditorDocumentViewController: @preconcurrency STTextViewDelegate {
 }
 
 private final class EditorFoldContentManagerDelegate: NSObject, NSTextContentManagerDelegate {
-    var lineIndex: EditorLineIndex = EditorLineIndex(text: "")
-    var foldState: EditorFoldState = EditorFoldState()
+    var lineIndex = EditorLineIndex(text: "")
+    var foldState = EditorFoldState()
 
     func textContentManager(
         _ textContentManager: NSTextContentManager,

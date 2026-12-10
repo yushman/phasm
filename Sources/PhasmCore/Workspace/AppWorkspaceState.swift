@@ -25,8 +25,8 @@ public enum MainTabCategory: Int, CaseIterable, Comparable, Sendable, Equatable 
     }
 }
 
-public extension TerminalSession {
-    func isAgentSession(showAgentStatus: Bool) -> Bool {
+extension TerminalSession {
+    public func isAgentSession(showAgentStatus: Bool) -> Bool {
         initialCommand != nil
             || agentState.shouldShowStatusChrome(agentControlEnabled: showAgentStatus)
             || externalSessionID != nil
@@ -1137,10 +1137,8 @@ public struct WorkspaceContext: Identifiable, Sendable {
     public mutating func closeTabs(ids tabIDs: [UUID], inGroup groupID: UUID? = nil) -> [UUID] {
         let targetGroupID = resolvedGroupID(groupID)
         var closed: [UUID] = []
-        for tabID in tabIDs {
-            if closeTab(id: tabID, inGroup: targetGroupID) {
-                closed.append(tabID)
-            }
+        for tabID in tabIDs where closeTab(id: tabID, inGroup: targetGroupID) {
+            closed.append(tabID)
         }
         return closed
     }
@@ -1523,10 +1521,8 @@ public struct WorkspaceContext: Identifiable, Sendable {
         }
 
         var closedTabIDs: [UUID] = []
-        for entry in tabsToClose {
-            if closeTab(id: entry.tabID, inGroup: entry.groupID) {
-                closedTabIDs.append(entry.tabID)
-            }
+        for entry in tabsToClose where closeTab(id: entry.tabID, inGroup: entry.groupID) {
+            closedTabIDs.append(entry.tabID)
         }
 
         var remainingRecentURLs: [URL] = []
@@ -1887,14 +1883,13 @@ public struct AppWorkspaceState: Sendable {
             return
         }
         activeWorkspaceID = workspaceID
-        for group in workspaces[wsIndex].mainPaneRoot.allTabGroups {
-            if group.tabs.contains(where: { $0.id == tabID }) {
-                workspaces[wsIndex].mainPaneRoot.selectTab(id: tabID, in: group.id)
-                workspaces[wsIndex].activeGroupID = group.id
-                workspaces[wsIndex].recordFocusedTerminal(tabID: tabID)
-                clearDoneAgentStatus(tabID: tabID)
-                return
-            }
+        for group in workspaces[wsIndex].mainPaneRoot.allTabGroups
+        where group.tabs.contains(where: { $0.id == tabID }) {
+            workspaces[wsIndex].mainPaneRoot.selectTab(id: tabID, in: group.id)
+            workspaces[wsIndex].activeGroupID = group.id
+            workspaces[wsIndex].recordFocusedTerminal(tabID: tabID)
+            clearDoneAgentStatus(tabID: tabID)
+            return
         }
     }
 
@@ -1989,19 +1984,17 @@ public struct AppWorkspaceState: Sendable {
     @discardableResult
     public mutating func clearDoneAgentStatus(tabID: UUID) -> Bool {
         var didChange = false
-        for wsIndex in workspaces.indices {
-            if workspaces[wsIndex].mainPaneRoot.tab(withID: tabID) != nil {
-                _ = workspaces[wsIndex].updateTerminalSession(tabID: tabID) { session in
-                    if session.agentState.status == .done || session.agentState.status == .needsInput {
-                        session.agentState.status = .idle
-                        session.agentState.attentionReason = nil
-                        session.agentState.blockKind = nil
-                        session.agentState.progress = nil
-                        didChange = true
-                    }
+        for wsIndex in workspaces.indices where workspaces[wsIndex].mainPaneRoot.tab(withID: tabID) != nil {
+            _ = workspaces[wsIndex].updateTerminalSession(tabID: tabID) { session in
+                if session.agentState.status == .done || session.agentState.status == .needsInput {
+                    session.agentState.status = .idle
+                    session.agentState.attentionReason = nil
+                    session.agentState.blockKind = nil
+                    session.agentState.progress = nil
+                    didChange = true
                 }
-                break
             }
+            break
         }
         return didChange
     }
@@ -2062,7 +2055,7 @@ public struct AppWorkspaceState: Sendable {
 
         for (wsIndex, workspace) in workspaces.enumerated() {
             let rootPath = workspace.resolvedRootPath
-            let workspaceMatches = Self.isSameOrSubpath(normalizedCWD, of: rootPath)
+            let workspaceMatches = PathUtilities.isSameOrSubpath(normalizedCWD, of: rootPath)
             let isActiveWorkspace = workspace.id == activeWorkspaceID
             let activeTabID = workspace.activeTab?.id
 
@@ -2077,7 +2070,7 @@ public struct AppWorkspaceState: Sendable {
                         sessionPath = session.workingDirectory.standardizedFileURL.resolvingSymlinksInPath().path
                     }
                     let exactCWD = normalizedCWD == sessionPath
-                    let cwdMatches = exactCWD || Self.isSameOrSubpath(normalizedCWD, of: sessionPath)
+                    let cwdMatches = exactCWD || PathUtilities.isSameOrSubpath(normalizedCWD, of: sessionPath)
                     guard cwdMatches || workspaceMatches else { continue }
 
                     let matchesHint: Bool
@@ -2150,14 +2143,6 @@ public struct AppWorkspaceState: Sendable {
             updatedStatus = mutableSession.agentState.status
         }
         return (selected.workspaceID, selected.tabID, selected.previousStatus, updatedStatus)
-    }
-
-    private static func isSameOrSubpath(_ path: String, of base: String) -> Bool {
-        if path == base {
-            return true
-        }
-        let prefix = base.hasSuffix("/") ? base : base + "/"
-        return path.hasPrefix(prefix)
     }
 
     public func workspaceID(forSessionID sessionID: UUID) -> UUID? {
