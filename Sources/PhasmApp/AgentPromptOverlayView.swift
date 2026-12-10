@@ -10,8 +10,17 @@ final class AgentPromptPanelController: NSWindowController, PhasmThemeRefreshabl
     var onPreferredSizeChanged: (() -> Void)?
 
     private static let gapAboveFAB: CGFloat = 10
+    private static let customPlacementDefaultsKey = "phasm.ui.promptPanelCustomPlacement"
+    private static let relativeXKey = "relativeX"
+    private static let relativeYKey = "relativeY"
+    private static let customWidthKey = "customWidth"
+    private static let customHeightKey = "customHeight"
 
     private weak var attachedParentWindow: NSWindow?
+    private weak var anchorView: NSView?
+    private var lastSizing: PromptOverlaySizing?
+    private var lastAppliedRelativeOrigin: NSPoint?
+    private var lastAppliedSize: NSSize?
     private var isRepositioning = false
 
     init() {
@@ -22,7 +31,7 @@ final class AgentPromptPanelController: NSWindowController, PhasmThemeRefreshabl
                 width: PromptOverlaySizing.preferredMaxWidth,
                 height: PromptOverlaySizing.preferredMinHeight
             ),
-            styleMask: [.titled, .fullSizeContentView],
+            styleMask: [.titled, .resizable, .fullSizeContentView],
             backing: .buffered,
             defer: false
         )
@@ -34,6 +43,14 @@ final class AgentPromptPanelController: NSWindowController, PhasmThemeRefreshabl
         panel.hasShadow = true
         panel.isOpaque = false
         panel.backgroundColor = .clear
+        panel.minSize = NSSize(
+            width: CGFloat(PromptPanelCustomPlacement.minSize.width),
+            height: CGFloat(PromptPanelCustomPlacement.minSize.height)
+        )
+        panel.maxSize = NSSize(
+            width: CGFloat(PromptPanelCustomPlacement.maxSize.width),
+            height: CGFloat(PromptPanelCustomPlacement.maxSize.height)
+        )
         panel.standardWindowButton(.closeButton)?.isHidden = true
         panel.standardWindowButton(.miniaturizeButton)?.isHidden = true
         panel.standardWindowButton(.zoomButton)?.isHidden = true
@@ -46,9 +63,26 @@ final class AgentPromptPanelController: NSWindowController, PhasmThemeRefreshabl
             self?.overlayView.handleEscape()
         }
         overlayView.onPreferredHeightChanged = { [weak self] in
-            guard let self, !self.isRepositioning else { return }
+            guard let self, !self.isRepositioning, !Self.loadCustomPlacement().hasCustomSize else { return }
             self.onPreferredSizeChanged?()
         }
+        overlayView.onResetPlacement = { [weak self] in
+            self?.resetCustomPlacement()
+        }
+
+        let center = NotificationCenter.default
+        center.addObserver(
+            self,
+            selector: #selector(handlePanelDidMove(_:)),
+            name: NSWindow.didMoveNotification,
+            object: panel
+        )
+        center.addObserver(
+            self,
+            selector: #selector(handlePanelDidResize(_:)),
+            name: NSWindow.didResizeNotification,
+            object: panel
+        )
 
         let container = PhasmHudPanelContainerView()
         container.addSubview(overlayView)
@@ -59,6 +93,10 @@ final class AgentPromptPanelController: NSWindowController, PhasmThemeRefreshabl
             overlayView.bottomAnchor.constraint(equalTo: container.bottomAnchor),
         ])
         panel.contentView = container
+    }
+
+    deinit {
+        NotificationCenter.default.removeObserver(self)
     }
 
     @available(*, unavailable)
@@ -88,12 +126,15 @@ final class AgentPromptPanelController: NSWindowController, PhasmThemeRefreshabl
         isRepositioning = true
         defer { isRepositioning = false }
 
+        self.anchorView = anchorView
+        self.lastSizing = sizing
+
         guard let parentWindow = anchorView.window, let panel = window else {
             overlayView.applySizing(sizing)
             return
         }
 
-        let width = max(1, CGFloat(sizing.cardWidth))
+        let placement = Self.loadCustomPlacement()
         let horizontalMargin = CGFloat(sizing.horizontalMargin)
         let verticalMargin = CGFloat(sizing.verticalMargin)
         let fabBottomOffset = CGFloat(PromptOverlaySizing.defaultMargin)
@@ -102,48 +143,80 @@ final class AgentPromptPanelController: NSWindowController, PhasmThemeRefreshabl
 
         let rectInWindow = anchorView.convert(anchorView.bounds, to: nil)
         let rectInScreen = parentWindow.convertToScreen(rectInWindow)
-
-        let desiredX = rectInScreen.maxX - horizontalMargin - width
-        let desiredY = rectInScreen.minY + fabBottomOffset
-        let anchorAvailableHeight = max(1, rectInScreen.maxY - desiredY - verticalMargin)
-
-        let targetScreen = parentWindow.screen ?? panel.screen ?? NSScreen.main
-        let effectiveOriginY: CGFloat
-        let screenAvailableHeight: CGFloat
-        if let visibleFrame = targetScreen?.visibleFrame {
-            effectiveOriginY = max(desiredY, visibleFrame.minY)
-            screenAvailableHeight = max(1, visibleFrame.maxY - effectiveOriginY)
-        } else {
-            effectiveOriginY = desiredY
-            screenAvailableHeight = CGFloat.greatestFiniteMagnitude
-        }
-
-        let effectiveMaxHeight = max(
-            1,
-            min(
-                CGFloat(sizing.maxHeight),
-                min(anchorAvailableHeight, screenAvailableHeight)
-            )
+        let anchorRect = PromptPanelRect(
+            x: Double(rectInScreen.minX),
+            y: Double(rectInScreen.minY),
+            width: Double(rectInScreen.width),
+            height: Double(rectInScreen.height)
         )
 
-        overlayView.applySizing(sizing, maxHeightOverride: effectiveMaxHeight)
-        let height = min(effectiveMaxHeight, max(1, overlayView.preferredCardHeight))
-
-        let panelSize = NSSize(width: width, height: height)
-        let origin: NSPoint
-        if let visibleFrame = targetScreen?.visibleFrame {
-            let minX = visibleFrame.minX
-            let maxX = max(minX, visibleFrame.maxX - panelSize.width)
-            let clampedY = min(effectiveOriginY, max(visibleFrame.minY, visibleFrame.maxY - panelSize.height))
-            origin = NSPoint(
-                x: min(max(desiredX, minX), maxX),
-                y: clampedY
+        let targetScreen = parentWindow.screen ?? panel.screen ?? NSScreen.main
+        let visibleRect: PromptPanelRect? = targetScreen.map { screen in
+            let frame = screen.visibleFrame
+            return PromptPanelRect(
+                x: Double(frame.minX),
+                y: Double(frame.minY),
+                width: Double(frame.width),
+                height: Double(frame.height)
             )
-        } else {
-            origin = NSPoint(x: desiredX, y: effectiveOriginY)
         }
 
-        let targetFrame = NSRect(origin: origin, size: panelSize)
+        let panelSize: PromptPanelSize
+        if let customSize = placement.resolvedCustomSize(visibleFrame: visibleRect) {
+            panelSize = customSize
+            overlayView.applySizing(
+                sizing,
+                fixedSize: NSSize(width: CGFloat(customSize.width), height: CGFloat(customSize.height))
+            )
+        } else {
+            let width = max(1, CGFloat(sizing.cardWidth))
+            let desiredY = rectInScreen.minY + fabBottomOffset
+            let anchorAvailableHeight = max(1, rectInScreen.maxY - desiredY - verticalMargin)
+            let effectiveOriginY: CGFloat
+            let screenAvailableHeight: CGFloat
+            if let visibleFrame = targetScreen?.visibleFrame {
+                effectiveOriginY = max(desiredY, visibleFrame.minY)
+                screenAvailableHeight = max(1, visibleFrame.maxY - effectiveOriginY)
+            } else {
+                effectiveOriginY = desiredY
+                screenAvailableHeight = CGFloat.greatestFiniteMagnitude
+            }
+
+            let effectiveMaxHeight = max(
+                1,
+                min(
+                    CGFloat(sizing.maxHeight),
+                    min(anchorAvailableHeight, screenAvailableHeight)
+                )
+            )
+
+            overlayView.applySizing(sizing, maxHeightOverride: effectiveMaxHeight, fixedSize: nil)
+            let height = min(effectiveMaxHeight, max(1, overlayView.preferredCardHeight))
+            panelSize = PromptPanelSize(width: Double(width), height: Double(height))
+        }
+
+        let defaultOriginX = Double(rectInScreen.maxX - horizontalMargin) - panelSize.width
+        let defaultOriginY = Double(rectInScreen.minY + fabBottomOffset)
+        let resolved = placement.resolvedFrame(
+            defaultOriginX: defaultOriginX,
+            defaultOriginY: defaultOriginY,
+            panelSize: panelSize,
+            anchorRect: anchorRect,
+            visibleFrame: visibleRect
+        )
+
+        let targetFrame = NSRect(
+            x: CGFloat(resolved.x),
+            y: CGFloat(resolved.y),
+            width: CGFloat(resolved.width),
+            height: CGFloat(resolved.height)
+        )
+        lastAppliedRelativeOrigin = NSPoint(
+            x: targetFrame.minX - rectInScreen.minX,
+            y: targetFrame.minY - rectInScreen.minY
+        )
+        lastAppliedSize = targetFrame.size
+
         if abs(panel.frame.origin.x - targetFrame.origin.x) > 0.5
             || abs(panel.frame.origin.y - targetFrame.origin.y) > 0.5
             || abs(panel.frame.width - targetFrame.width) > 0.5
@@ -163,6 +236,9 @@ final class AgentPromptPanelController: NSWindowController, PhasmThemeRefreshabl
             panel.orderOut(nil)
         }
         attachedParentWindow = nil
+        anchorView = nil
+        lastAppliedRelativeOrigin = nil
+        lastAppliedSize = nil
 
         if restoreParentKey, NSApp.isActive, let parent, parent.isVisible {
             parent.makeKeyAndOrderFront(nil)
@@ -172,6 +248,141 @@ final class AgentPromptPanelController: NSWindowController, PhasmThemeRefreshabl
     func refreshTheme() {
         window?.appearance = NSApp.appearance
         refreshPhasmThemeHierarchy(in: window?.contentView)
+    }
+
+    @objc private func handlePanelDidMove(_ notification: Notification) {
+        guard !isRepositioning,
+              let panel = window,
+              panel.isVisible,
+              let parentWindow = attachedParentWindow,
+              let anchorView,
+              anchorView.window === parentWindow
+        else { return }
+
+        let anchorRectInScreen = parentWindow.convertToScreen(anchorView.convert(anchorView.bounds, to: nil))
+        let relativeOrigin = NSPoint(
+            x: panel.frame.minX - anchorRectInScreen.minX,
+            y: panel.frame.minY - anchorRectInScreen.minY
+        )
+        if let lastAppliedRelativeOrigin,
+           abs(relativeOrigin.x - lastAppliedRelativeOrigin.x) <= 0.5,
+           abs(relativeOrigin.y - lastAppliedRelativeOrigin.y) <= 0.5
+        {
+            return
+        }
+
+        lastAppliedRelativeOrigin = relativeOrigin
+        var placement = Self.loadCustomPlacement()
+        placement.capturePosition(
+            panelFrame: PromptPanelRect(
+                x: Double(panel.frame.minX),
+                y: Double(panel.frame.minY),
+                width: Double(panel.frame.width),
+                height: Double(panel.frame.height)
+            ),
+            anchorRect: PromptPanelRect(
+                x: Double(anchorRectInScreen.minX),
+                y: Double(anchorRectInScreen.minY),
+                width: Double(anchorRectInScreen.width),
+                height: Double(anchorRectInScreen.height)
+            )
+        )
+        Self.saveCustomPlacement(placement)
+    }
+
+    @objc private func handlePanelDidResize(_ notification: Notification) {
+        guard !isRepositioning,
+              let panel = window,
+              panel.isVisible,
+              let parentWindow = attachedParentWindow,
+              let anchorView,
+              anchorView.window === parentWindow
+        else { return }
+
+        let newSize = panel.frame.size
+        if let lastAppliedSize,
+           abs(newSize.width - lastAppliedSize.width) <= 0.5,
+           abs(newSize.height - lastAppliedSize.height) <= 0.5
+        {
+            return
+        }
+
+        lastAppliedSize = newSize
+        var placement = Self.loadCustomPlacement()
+        placement.captureSize(
+            panelSize: PromptPanelSize(width: Double(newSize.width), height: Double(newSize.height))
+        )
+
+        let anchorRectInScreen = parentWindow.convertToScreen(anchorView.convert(anchorView.bounds, to: nil))
+        let relativeOrigin = NSPoint(
+            x: panel.frame.minX - anchorRectInScreen.minX,
+            y: panel.frame.minY - anchorRectInScreen.minY
+        )
+        if let lastAppliedRelativeOrigin,
+           abs(relativeOrigin.x - lastAppliedRelativeOrigin.x) > 0.5
+           || abs(relativeOrigin.y - lastAppliedRelativeOrigin.y) > 0.5
+        {
+            self.lastAppliedRelativeOrigin = relativeOrigin
+            placement.capturePosition(
+                panelFrame: PromptPanelRect(
+                    x: Double(panel.frame.minX),
+                    y: Double(panel.frame.minY),
+                    width: Double(panel.frame.width),
+                    height: Double(panel.frame.height)
+                ),
+                anchorRect: PromptPanelRect(
+                    x: Double(anchorRectInScreen.minX),
+                    y: Double(anchorRectInScreen.minY),
+                    width: Double(anchorRectInScreen.width),
+                    height: Double(anchorRectInScreen.height)
+                )
+            )
+        }
+
+        Self.saveCustomPlacement(placement)
+
+        isRepositioning = true
+        defer { isRepositioning = false }
+        overlayView.applyCustomSize(newSize)
+    }
+
+    private func resetCustomPlacement() {
+        Self.clearCustomPlacement()
+        guard let anchorView, let lastSizing else { return }
+        reposition(relativeTo: anchorView, sizing: lastSizing)
+    }
+
+    private static func loadCustomPlacement() -> PromptPanelCustomPlacement {
+        guard let raw = UserDefaults.standard.dictionary(forKey: customPlacementDefaultsKey) else {
+            return PromptPanelCustomPlacement()
+        }
+        return PromptPanelCustomPlacement(
+            relativeX: raw[relativeXKey] as? Double,
+            relativeY: raw[relativeYKey] as? Double,
+            customWidth: raw[customWidthKey] as? Double,
+            customHeight: raw[customHeightKey] as? Double
+        )
+    }
+
+    private static func saveCustomPlacement(_ placement: PromptPanelCustomPlacement) {
+        if placement.isEmpty {
+            clearCustomPlacement()
+            return
+        }
+        var dict: [String: Double] = [:]
+        if let relativeX = placement.relativeX, let relativeY = placement.relativeY {
+            dict[relativeXKey] = relativeX
+            dict[relativeYKey] = relativeY
+        }
+        if let customWidth = placement.customWidth, let customHeight = placement.customHeight {
+            dict[customWidthKey] = customWidth
+            dict[customHeightKey] = customHeight
+        }
+        UserDefaults.standard.set(dict, forKey: customPlacementDefaultsKey)
+    }
+
+    private static func clearCustomPlacement() {
+        UserDefaults.standard.removeObject(forKey: customPlacementDefaultsKey)
     }
 }
 
@@ -202,6 +413,28 @@ private final class AgentPromptPanel: NSPanel {
 }
 
 @MainActor
+private final class PromptPanelHeaderView: NSView {
+    var onDoubleClick: (() -> Void)?
+
+    override var mouseDownCanMoveWindow: Bool { false }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard !isHidden, frame.contains(point) else { return nil }
+        return self
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        if event.clickCount >= 2 {
+            onDoubleClick?()
+            return
+        }
+        window?.performDrag(with: event)
+    }
+}
+
+@MainActor
 final class AgentPromptOverlayView: NSView, PhasmThemeRefreshable, NSTextViewDelegate, NSTableViewDataSource, NSTableViewDelegate {
     var onDismiss: (() -> Void)?
     var onDraftChanged: ((String) -> Void)?
@@ -209,6 +442,7 @@ final class AgentPromptOverlayView: NSView, PhasmThemeRefreshable, NSTextViewDel
     var onSubmit: ((String) -> Void)?
     var onPasteWithoutSending: ((String) -> Void)?
     var onPreferredHeightChanged: (() -> Void)?
+    var onResetPlacement: (() -> Void)?
 
     var repositoryRoot: URL? {
         didSet {
@@ -248,7 +482,7 @@ final class AgentPromptOverlayView: NSView, PhasmThemeRefreshable, NSTextViewDel
 
     private let bodyStack = NSStackView()
 
-    private let headerView = NSView()
+    private let headerView = PromptPanelHeaderView()
     private let agentIconView = NSImageView()
     private let titleLabel = NSTextField(labelWithString: "Prompt")
     private let subtitleLabel = NSTextField(labelWithString: "")
@@ -310,6 +544,7 @@ final class AgentPromptOverlayView: NSView, PhasmThemeRefreshable, NSTextViewDel
     private var attachments: [PromptImageAttachment] = []
     private var currentSizing = PromptOverlaySizing(containerWidth: 1040, containerHeight: 720)
     private var maxHeightOverride: CGFloat?
+    private var fixedCardSize: NSSize?
     private var isCompactLayout = false
     private var isUpdatingTextProgrammatically = false
     private var computedPreferredHeight = CGFloat(PromptOverlaySizing.preferredMinHeight)
@@ -415,20 +650,36 @@ final class AgentPromptOverlayView: NSView, PhasmThemeRefreshable, NSTextViewDel
         textView.scrollRangeToVisible(NSRange(location: end, length: 0))
     }
 
-    func applySizing(_ sizing: PromptOverlaySizing, maxHeightOverride: CGFloat? = nil) {
+    func applySizing(
+        _ sizing: PromptOverlaySizing,
+        maxHeightOverride: CGFloat? = nil,
+        fixedSize: NSSize? = nil
+    ) {
         currentSizing = sizing
         self.maxHeightOverride = maxHeightOverride
-        if isCompactLayout != sizing.isCompact {
-            isCompactLayout = sizing.isCompact
-            if let currentContext {
-                applyContext(currentContext)
-            }
-            placeholderLabel.stringValue = isCompactLayout
-                ? "Write a prompt…"
-                : "Write a prompt… (@ to mention files)"
-            shortcutHintLabel.isHidden = isCompactLayout
-        }
+        self.fixedCardSize = fixedSize
+        let effectiveWidth = fixedSize?.width ?? CGFloat(sizing.cardWidth)
+        syncCompactLayout(forCardWidth: effectiveWidth)
         updateScrollableHeights()
+    }
+
+    func applyCustomSize(_ size: NSSize) {
+        fixedCardSize = size
+        syncCompactLayout(forCardWidth: size.width)
+        updateScrollableHeights()
+    }
+
+    private func syncCompactLayout(forCardWidth cardWidth: CGFloat) {
+        let shouldBeCompact = cardWidth < CGFloat(PromptOverlaySizing.compactWidthThreshold)
+        guard isCompactLayout != shouldBeCompact else { return }
+        isCompactLayout = shouldBeCompact
+        if let currentContext {
+            applyContext(currentContext)
+        }
+        placeholderLabel.stringValue = isCompactLayout
+            ? "Write a prompt…"
+            : "Write a prompt… (@ to mention files)"
+        shortcutHintLabel.isHidden = isCompactLayout
     }
 
     func textDidChange(_ notification: Notification) {
@@ -478,6 +729,9 @@ final class AgentPromptOverlayView: NSView, PhasmThemeRefreshable, NSTextViewDel
 
     private func setupHeader() {
         headerView.translatesAutoresizingMaskIntoConstraints = false
+        headerView.onDoubleClick = { [weak self] in
+            self?.onResetPlacement?()
+        }
 
         agentIconView.translatesAutoresizingMaskIntoConstraints = false
         agentIconView.imageScaling = .scaleProportionallyDown
@@ -587,7 +841,7 @@ final class AgentPromptOverlayView: NSView, PhasmThemeRefreshable, NSTextViewDel
         upperContainer.addSubview(mentionEmptyLabel)
 
         upperHeightConstraint = upperContainer.heightAnchor.constraint(equalToConstant: 0)
-        upperHeightConstraint.priority = .defaultHigh
+        upperHeightConstraint.priority = NSLayoutConstraint.Priority(485)
 
         NSLayoutConstraint.activate([
             upperHeightConstraint,
@@ -751,7 +1005,7 @@ final class AgentPromptOverlayView: NSView, PhasmThemeRefreshable, NSTextViewDel
         )
 
         editorHeightConstraint = editorScrollView.heightAnchor.constraint(equalToConstant: Self.minEditorHeight)
-        editorHeightConstraint.priority = NSLayoutConstraint.Priority(998)
+        editorHeightConstraint.priority = NSLayoutConstraint.Priority(480)
 
         let footerHeightConstraint = footerRow.heightAnchor.constraint(equalToConstant: Self.composerFooterHeight)
         footerHeightConstraint.priority = NSLayoutConstraint.Priority(999)
@@ -940,7 +1194,8 @@ final class AgentPromptOverlayView: NSView, PhasmThemeRefreshable, NSTextViewDel
 
     private func updateScrollableHeights() {
         let sizingMaxHeight = currentSizing.maxHeight > 0 ? CGFloat(currentSizing.maxHeight) : Self.defaultMaxHeight
-        let maxCardHeight = maxHeightOverride.map { min(sizingMaxHeight, $0) } ?? sizingMaxHeight
+        let maxCardHeight = fixedCardSize?.height
+            ?? (maxHeightOverride.map { min(sizingMaxHeight, $0) } ?? sizingMaxHeight)
         let hasHistory = !currentHistory.isEmpty
         let hasUpperSection = isMentionActive || hasHistory
         let attachmentsExtra: CGFloat = attachments.isEmpty ? 0 : (Self.attachmentsRowHeight + Self.attachmentsBottomGap)
@@ -954,7 +1209,8 @@ final class AgentPromptOverlayView: NSView, PhasmThemeRefreshable, NSTextViewDel
             + Self.composerBottomInset
 
         let remainingBudget = max(0, maxCardHeight - fixedChromeHeight)
-        let desiredEditorHeight = measureDesiredEditorHeight()
+        let isFixedHeight = fixedCardSize != nil
+        let desiredEditorHeight = isFixedHeight ? remainingBudget : measureDesiredEditorHeight()
 
         if isMentionActive {
             let editorFloor = min(Self.minEditorHeight, remainingBudget)
@@ -965,12 +1221,19 @@ final class AgentPromptOverlayView: NSView, PhasmThemeRefreshable, NSTextViewDel
                     CGFloat(max(1, mentionEntries.count)) * Self.mentionRowHeight + Self.mentionVerticalPadding * 2
                 )
             )
-            let clampedEditor = min(
-                max(editorFloor, desiredEditorHeight),
-                max(editorFloor, remainingBudget - min(desiredMentionHeight, max(0, remainingBudget - editorFloor)))
-            )
-            let availableForMention = max(0, remainingBudget - clampedEditor)
-            let actualMentionHeight = min(desiredMentionHeight, availableForMention)
+            let actualMentionHeight: CGFloat
+            let clampedEditor: CGFloat
+            if isFixedHeight {
+                actualMentionHeight = min(desiredMentionHeight, max(0, remainingBudget - editorFloor))
+                clampedEditor = max(0, remainingBudget - actualMentionHeight)
+            } else {
+                clampedEditor = min(
+                    max(editorFloor, desiredEditorHeight),
+                    max(editorFloor, remainingBudget - min(desiredMentionHeight, max(0, remainingBudget - editorFloor)))
+                )
+                let availableForMention = max(0, remainingBudget - clampedEditor)
+                actualMentionHeight = min(desiredMentionHeight, availableForMention)
+            }
 
             if abs(upperHeightConstraint.constant - actualMentionHeight) > 0.5 {
                 upperHeightConstraint.constant = actualMentionHeight
@@ -979,8 +1242,13 @@ final class AgentPromptOverlayView: NSView, PhasmThemeRefreshable, NSTextViewDel
                 editorHeightConstraint.constant = clampedEditor
             }
         } else if !hasHistory {
-            let floorHeight = min(Self.minEditorHeight, remainingBudget)
-            let clampedEditor = min(max(floorHeight, desiredEditorHeight), remainingBudget)
+            let clampedEditor: CGFloat
+            if isFixedHeight {
+                clampedEditor = remainingBudget
+            } else {
+                let floorHeight = min(Self.minEditorHeight, remainingBudget)
+                clampedEditor = min(max(floorHeight, desiredEditorHeight), remainingBudget)
+            }
             if abs(upperHeightConstraint.constant) > 0.5 {
                 upperHeightConstraint.constant = 0
             }
@@ -988,7 +1256,8 @@ final class AgentPromptOverlayView: NSView, PhasmThemeRefreshable, NSTextViewDel
                 editorHeightConstraint.constant = clampedEditor
             }
         } else {
-            let cardWidth = currentSizing.cardWidth > 1 ? CGFloat(currentSizing.cardWidth) : bounds.width
+            let cardWidth = fixedCardSize?.width
+                ?? (currentSizing.cardWidth > 1 ? CGFloat(currentSizing.cardWidth) : bounds.width)
             let targetWidth = max(120, cardWidth)
             if abs(historyDocumentView.frame.width - targetWidth) > 0.5 {
                 historyDocumentView.frame.size.width = targetWidth
@@ -1000,18 +1269,25 @@ final class AgentPromptOverlayView: NSView, PhasmThemeRefreshable, NSTextViewDel
             let editorFloor = min(Self.minEditorHeight, floor(remainingBudget * 0.45))
             let maxHistoryAllowed = max(0, remainingBudget - editorFloor)
             let preferredHistoryCap = max(Self.minHistoryHeight, floor(remainingBudget * 0.55))
-            let desiredEditorWithinBudget = min(
-                desiredEditorHeight,
-                max(editorFloor, remainingBudget - min(historyContentHeight, preferredHistoryCap))
-            )
-            let actualHistoryHeight = min(
-                historyContentHeight,
-                max(0, min(maxHistoryAllowed, remainingBudget - desiredEditorWithinBudget))
-            )
-            let actualEditorHeight = min(
-                max(editorFloor, desiredEditorHeight),
-                max(editorFloor, remainingBudget - actualHistoryHeight)
-            )
+            let actualHistoryHeight: CGFloat
+            let actualEditorHeight: CGFloat
+            if isFixedHeight {
+                actualHistoryHeight = min(historyContentHeight, min(maxHistoryAllowed, preferredHistoryCap))
+                actualEditorHeight = max(0, remainingBudget - actualHistoryHeight)
+            } else {
+                let desiredEditorWithinBudget = min(
+                    desiredEditorHeight,
+                    max(editorFloor, remainingBudget - min(historyContentHeight, preferredHistoryCap))
+                )
+                actualHistoryHeight = min(
+                    historyContentHeight,
+                    max(0, min(maxHistoryAllowed, remainingBudget - desiredEditorWithinBudget))
+                )
+                actualEditorHeight = min(
+                    max(editorFloor, desiredEditorHeight),
+                    max(editorFloor, remainingBudget - actualHistoryHeight)
+                )
+            }
 
             if abs(upperHeightConstraint.constant - actualHistoryHeight) > 0.5 {
                 upperHeightConstraint.constant = actualHistoryHeight
@@ -1019,6 +1295,11 @@ final class AgentPromptOverlayView: NSView, PhasmThemeRefreshable, NSTextViewDel
             if abs(editorHeightConstraint.constant - actualEditorHeight) > 0.5 {
                 editorHeightConstraint.constant = actualEditorHeight
             }
+        }
+
+        if let fixedHeight = fixedCardSize?.height {
+            computedPreferredHeight = max(1, ceil(fixedHeight))
+            return
         }
 
         let totalHeight = min(
@@ -1039,7 +1320,8 @@ final class AgentPromptOverlayView: NSView, PhasmThemeRefreshable, NSTextViewDel
             return Self.minEditorHeight
         }
 
-        let targetCardWidth = currentSizing.cardWidth > 1 ? CGFloat(currentSizing.cardWidth) : bounds.width
+        let targetCardWidth = fixedCardSize?.width
+            ?? (currentSizing.cardWidth > 1 ? CGFloat(currentSizing.cardWidth) : bounds.width)
         let fallbackWidth = max(100, targetCardWidth - Self.editorHorizontalInset * 2)
         let viewportWidth = abs(bounds.width - targetCardWidth) <= 0.5 && editorScrollView.contentView.bounds.width > 1
             ? editorScrollView.contentView.bounds.width

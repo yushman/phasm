@@ -246,4 +246,99 @@ struct AgentPromptModelsTests {
         #expect(state.attachments(for: leafA).isEmpty)
         #expect(state.attachments(for: leafB) == [imgB])
     }
+
+    @Test("captures and restores PromptPanelCustomPlacement relative offsets, clamps to visible screen bounds, clamps custom size, and falls back to defaults")
+    func promptPanelCustomPlacementGeometry() {
+        let visibleFrame = PromptPanelRect(x: 0, y: 25, width: 1440, height: 875)
+        let anchorA = PromptPanelRect(x: 100, y: 120, width: 1000, height: 700)
+        let anchorMoved = PromptPanelRect(x: 260, y: 180, width: 1000, height: 700)
+
+        // Default fallback when empty
+        let empty = PromptPanelCustomPlacement()
+        #expect(empty.isEmpty)
+        #expect(!empty.hasCustomPosition)
+        #expect(!empty.hasCustomSize)
+        #expect(empty.resolvedCustomSize(visibleFrame: visibleFrame) == nil)
+
+        let defaultSize = PromptPanelSize(width: 520, height: 240)
+        let defaultFrame = empty.resolvedFrame(
+            defaultOriginX: 564,
+            defaultOriginY: 180,
+            panelSize: defaultSize,
+            anchorRect: anchorA,
+            visibleFrame: visibleFrame
+        )
+        #expect(defaultFrame == PromptPanelRect(x: 564, y: 180, width: 520, height: 240))
+
+        // Capture relative offset and restore after parent anchor moves
+        var placement = PromptPanelCustomPlacement()
+        placement.capturePosition(
+            panelFrame: PromptPanelRect(x: 220, y: 300, width: 420, height: 260),
+            anchorRect: anchorA
+        )
+        #expect(placement.hasCustomPosition)
+        #expect(placement.relativeX == 120)
+        #expect(placement.relativeY == 180)
+
+        let restored = placement.resolvedFrame(
+            defaultOriginX: 724,
+            defaultOriginY: 240,
+            panelSize: PromptPanelSize(width: 420, height: 260),
+            anchorRect: anchorMoved,
+            visibleFrame: visibleFrame
+        )
+        #expect(restored == PromptPanelRect(x: 380, y: 360, width: 420, height: 260))
+
+        // Clamping out-of-bounds custom position to visibleFrame (off top-right and off bottom-left)
+        let farTopRight = PromptPanelCustomPlacement(relativeX: 5000, relativeY: 5000)
+        let clampedTopRight = farTopRight.resolvedFrame(
+            defaultOriginX: 564,
+            defaultOriginY: 180,
+            panelSize: PromptPanelSize(width: 400, height: 300),
+            anchorRect: anchorA,
+            visibleFrame: visibleFrame
+        )
+        #expect(clampedTopRight == PromptPanelRect(x: 1040, y: 600, width: 400, height: 300))
+
+        let farBottomLeft = PromptPanelCustomPlacement(relativeX: -5000, relativeY: -5000)
+        let clampedBottomLeft = farBottomLeft.resolvedFrame(
+            defaultOriginX: 564,
+            defaultOriginY: 180,
+            panelSize: PromptPanelSize(width: 400, height: 300),
+            anchorRect: anchorA,
+            visibleFrame: visibleFrame
+        )
+        #expect(clampedBottomLeft == PromptPanelRect(x: 0, y: 25, width: 400, height: 300))
+
+        // Custom size clamping against minSize, maxSize, and visibleFrame
+        var sizePlacement = PromptPanelCustomPlacement()
+        sizePlacement.captureSize(panelSize: PromptPanelSize(width: 100, height: 50))
+        #expect(sizePlacement.hasCustomSize)
+        #expect(sizePlacement.customWidth == PromptPanelCustomPlacement.minSize.width)
+        #expect(sizePlacement.customHeight == PromptPanelCustomPlacement.minSize.height)
+
+        sizePlacement.captureSize(panelSize: PromptPanelSize(width: 2400, height: 1800))
+        #expect(sizePlacement.customWidth == PromptPanelCustomPlacement.maxSize.width)
+        #expect(sizePlacement.customHeight == PromptPanelCustomPlacement.maxSize.height)
+
+        let clampedToSmallScreen = sizePlacement.resolvedCustomSize(
+            visibleFrame: PromptPanelRect(x: 0, y: 0, width: 640, height: 480)
+        )
+        #expect(clampedToSmallScreen == PromptPanelSize(width: 640, height: 480))
+
+        let clampedToTinyScreen = sizePlacement.resolvedCustomSize(
+            visibleFrame: PromptPanelRect(x: 0, y: 0, width: 200, height: 120)
+        )
+        #expect(clampedToTinyScreen == PromptPanelSize(width: 200, height: 120))
+
+        // Non-finite or non-positive custom values fall back cleanly to defaults
+        let invalid = PromptPanelCustomPlacement(
+            relativeX: .nan,
+            relativeY: .infinity,
+            customWidth: -10,
+            customHeight: 0
+        )
+        #expect(invalid.isEmpty)
+        #expect(invalid.resolvedCustomSize(visibleFrame: visibleFrame) == nil)
+    }
 }

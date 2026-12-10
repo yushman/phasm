@@ -234,3 +234,151 @@ public struct PromptOverlaySizing: Sendable, Equatable {
         self.isCompact = resolvedCardWidth < Self.compactWidthThreshold
     }
 }
+
+public struct PromptPanelRect: Sendable, Equatable {
+    public let x: Double
+    public let y: Double
+    public let width: Double
+    public let height: Double
+
+    public var minX: Double { x }
+    public var minY: Double { y }
+    public var maxX: Double { x + width }
+    public var maxY: Double { y + height }
+
+    public init(x: Double, y: Double, width: Double, height: Double) {
+        self.x = x.isFinite ? x : 0
+        self.y = y.isFinite ? y : 0
+        self.width = width.isFinite ? max(0, width) : 0
+        self.height = height.isFinite ? max(0, height) : 0
+    }
+}
+
+public struct PromptPanelSize: Sendable, Equatable {
+    public let width: Double
+    public let height: Double
+
+    public init(width: Double, height: Double) {
+        self.width = width.isFinite ? max(0, width) : 0
+        self.height = height.isFinite ? max(0, height) : 0
+    }
+}
+
+public struct PromptPanelCustomPlacement: Sendable, Equatable, Codable {
+    public static let minSize = PromptPanelSize(width: 280, height: 160)
+    public static let maxSize = PromptPanelSize(width: 1200, height: 900)
+
+    public var relativeX: Double?
+    public var relativeY: Double?
+    public var customWidth: Double?
+    public var customHeight: Double?
+
+    public init(
+        relativeX: Double? = nil,
+        relativeY: Double? = nil,
+        customWidth: Double? = nil,
+        customHeight: Double? = nil
+    ) {
+        self.relativeX = relativeX.flatMap { $0.isFinite ? $0 : nil }
+        self.relativeY = relativeY.flatMap { $0.isFinite ? $0 : nil }
+        self.customWidth = customWidth.flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
+        self.customHeight = customHeight.flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
+    }
+
+    public var hasCustomPosition: Bool {
+        relativeX != nil && relativeY != nil
+    }
+
+    public var hasCustomSize: Bool {
+        customWidth != nil && customHeight != nil
+    }
+
+    public var isEmpty: Bool {
+        !hasCustomPosition && !hasCustomSize
+    }
+
+    public mutating func capturePosition(panelFrame: PromptPanelRect, anchorRect: PromptPanelRect) {
+        relativeX = panelFrame.minX - anchorRect.minX
+        relativeY = panelFrame.minY - anchorRect.minY
+    }
+
+    public mutating func captureSize(
+        panelSize: PromptPanelSize,
+        minSize: PromptPanelSize = PromptPanelCustomPlacement.minSize,
+        maxSize: PromptPanelSize = PromptPanelCustomPlacement.maxSize
+    ) {
+        let clamped = Self.clampSize(panelSize, minSize: minSize, maxSize: maxSize, visibleFrame: nil)
+        customWidth = clamped.width
+        customHeight = clamped.height
+    }
+
+    public func resolvedCustomSize(
+        minSize: PromptPanelSize = PromptPanelCustomPlacement.minSize,
+        maxSize: PromptPanelSize = PromptPanelCustomPlacement.maxSize,
+        visibleFrame: PromptPanelRect?
+    ) -> PromptPanelSize? {
+        guard let customWidth, let customHeight else { return nil }
+        return Self.clampSize(
+            PromptPanelSize(width: customWidth, height: customHeight),
+            minSize: minSize,
+            maxSize: maxSize,
+            visibleFrame: visibleFrame
+        )
+    }
+
+    public func resolvedFrame(
+        defaultOriginX: Double,
+        defaultOriginY: Double,
+        panelSize: PromptPanelSize,
+        anchorRect: PromptPanelRect,
+        visibleFrame: PromptPanelRect?
+    ) -> PromptPanelRect {
+        let desiredX = (hasCustomPosition ? relativeX.map { anchorRect.minX + $0 } : nil) ?? defaultOriginX
+        let desiredY = (hasCustomPosition ? relativeY.map { anchorRect.minY + $0 } : nil) ?? defaultOriginY
+
+        if let visibleFrame {
+            let clampedWidth = min(panelSize.width, max(1, visibleFrame.width))
+            let clampedHeight = min(panelSize.height, max(1, visibleFrame.height))
+            let minX = visibleFrame.minX
+            let maxX = max(minX, visibleFrame.maxX - clampedWidth)
+            let minY = visibleFrame.minY
+            let maxY = max(minY, visibleFrame.maxY - clampedHeight)
+            return PromptPanelRect(
+                x: min(max(desiredX, minX), maxX),
+                y: min(max(desiredY, minY), maxY),
+                width: clampedWidth,
+                height: clampedHeight
+            )
+        }
+
+        return PromptPanelRect(
+            x: desiredX,
+            y: desiredY,
+            width: panelSize.width,
+            height: panelSize.height
+        )
+    }
+
+    public static func clampSize(
+        _ size: PromptPanelSize,
+        minSize: PromptPanelSize = PromptPanelCustomPlacement.minSize,
+        maxSize: PromptPanelSize = PromptPanelCustomPlacement.maxSize,
+        visibleFrame: PromptPanelRect?
+    ) -> PromptPanelSize {
+        let upperWidth: Double
+        let upperHeight: Double
+        if let visibleFrame {
+            upperWidth = max(1, min(maxSize.width, visibleFrame.width))
+            upperHeight = max(1, min(maxSize.height, visibleFrame.height))
+        } else {
+            upperWidth = max(1, maxSize.width)
+            upperHeight = max(1, maxSize.height)
+        }
+        let lowerWidth = min(max(1, minSize.width), upperWidth)
+        let lowerHeight = min(max(1, minSize.height), upperHeight)
+        return PromptPanelSize(
+            width: min(max(size.width, lowerWidth), upperWidth),
+            height: min(max(size.height, lowerHeight), upperHeight)
+        )
+    }
+}
