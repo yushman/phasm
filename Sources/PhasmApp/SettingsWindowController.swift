@@ -1632,6 +1632,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
             confirmTitle: existing == nil ? "Add" : "Save",
             initialName: existing?.name ?? "",
             initialCommand: existing?.command ?? "",
+            initialConfigPath: existing?.configPath ?? "",
+            initialSessionsPath: existing?.sessionsPath ?? "",
             relativeTo: settingsWindow
         ) else {
             return
@@ -1641,9 +1643,16 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
             var updated = state.agents[editingIndex]
             updated.name = result.name
             updated.command = result.command
+            updated.configPath = result.configPath
+            updated.sessionsPath = result.sessionsPath
             state.agents[editingIndex] = updated
         } else {
-            state.agents.append(AgentPreset(name: result.name, command: result.command))
+            state.agents.append(AgentPreset(
+                name: result.name,
+                command: result.command,
+                configPath: result.configPath,
+                sessionsPath: result.sessionsPath
+            ))
         }
 
         rebuildCLIAgentsList()
@@ -2273,6 +2282,8 @@ private enum SettingsAgentPrompt {
     struct Result {
         let name: String
         let command: String
+        let configPath: String?
+        let sessionsPath: String?
     }
 
     static func run(
@@ -2280,13 +2291,17 @@ private enum SettingsAgentPrompt {
         confirmTitle: String,
         initialName: String,
         initialCommand: String,
+        initialConfigPath: String,
+        initialSessionsPath: String,
         relativeTo parentWindow: NSWindow?
     ) -> Result? {
         let controller = AgentPromptController(
             title: title,
             confirmTitle: confirmTitle,
             initialName: initialName,
-            initialCommand: initialCommand
+            initialCommand: initialCommand,
+            initialConfigPath: initialConfigPath,
+            initialSessionsPath: initialSessionsPath
         )
         return controller.runModal(relativeTo: parentWindow)
     }
@@ -2297,6 +2312,8 @@ private final class AgentPromptController: NSObject, NSWindowDelegate, NSTextFie
     private let panel: PhasmCancelablePanel
     private let nameField = NSTextField()
     private let commandField = NSTextField()
+    private let configPathField = NSTextField()
+    private let sessionsPathField = NSTextField()
     private let confirmButton: PhasmPillButton
     private let cancelButton: PhasmPillButton
 
@@ -2304,10 +2321,12 @@ private final class AgentPromptController: NSObject, NSWindowDelegate, NSTextFie
         title: String,
         confirmTitle: String,
         initialName: String,
-        initialCommand: String
+        initialCommand: String,
+        initialConfigPath: String,
+        initialSessionsPath: String
     ) {
         self.panel = PhasmCancelablePanel(
-            contentRect: NSRect(x: 0, y: 0, width: 390, height: 190),
+            contentRect: NSRect(x: 0, y: 0, width: 420, height: 300),
             styleMask: [.titled, .fullSizeContentView],
             backing: .buffered,
             defer: false
@@ -2350,6 +2369,8 @@ private final class AgentPromptController: NSObject, NSWindowDelegate, NSTextFie
         let titleLabel = PhasmThemedLabel(text: title, size: 13.5, weight: .semibold, role: .primary, wraps: false)
         let nameLabel = PhasmThemedLabel(text: "Name", size: 11.5, weight: .medium, role: .secondary, wraps: false)
         let cmdLabel = PhasmThemedLabel(text: "Command", size: 11.5, weight: .medium, role: .secondary, wraps: false)
+        let configPathLabel = PhasmThemedLabel(text: "Config path (optional)", size: 11.5, weight: .medium, role: .secondary, wraps: false)
+        let sessionsPathLabel = PhasmThemedLabel(text: "Sessions path (optional)", size: 11.5, weight: .medium, role: .secondary, wraps: false)
 
         nameField.placeholderString = "e.g. Claude Code"
         nameField.stringValue = initialName
@@ -2363,6 +2384,16 @@ private final class AgentPromptController: NSObject, NSWindowDelegate, NSTextFie
         commandField.delegate = self
         commandField.translatesAutoresizingMaskIntoConstraints = false
 
+        configPathField.stringValue = initialConfigPath
+        configPathField.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
+        configPathField.delegate = self
+        configPathField.translatesAutoresizingMaskIntoConstraints = false
+
+        sessionsPathField.stringValue = initialSessionsPath
+        sessionsPathField.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
+        sessionsPathField.delegate = self
+        sessionsPathField.translatesAutoresizingMaskIntoConstraints = false
+
         cancelButton.target = self
         cancelButton.action = #selector(cancelTapped)
         confirmButton.target = self
@@ -2373,6 +2404,10 @@ private final class AgentPromptController: NSObject, NSWindowDelegate, NSTextFie
         container.addSubview(nameField)
         container.addSubview(cmdLabel)
         container.addSubview(commandField)
+        container.addSubview(configPathLabel)
+        container.addSubview(configPathField)
+        container.addSubview(sessionsPathLabel)
+        container.addSubview(sessionsPathField)
         container.addSubview(cancelButton)
         container.addSubview(confirmButton)
 
@@ -2395,6 +2430,20 @@ private final class AgentPromptController: NSObject, NSWindowDelegate, NSTextFie
             commandField.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 16),
             commandField.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -16),
 
+            configPathLabel.topAnchor.constraint(equalTo: commandField.bottomAnchor, constant: 10),
+            configPathLabel.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 16),
+
+            configPathField.topAnchor.constraint(equalTo: configPathLabel.bottomAnchor, constant: 4),
+            configPathField.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 16),
+            configPathField.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -16),
+
+            sessionsPathLabel.topAnchor.constraint(equalTo: configPathField.bottomAnchor, constant: 10),
+            sessionsPathLabel.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 16),
+
+            sessionsPathField.topAnchor.constraint(equalTo: sessionsPathLabel.bottomAnchor, constant: 4),
+            sessionsPathField.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 16),
+            sessionsPathField.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -16),
+
             confirmButton.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -16),
             confirmButton.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -14),
 
@@ -2402,6 +2451,7 @@ private final class AgentPromptController: NSObject, NSWindowDelegate, NSTextFie
             cancelButton.centerYAnchor.constraint(equalTo: confirmButton.centerYAnchor),
         ])
 
+        updatePathPlaceholders()
         updateConfirmEnabled()
     }
 
@@ -2421,7 +2471,14 @@ private final class AgentPromptController: NSObject, NSWindowDelegate, NSTextFie
         let name = nameField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         let command = commandField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty, !command.isEmpty else { return nil }
-        return SettingsAgentPrompt.Result(name: name, command: command)
+        let rawConfigPath = configPathField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        let rawSessionsPath = sessionsPathField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        return SettingsAgentPrompt.Result(
+            name: name,
+            command: command,
+            configPath: rawConfigPath.isEmpty ? nil : rawConfigPath,
+            sessionsPath: rawSessionsPath.isEmpty ? nil : rawSessionsPath
+        )
     }
 
     func windowWillClose(_ notification: Notification) {
@@ -2431,6 +2488,7 @@ private final class AgentPromptController: NSObject, NSWindowDelegate, NSTextFie
     }
 
     func controlTextDidChange(_ obj: Notification) {
+        updatePathPlaceholders()
         updateConfirmEnabled()
     }
 
@@ -2448,6 +2506,18 @@ private final class AgentPromptController: NSObject, NSWindowDelegate, NSTextFie
             return true
         }
         return false
+    }
+
+    private func updatePathPlaceholders() {
+        let kind = AgentSessionResume.detectKind(inCommand: commandField.stringValue)
+            ?? AgentSessionResume.detectKind(fromName: nameField.stringValue, allowAliases: true)
+        if let kind {
+            configPathField.placeholderString = AgentSessionDiscovery.defaultConfigPath(for: kind)
+            sessionsPathField.placeholderString = AgentSessionDiscovery.defaultSessionsPath(for: kind)
+        } else {
+            configPathField.placeholderString = "Default agent config directory"
+            sessionsPathField.placeholderString = "Default agent sessions directory"
+        }
     }
 
     private func updateConfirmEnabled() {

@@ -2356,6 +2356,46 @@ struct PhasmCoreTests {
         #expect(SidebarSection(rawValue: "gitHistory") == nil)
         #expect(SidebarSection.defaultVisibleSections == [.workspaces, .git])
     }
+
+    @Test("PhasmConfigLoader parses config_path and sessions_path, preserves them in upsert, and resolves agentPreset(for:)")
+    func agentPresetPathsAndLookup() {
+        let toml = """
+        [[agents]]
+        name = "Claude Code"
+        command = "claude --model opus"
+        config_path = "  ~/.claude-work  "
+        sessions_path = "~/.claude-work/projects"
+
+        [[agents]]
+        name = "Codex"
+        command = "codex"
+        config_path = "   "
+        sessions_path = ""
+        """
+
+        var config = PhasmConfigLoader.parse(toml)
+        let claude = config.agentPreset(for: .claude)
+        #expect(claude?.configPath == "~/.claude-work")
+        #expect(claude?.sessionsPath == "~/.claude-work/projects")
+
+        let codex = config.agentPreset(for: .codex)
+        #expect(codex?.configPath == nil)
+        #expect(codex?.sessionsPath == nil)
+
+        // Upserting without paths preserves existing paths
+        PhasmConfigLoader.apply(
+            toml: """
+            [[agents]]
+            name = "Claude Code"
+            command = "claude --model sonnet"
+            """,
+            to: &config
+        )
+        let updatedClaude = config.agentPreset(for: .claude)
+        #expect(updatedClaude?.command == "claude --model sonnet")
+        #expect(updatedClaude?.configPath == "~/.claude-work")
+        #expect(updatedClaude?.sessionsPath == "~/.claude-work/projects")
+    }
 }
 
 private func runShellGit(_ arguments: [String], in repoURL: URL) throws {

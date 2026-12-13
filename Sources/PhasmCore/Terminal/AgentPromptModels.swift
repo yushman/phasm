@@ -153,25 +153,40 @@ public struct TerminalPromptState: Sendable, Equatable {
     }
 }
 
+public enum AgentPanelTab: Int, CaseIterable, Sendable {
+    case compose = 0
+    case sessions = 1
+
+    public var title: String {
+        switch self {
+        case .compose: return "Compose"
+        case .sessions: return "Sessions"
+        }
+    }
+}
+
 public struct AgentPromptContext: Sendable, Equatable {
     public let title: String
     public let agentKind: AgentResumeKind?
     public let status: AgentSessionStatus
     public let statusBadgeText: String?
     public let subtitle: String?
+    public let externalSessionID: String?
 
     public init(
         title: String,
         agentKind: AgentResumeKind? = nil,
         status: AgentSessionStatus = .idle,
         statusBadgeText: String? = nil,
-        subtitle: String? = nil
+        subtitle: String? = nil,
+        externalSessionID: String? = nil
     ) {
         self.title = title
         self.agentKind = agentKind
         self.status = status
         self.statusBadgeText = statusBadgeText
         self.subtitle = subtitle
+        self.externalSessionID = externalSessionID
     }
 
     public init?(session: TerminalSession, showAgentStatus: Bool) {
@@ -184,15 +199,16 @@ public struct AgentPromptContext: Sendable, Equatable {
         self.status = showChrome ? session.agentState.status : .idle
         self.statusBadgeText = showChrome ? session.agentState.statusBadgeText : nil
         self.subtitle = showChrome ? session.agentState.displaySubtitle : nil
+        self.externalSessionID = session.externalSessionID
     }
 }
 
 public struct PromptOverlaySizing: Sendable, Equatable {
     public static let defaultMargin: Double = 16
     public static let maxWidthFraction: Double = 0.5
-    public static let maxHeightFraction: Double = 0.5
+    public static let maxHeightFraction: Double = 0.65
     public static let compactWidthThreshold: Double = 320
-    public static let preferredMaxWidth: Double = 520
+    public static let preferredMaxWidth: Double = 560
     public static let preferredMinHeight: Double = 160
 
     public let cardWidth: Double

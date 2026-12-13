@@ -6187,6 +6187,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         mainAreaController.onTerminalProgramStatusReported = { [weak self] tabID, report in
             self?.handleProgramStatus(report, tabID: tabID)
         }
+        mainAreaController.onTerminalResumeSession = { [weak self] discovered in
+            self?.resumeDiscoveredAgentSession(discovered)
+        }
         mainAreaController.onTerminalLeafFocused = { [weak self] tabID, leafID in
             guard let self else { return }
             self.appState.updateActiveWorkspace { context in
@@ -8094,6 +8097,84 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             activity: .running,
             initialCommand: launchCommand,
             persistedInitialCommand: cleanCommand
+        )
+        var createdTabID: UUID?
+        appState.updateActiveWorkspace { context in
+            let tab = context.openTerminal(session)
+            createdTabID = tab.id
+        }
+        syncUI()
+        if let createdTabID {
+            mainAreaController.requestTerminalFocus(tabID: createdTabID, leafID: session.id)
+        }
+    }
+
+    private func resumeDiscoveredAgentSession(_ discovered: AgentDiscoveredSession) {
+        if appState.activeWorkspace == nil {
+            _ = openOrSelectWorkspace(FileManager.default.homeDirectoryForCurrentUser, openDefaultTreeIfEmpty: false)
+        }
+        guard let workspace = appState.activeWorkspace else { return }
+
+        let matchedPreset = activeConfig.agentPreset(for: discovered.agentKind)
+        let fallbackExecutable: String = {
+            switch discovered.agentKind {
+            case .claude: return "claude"
+            case .codex: return "codex"
+            case .agy: return "agy"
+            case .opencode: return "opencode"
+            }
+        }()
+        let displayName = matchedPreset?.name ?? {
+            switch discovered.agentKind {
+            case .claude: return "Claude Code"
+            case .codex: return "Codex"
+            case .agy: return "Antigravity"
+            case .opencode: return "OpenCode"
+            }
+        }()
+
+        let sessionID = UUID()
+        let basePreset = matchedPreset ?? AgentPreset(name: displayName, command: fallbackExecutable)
+        let cleanBaseCommand = PluginActionService.agentLaunchCommand(for: basePreset)
+        var launchCommand = AgentSessionResume.resumeCommand(
+            for: cleanBaseCommand,
+            externalSessionID: discovered.id,
+            agentKind: discovered.agentKind
+        )
+
+        if isAgentControlEnabled,
+           discovered.agentKind == .claude,
+           let phasmPath = PhasmAppDelegate.resolvePhasmCLIPath(),
+           !ClaudeHooksInstaller.isInstalled(expectedExecutablePath: phasmPath),
+           let settingsURL = writeClaudeHookSettings(sessionID: sessionID, phasmPath: phasmPath) {
+            launchCommand = ClaudeHooksConfig.commandWithSettings(
+                launchCommand,
+                settingsFilePath: settingsURL.path
+            )
+        }
+
+        let targetDirectory: URL = {
+            if let rawDir = discovered.workingDirectory?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !rawDir.isEmpty {
+                var isDir: ObjCBool = false
+                let candidate = URL(fileURLWithPath: rawDir).standardizedFileURL
+                if FileManager.default.fileExists(atPath: candidate.path, isDirectory: &isDir), isDir.boolValue {
+                    return candidate
+                }
+            }
+            return workspace.rootURL
+        }()
+
+        let session = TerminalSession(
+            id: sessionID,
+            title: displayName,
+            workingDirectory: targetDirectory,
+            foregroundProcess: displayName,
+            activity: .running,
+            initialCommand: launchCommand,
+            persistedInitialCommand: cleanBaseCommand,
+            externalSessionID: discovered.id,
+            externalAgentKind: discovered.agentKind
         )
         var createdTabID: UUID?
         appState.updateActiveWorkspace { context in

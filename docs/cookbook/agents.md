@@ -58,13 +58,13 @@ On launch, release builds of `Phasm.app` automatically refresh already-installed
 
 ## Live Activity States & Attention Jumping
 
-`OSC 7501` sequences (always enabled) and hook events (when `enable_agent_control = true`) drive each terminal session's status badge, tab pill indicator, In-App Notification Center cards (for urgent `Needs Input` / `Error` states, auto-cleared when resolved), unfocused desktop notifications, and collapsible subagents nested under its workspace in the **Workspaces** sidebar (`⌘2` / `⌥F12`):
+`OSC 7501` sequences (always enabled) and hook events (when `enable_agent_control = true`) drive brand-colored agent icons (Claude `#D97757`, Codex `#10A37F`, Antigravity `#4E8CFF`, OpenCode `#A1A1AA`), compact status icons in tabs and the **Workspaces** sidebar (`⌘2` / `⌥F12`), In-App Notification Center cards (for urgent `Needs Input` / `Error` states, auto-cleared when resolved), unfocused desktop notifications, and collapsible subagents nested under their workspace:
 
-- **`Working`** — Active prompt or subagent in progress (`working` via `OSC 7501`, or `task_start` / `subagent_start` via hooks). Displays numeric progress (`Working 42%`) when `OSC 7501` reports `progress`.
-- **`Permission` / `Question` / `Auth` / `Needs Input`** — Agent is blocked waiting for approval, an answer, or authentication (`blocked` with `kind=permission|question|auth` via `OSC 7501`, or `needs_input` via hooks). Marks the session as needing attention.
-- **`Done`** — Task finished (`done` / `task_end`). Marks the session as needing attention until inspected.
-- **`Error`** — Agent terminated with an error (`error`). Marks the session as needing attention.
-- **`Idle`** — Session is idle (`idle` or `clear`).
+- **`Working`** — Calm breathing green dot for an active prompt or subagent (`working` via `OSC 7501`, or `task_start` / `subagent_start` via hooks). Displays numeric progress (`Working 42%`) in tooltips when `OSC 7501` reports `progress`.
+- **`Permission` / `Question` / `Auth` / `Needs Input`** — Orange pause icon when the agent is blocked waiting for approval, an answer, or authentication (`blocked` with `kind=permission|question|auth` via `OSC 7501`, or `needs_input` via hooks). Marks the session as needing attention.
+- **`Done`** — Blue checkmark icon when a task finishes (`done` / `task_end`). Marks the session as needing attention until inspected.
+- **`Error`** — Red circle icon when an agent terminates with an error (`error`). Marks the session as needing attention.
+- **`Idle`** — Status icon is hidden when freshly opened or idle (`idle` or `clear`). Subagent rows continue to display status dots.
 
 Press **`⌘J`** (**Terminal → Next Attention Terminal**) from anywhere to jump straight to the next terminal needing attention (`Permission`/`Question`/`Auth`/`Needs Input` and `Error` prioritized over `Done`) across all open workspaces — works out of the box for `OSC 7501` terminals even when `enable_agent_control = false`. Focusing a tab clears `Done` and `Needs Input` states along with `blockKind` and `progress`. You can also trigger **Next Attention Terminal** from the top-right `⋮` (**More Actions**) menu or click any floating card in the **Notification Center** to jump directly to the corresponding terminal; toggle **Pin Important Notifications** or clear notifications anytime from the `⋮` (**More Actions**) menu or **Settings** (`⌘,`, `pin_important_notifications`).
 
@@ -85,17 +85,17 @@ When `restore_terminals = true` is enabled in **Settings** (`⌘,`) → **Termin
 
 ## Agent Prompt Overlay
 
-Agent terminals include a bottom-right floating **Agent Prompt Overlay** HUD for composing longer, multi-paragraph prompts comfortably without fighting single-line TUI input:
+Agent terminals include a bottom-right floating 2-tab **Agent Companion Panel** HUD (**Compose** and **Sessions**) for inspecting live session history, browsing or resuming past sessions, inserting project files or skills, and composing multi-paragraph prompts comfortably without fighting single-line TUI input:
 
-- **Open / Toggle** — Click the bottom-right animated Floating Action Button (FAB) in any agent terminal (hidden in regular non-agent shells) or press **`⌘⇧E`** (**Terminal → Toggle Prompt Editor**). The FAB toggles between `sparkles` and `×` and stays visible below the panel. Hide or show the FAB anytime via **Settings** (`⌘,`) → **Agents** → **Show Prompt Button** (`show_prompt_button = true` by default).
-- **Borderless Growing HUD** — Starts at 3 lines and grows upward as you type. The floating panel stays open on focus loss so you can inspect code or copy context from other panes while drafting. Press `Esc`, `⌘⇧E`, or click the `×` FAB button to close; unsent drafts are preserved per terminal pane and focus returns to the terminal.
-- **Recent Prompts** — Displays up to 5 recent in-memory prompts sent in that terminal pane (truncated to 3 lines). Click any entry to fill the editor with its full text before editing or resending.
-- **Inline `@` File Mentions & Attachments** — Type `@` to search project files inline (replacing the history section while picking), click the **`+`** button to attach project files, images, or arbitrary disk files, or paste images directly from the clipboard (`⌘V`) as removable thumbnail chips.
+- **Open / Toggle & Position** — Click the bottom-right animated Floating Action Button (FAB) in any agent terminal (hidden in regular non-agent shells) or press **`⌘⇧E`** (**Terminal → Toggle Prompt Editor**). Drag the header to reposition, drag edges to resize (double-click the header to reset), and hide/show the FAB anytime via **Settings** (`⌘,`) → **Agents** → **Show Prompt Button** (`show_prompt_button = true` by default). The panel stays open on focus loss; unsent drafts are preserved per terminal pane.
+- **Compose Tab & Timeline Journal** — Pairs a pinned bottom composer dock with a live current-session **Timeline Journal** across **Claude Code**, **Codex**, **Antigravity**, and **OpenCode** (read-only SQLite3 + legacy JSON fallback). The journal renders a vertical rail with date headers, bold user prompts clamped to 2 lines (`+ N more`), assistant responses clamped to 3 lines (`</> lang · N lines` code badges when collapsed; 8-line clamped code blocks with `+ N more lines` and full-code Copy when expanded), tool calls clamped to 2 lines, lazy 40-item windowing (`Show earlier (+N)`), live search, and hover Copy & Insert actions.
+- **Inline `@` Files, `/ Skills` & Attachments** — Type `@` to swap the upper container to inline project file mentions, or click **`/ Skills`** (or type `/`) to browse skills and read-only MCP servers (click a skill to insert `/skill`, or open its source file in the Phasm editor). Click **`+`** to attach project files, images, or disk files, or paste clipboard images (`⌘V`) as removable thumbnail chips.
+- **Sessions Tab** — Browse past sessions for the active agent in a borderless date-grouped list with 2-line last-message previews, branch/message/tool metadata, live search, and an **All projects** toggle. Click any session to drill into its timeline journal in-tab and click **Resume in TUI** to resume it.
 - **Paste & Send** — Press `Enter` for a newline, click **Paste** (**`⇧⌘↩`**) to insert the prompt into the terminal without submitting, or click **Send** (**`⌘↩`**) to dispatch it immediately.
 
 ## Agent-Edited File Badges
 
-Phasm watches workspace files and distinguishes your own editor saves from external edits made by agents or tools. Files modified externally receive a live badge in the Project Tree and appear at the top of **Recent & Agent Files** (`⌘E`). If an open unmodified tab changes on disk, it reloads; if you have unsaved edits, an inline banner lets you **Reload** or **Keep** your changes.
+Phasm watches workspace files and distinguishes your own editor saves from external edits made by agents or tools. Files modified externally receive a compact `4.5pt` orange dot on open editor tabs (preserving the manual dirty `●`), a live badge in the Project Tree, and appear at the top of **Recent & Agent Files** (`⌘E`). If an open unmodified tab changes on disk, it reloads; if you have unsaved edits, an inline banner lets you **Reload** or **Keep** your changes.
 
 ## Custom CLI Agents
 
@@ -111,6 +111,8 @@ env = { AIDER_AUTO_COMMITS = "false" }
 id = "custom-claude"
 name = "Claude (Sonnet)"
 command = "claude --model sonnet"
+config_path = "~/.claude-work"
+# sessions_path = "~/.claude-work/projects"
 install_hooks = "./scripts/install-hooks.sh"
 uninstall_hooks = "./scripts/uninstall-hooks.sh"
 [agents.env]
@@ -121,6 +123,8 @@ Fields:
 - `name` (required) — Display name in menus and sidebars.
 - `command` (required) — Shell command to launch the agent.
 - `id` (optional) — Stable slug identifier; defaults to a slugified `name`. Matching an existing `id` or `name` overrides that preset and merges `env`.
+- `config_path` (optional) — Custom config directory used for discovering skills, MCP servers, and (when `sessions_path` is unset) session transcripts.
+- `sessions_path` (optional) — Custom directory (or OpenCode SQLite/storage root) for discovering session transcripts. Resolution precedence: `sessions_path` > `config_path` > environment (`CLAUDE_CONFIG_DIR` / `CODEX_HOME`) > agent defaults.
 - `env` / `[agents.env]` (optional) — Environment variables prepended when launching the agent.
 - `install_hooks` / `uninstall_hooks` (optional) — Shell commands exposed in **Settings → Agents** for custom or plugin-provided agents. They receive `PHASM_WORKSPACE`, `PHASM_SOCKET`, `PHASM_CLI`, and `PHASM_PLUGIN_DIR` (when defined in a plugin).
 

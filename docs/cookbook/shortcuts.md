@@ -48,7 +48,7 @@ In **Search Everywhere**, press `Tab` or `⌘1`–`⌘3` to switch between **All
 | Toggle Prompt Editor | `⌘⇧E` |
 | Send Selection to Agent (`@path:L10`) | `⌘⇧L` |
 
-Inside the **Agent Prompt Overlay** (`⌘⇧E`), press `⌘↩` to **Send**, `⇧⌘↩` to **Paste** without sending, `⌘V` to attach clipboard images as thumbnail chips, `@` for inline project file mentions, and `Esc` to close.
+Inside the **Agent Companion Panel** (`⌘⇧E`), press `⌘↩` to **Send**, `⇧⌘↩` to **Paste** without sending, `⌘V` to attach clipboard images as thumbnail chips, `@` for inline project file mentions, `/` for **Skills** & MCP browsing, and `Esc` to close.
 
 ## Editor
 

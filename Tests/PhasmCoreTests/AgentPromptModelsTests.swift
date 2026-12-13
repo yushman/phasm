@@ -136,18 +136,18 @@ struct AgentPromptModelsTests {
         #expect(cmdContextNoHook?.subtitle == nil)
     }
 
-    @Test("clamps PromptOverlaySizing card dimensions to 50% width and 50% height with 16pt margins on standard, narrow, and tiny panes")
+    @Test("clamps PromptOverlaySizing card dimensions to 50% width and 65% height with 16pt margins on standard, narrow, and tiny panes")
     func promptOverlaySizingClampsToBoundsWithMargins() {
-        // Standard pane (1200x800): width <= 50% (600), preferred 520; height <= 50% (400), min 160
+        // Standard pane (1200x800): width <= 50% (600), preferred 560; height <= 65% (520), min 160
         let standard = PromptOverlaySizing(containerWidth: 1200, containerHeight: 800)
         #expect(standard.horizontalMargin == 16)
         #expect(standard.verticalMargin == 16)
         #expect(standard.maxWidth == 600)
-        #expect(standard.cardWidth == 520)
+        #expect(standard.cardWidth == 560)
         #expect(standard.cardWidth <= 1200 * 0.5)
         #expect(standard.cardWidth + standard.horizontalMargin * 2 <= 1200)
-        #expect(standard.maxHeight == 400)
-        #expect(standard.maxHeight <= 800 * 0.5)
+        #expect(standard.maxHeight == 520)
+        #expect(standard.maxHeight <= 800 * 0.65)
         #expect(standard.maxHeight + standard.verticalMargin * 2 <= 800)
         #expect(standard.minHeight == 160)
         #expect(standard.minHeight <= standard.maxHeight)
@@ -163,16 +163,16 @@ struct AgentPromptModelsTests {
         #expect(justCompact.cardWidth == 319)
         #expect(justCompact.isCompact == true)
 
-        // Narrow split pane (< 400pt): strictly <= 50% width / 50% height, compact, non-conflicting min/max
+        // Narrow split pane (< 400pt): strictly <= 50% width / 65% height, compact, non-conflicting min/max
         let narrow = PromptOverlaySizing(containerWidth: 360, containerHeight: 280)
         #expect(narrow.horizontalMargin == 16)
         #expect(narrow.verticalMargin == 16)
         #expect(narrow.maxWidth == 180)
         #expect(narrow.cardWidth == 180)
         #expect(narrow.cardWidth <= 360 * 0.5)
-        #expect(narrow.maxHeight == 140)
-        #expect(narrow.maxHeight <= 280 * 0.5)
-        #expect(narrow.minHeight == 140)
+        #expect(narrow.maxHeight == 182)
+        #expect(narrow.maxHeight <= 280 * 0.65)
+        #expect(narrow.minHeight == 160)
         #expect(narrow.minHeight <= narrow.maxHeight)
         #expect(narrow.isCompact == true)
 
@@ -340,5 +340,14 @@ struct AgentPromptModelsTests {
         )
         #expect(invalid.isEmpty)
         #expect(invalid.resolvedCustomSize(visibleFrame: visibleFrame) == nil)
+    }
+
+    @Test("exposes two AgentPanelTab cases: compose and sessions")
+    func agentPanelTabCases() {
+        #expect(AgentPanelTab.allCases == [.compose, .sessions])
+        #expect(AgentPanelTab.compose.rawValue == 0)
+        #expect(AgentPanelTab.sessions.rawValue == 1)
+        #expect(AgentPanelTab.compose.title == "Compose")
+        #expect(AgentPanelTab.sessions.title == "Sessions")
     }
 }

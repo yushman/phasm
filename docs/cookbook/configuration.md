@@ -56,6 +56,8 @@ Defines or overrides CLI agent presets (matched by `id` or case-insensitive `nam
 | `name` | String | Yes | Display name |
 | `command` | String | Yes | Shell command to launch |
 | `id` | String | No | Slug identifier (derived from `name` if omitted) |
+| `config_path` | String | No | Custom agent config directory for skills/MCP discovery and default session root (overrides `CLAUDE_CONFIG_DIR` / `CODEX_HOME` and agent defaults) |
+| `sessions_path` | String | No | Custom directory for session transcript discovery (takes precedence over `config_path`, env vars, and agent defaults) |
 | `env` / `[agents.env]` | Table\<String, String\> | No | Environment variables merged onto existing preset env |
 | `install_hooks` | String | No | Shell command for hook installation in Settings |
 | `uninstall_hooks` | String | No | Shell command for hook removal in Settings |

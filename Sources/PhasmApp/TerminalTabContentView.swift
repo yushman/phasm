@@ -158,6 +158,7 @@ final class TerminalTabContentView: NSView, PhasmThemeRefreshable {
     var onLeafFocused: ((UUID, UUID) -> Void)?
     var onCloseLeaf: ((UUID, UUID, Bool) -> Void)?
     var onOpenFileLink: ((URL, Int?, Int?) -> Void)?
+    var onResumeSession: ((AgentDiscoveredSession) -> Void)?
 
     let tabID: UUID
 
@@ -179,10 +180,23 @@ final class TerminalTabContentView: NSView, PhasmThemeRefreshable {
 
     private var promptState = TerminalPromptState()
     private var currentPromptContext: AgentPromptContext?
+    private var currentAgentPreset: AgentPreset?
     private var showPromptButton = true
     private var isPromptOverlayOpen = false
     private var promptOverlayLeafID: UUID?
     private var pendingEnterTask: Task<Void, Never>?
+    private var sessionsLoadTask: Task<Void, Never>?
+    private var activeThreadLoadTask: Task<Void, Never>?
+    private var detailThreadLoadTask: Task<Void, Never>?
+    private var capabilitiesLoadTask: Task<Void, Never>?
+
+    deinit {
+        pendingEnterTask?.cancel()
+        sessionsLoadTask?.cancel()
+        activeThreadLoadTask?.cancel()
+        detailThreadLoadTask?.cancel()
+        capabilitiesLoadTask?.cancel()
+    }
 
     init(
         tabID: UUID,
@@ -236,6 +250,7 @@ final class TerminalTabContentView: NSView, PhasmThemeRefreshable {
 
     func dismissPromptOverlay(restoreFocus: Bool = true) {
         guard isPromptOverlayOpen else { return }
+        cancelPromptOverlayTasks()
         if let openLeafID = promptOverlayLeafID ?? activeLeafID {
             promptState.setDraft(promptOverlayView.currentText, for: openLeafID)
             promptState.setAttachments(promptOverlayView.currentAttachments, for: openLeafID)
@@ -247,6 +262,17 @@ final class TerminalTabContentView: NSView, PhasmThemeRefreshable {
         if restoreFocus {
             focusActiveLeaf()
         }
+    }
+
+    private func cancelPromptOverlayTasks() {
+        sessionsLoadTask?.cancel()
+        sessionsLoadTask = nil
+        activeThreadLoadTask?.cancel()
+        activeThreadLoadTask = nil
+        detailThreadLoadTask?.cancel()
+        detailThreadLoadTask = nil
+        capabilitiesLoadTask?.cancel()
+        capabilitiesLoadTask = nil
     }
 
     func workingDirectory(forLeaf leafID: UUID) -> URL? {
@@ -307,10 +333,12 @@ final class TerminalTabContentView: NSView, PhasmThemeRefreshable {
         isActive: Bool,
         envVars: [String: String] = [:],
         showAgentStatus: Bool = false,
-        showPromptButton: Bool = true
+        showPromptButton: Bool = true,
+        agentPreset: AgentPreset? = nil
     ) {
         self.repositoryRoot = repositoryRoot?.standardizedFileURL
         self.promptOverlayView.repositoryRoot = self.repositoryRoot
+        self.currentAgentPreset = agentPreset
         self.isActiveSurface = isActive
         self.showPromptButton = showPromptButton
 
@@ -356,6 +384,7 @@ final class TerminalTabContentView: NSView, PhasmThemeRefreshable {
             host.terminalView.setSurfaceVisible(isActive)
         }
 
+        let previousExternalSessionID = currentPromptContext?.externalSessionID
         currentPromptContext = AgentPromptContext(session: session, showAgentStatus: showAgentStatus)
         if !isActive {
             if isPromptOverlayOpen {
@@ -374,6 +403,9 @@ final class TerminalTabContentView: NSView, PhasmThemeRefreshable {
                         context: context,
                         history: promptState.history(for: targetLeafID)
                     )
+                    if previousExternalSessionID != context.externalSessionID {
+                        loadActiveThread()
+                    }
                 } else {
                     dismissPromptOverlay(restoreFocus: false)
                 }
@@ -394,6 +426,7 @@ final class TerminalTabContentView: NSView, PhasmThemeRefreshable {
     func tearDown() {
         pendingEnterTask?.cancel()
         pendingEnterTask = nil
+        cancelPromptOverlayTasks()
         dismissPromptOverlay(restoreFocus: false)
         for host in leafHosts.values {
             host.terminalView.delegate = nil
@@ -495,6 +528,43 @@ final class TerminalTabContentView: NSView, PhasmThemeRefreshable {
         promptOverlayView.onPasteWithoutSending = { [weak self] text in
             self?.submitPrompt(text, sendEnter: false)
         }
+        promptOverlayView.onTabSelected = { [weak self] tab in
+            guard let self else { return }
+            switch tab {
+            case .sessions:
+                if self.promptOverlayView.selectedDetailSession == nil {
+                    self.loadSessions(includeAllProjects: self.promptOverlayView.includeAllProjects)
+                }
+            case .compose:
+                self.sessionsLoadTask?.cancel()
+                self.sessionsLoadTask = nil
+                self.detailThreadLoadTask?.cancel()
+                self.detailThreadLoadTask = nil
+                self.loadActiveThread()
+            }
+        }
+        promptOverlayView.onRequestSessions = { [weak self] includeAll in
+            self?.loadSessions(includeAllProjects: includeAll)
+        }
+        promptOverlayView.onResumeSession = { [weak self] session in
+            guard let self else { return }
+            self.dismissPromptOverlay(restoreFocus: false)
+            self.onResumeSession?(session)
+        }
+        promptOverlayView.onRequestSessionDetail = { [weak self] session in
+            self?.loadDetailThread(for: session)
+        }
+        promptOverlayView.onRequestActiveThread = { [weak self] in
+            self?.loadActiveThread()
+        }
+        promptOverlayView.onRequestCapabilities = { [weak self] in
+            self?.loadCapabilities()
+        }
+        promptOverlayView.onOpenFile = { [weak self] url in
+            guard let self else { return }
+            self.dismissPromptOverlay(restoreFocus: false)
+            self.onOpenFileLink?(url, nil, nil)
+        }
 
         addSubview(splitContainerView)
         addSubview(promptFABView)
@@ -519,9 +589,13 @@ final class TerminalTabContentView: NSView, PhasmThemeRefreshable {
               let leafID = activeLeafID
         else { return }
 
+        cancelPromptOverlayTasks()
         promptOverlayLeafID = leafID
         isPromptOverlayOpen = true
         promptOverlayView.repositoryRoot = repositoryRoot
+        promptOverlayView.currentWorkingDirectory = activeWorkingDirectoryPath()
+        promptOverlayView.resetForPresent()
+        promptOverlayView.selectTab(.compose, notify: false)
         promptOverlayView.update(
             context: context,
             history: promptState.history(for: leafID)
@@ -534,6 +608,130 @@ final class TerminalTabContentView: NSView, PhasmThemeRefreshable {
         )
         promptPanelController.show(relativeTo: self, sizing: sizing)
         updatePromptFABVisibility()
+        loadActiveThread()
+    }
+
+    private func activeWorkingDirectoryPath() -> String? {
+        if let leafID = promptOverlayLeafID ?? activeLeafID,
+           let dir = leafHosts[leafID]?.workingDirectory {
+            return dir.path
+        }
+        return repositoryRoot?.path
+    }
+
+    private func loadSessions(includeAllProjects: Bool) {
+        sessionsLoadTask?.cancel()
+        sessionsLoadTask = nil
+
+        guard let agentKind = currentPromptContext?.agentKind else {
+            promptOverlayView.setSessions([])
+            return
+        }
+
+        let preset = currentAgentPreset
+        let cwd = activeWorkingDirectoryPath()
+        promptOverlayView.currentWorkingDirectory = cwd
+        promptOverlayView.setSessionsLoading(true)
+
+        sessionsLoadTask = Task { [weak self] in
+            let sessions = await Task.detached(priority: .userInitiated) {
+                AgentSessionDiscovery.listSessions(
+                    agentKind: agentKind,
+                    preset: preset,
+                    currentWorkingDirectory: cwd,
+                    includeAllProjects: includeAllProjects
+                )
+            }.value
+            guard !Task.isCancelled, let self else { return }
+            self.promptOverlayView.setSessions(sessions)
+        }
+    }
+
+    private func loadActiveThread() {
+        activeThreadLoadTask?.cancel()
+        activeThreadLoadTask = nil
+
+        guard let agentKind = currentPromptContext?.agentKind,
+              let sessionID = currentPromptContext?.externalSessionID?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !sessionID.isEmpty
+        else {
+            promptOverlayView.setActiveThreadMessages([])
+            return
+        }
+
+        let preset = currentAgentPreset
+        let cwdURL = activeWorkingDirectoryPath().map { URL(fileURLWithPath: $0, isDirectory: true) }
+        promptOverlayView.setActiveThreadLoading(true)
+
+        activeThreadLoadTask = Task { [weak self] in
+            let messages = await Task.detached(priority: .userInitiated) {
+                AgentSessionThreadLoader.loadThread(
+                    agentKind: agentKind,
+                    sessionID: sessionID,
+                    sourcePath: nil,
+                    preset: preset,
+                    currentWorkingDirectory: cwdURL
+                )
+            }.value
+            guard !Task.isCancelled, let self else { return }
+            self.promptOverlayView.setActiveThreadMessages(messages)
+        }
+    }
+
+    private func loadDetailThread(for session: AgentDiscoveredSession) {
+        detailThreadLoadTask?.cancel()
+        detailThreadLoadTask = nil
+
+        let agentKind = session.agentKind
+        let sessionID = session.id
+        let sourcePath = session.sourcePath
+        let preset = currentAgentPreset
+        let cwdURL = activeWorkingDirectoryPath().map { URL(fileURLWithPath: $0, isDirectory: true) }
+        promptOverlayView.setDetailThreadLoading(true, session: session)
+
+        detailThreadLoadTask = Task { [weak self] in
+            let messages = await Task.detached(priority: .userInitiated) {
+                AgentSessionThreadLoader.loadThread(
+                    agentKind: agentKind,
+                    sessionID: sessionID,
+                    sourcePath: sourcePath,
+                    preset: preset,
+                    currentWorkingDirectory: cwdURL
+                )
+            }.value
+            guard !Task.isCancelled, let self else { return }
+            self.promptOverlayView.setDetailThreadMessages(messages, session: session)
+        }
+    }
+
+    private func loadCapabilities() {
+        capabilitiesLoadTask?.cancel()
+        capabilitiesLoadTask = nil
+
+        guard let agentKind = currentPromptContext?.agentKind else {
+            promptOverlayView.setCapabilities(.empty)
+            return
+        }
+
+        let preset = currentAgentPreset
+        let cwdURL = activeWorkingDirectoryPath().map { URL(fileURLWithPath: $0, isDirectory: true) }
+        let repoRoot = repositoryRoot
+        let externalSessionID = currentPromptContext?.externalSessionID
+        promptOverlayView.setCapabilitiesLoading(true)
+
+        capabilitiesLoadTask = Task { [weak self] in
+            let snapshot = await Task.detached(priority: .userInitiated) {
+                AgentCapabilitiesLoader.load(
+                    agentKind: agentKind,
+                    preset: preset,
+                    workingDirectory: cwdURL,
+                    repositoryRoot: repoRoot,
+                    externalSessionID: externalSessionID
+                )
+            }.value
+            guard !Task.isCancelled, let self else { return }
+            self.promptOverlayView.setCapabilities(snapshot)
+        }
     }
 
     private func submitPrompt(_ rawText: String, sendEnter: Bool) {
@@ -654,6 +852,7 @@ final class TerminalTabContentView: NSView, PhasmThemeRefreshable {
     private func handleFocusChanged(from host: TerminalLeafHost, focused: Bool) {
         guard focused else { return }
         if isPromptOverlayOpen, promptOverlayLeafID != host.leafID {
+            cancelPromptOverlayTasks()
             if let previousLeafID = promptOverlayLeafID {
                 promptState.setDraft(promptOverlayView.currentText, for: previousLeafID)
                 promptState.setAttachments(promptOverlayView.currentAttachments, for: previousLeafID)
@@ -668,6 +867,13 @@ final class TerminalTabContentView: NSView, PhasmThemeRefreshable {
             }
             promptOverlayView.setDraftText(promptState.draft(for: host.leafID))
             promptOverlayView.setAttachments(promptState.attachments(for: host.leafID))
+            if promptOverlayView.activeTab == .compose {
+                loadActiveThread()
+            } else if promptOverlayView.activeTab == .sessions,
+                      promptOverlayView.selectedDetailSession == nil
+            {
+                loadSessions(includeAllProjects: promptOverlayView.includeAllProjects)
+            }
         }
         activeLeafIDValue = host.leafID
         let leaves = renderedSplitRoot?.leafSessionIDs ?? []

@@ -62,6 +62,9 @@ final class AgentPromptPanelController: NSWindowController, PhasmThemeRefreshabl
         panel.onEscape = { [weak self] in
             self?.overlayView.handleEscape()
         }
+        panel.onSelectTab = { [weak self] tab in
+            self?.overlayView.selectTab(tab)
+        }
         overlayView.onPreferredHeightChanged = { [weak self] in
             guard let self, !self.isRepositioning, !Self.loadCustomPlacement().hasCustomSize else { return }
             self.onPreferredSizeChanged?()
@@ -137,7 +140,8 @@ final class AgentPromptPanelController: NSWindowController, PhasmThemeRefreshabl
         let placement = Self.loadCustomPlacement()
         let horizontalMargin = CGFloat(sizing.horizontalMargin)
         let verticalMargin = CGFloat(sizing.verticalMargin)
-        let fabBottomOffset = CGFloat(PromptOverlaySizing.defaultMargin)
+        let fabBottomOffset =
+            CGFloat(PromptOverlaySizing.defaultMargin)
             + AgentPromptFABView.buttonSize
             + Self.gapAboveFAB
 
@@ -252,11 +256,11 @@ final class AgentPromptPanelController: NSWindowController, PhasmThemeRefreshabl
 
     @objc private func handlePanelDidMove(_ notification: Notification) {
         guard !isRepositioning,
-              let panel = window,
-              panel.isVisible,
-              let parentWindow = attachedParentWindow,
-              let anchorView,
-              anchorView.window === parentWindow
+            let panel = window,
+            panel.isVisible,
+            let parentWindow = attachedParentWindow,
+            let anchorView,
+            anchorView.window === parentWindow
         else { return }
 
         let anchorRectInScreen = parentWindow.convertToScreen(anchorView.convert(anchorView.bounds, to: nil))
@@ -265,8 +269,8 @@ final class AgentPromptPanelController: NSWindowController, PhasmThemeRefreshabl
             y: panel.frame.minY - anchorRectInScreen.minY
         )
         if let lastAppliedRelativeOrigin,
-           abs(relativeOrigin.x - lastAppliedRelativeOrigin.x) <= 0.5,
-           abs(relativeOrigin.y - lastAppliedRelativeOrigin.y) <= 0.5
+            abs(relativeOrigin.x - lastAppliedRelativeOrigin.x) <= 0.5,
+            abs(relativeOrigin.y - lastAppliedRelativeOrigin.y) <= 0.5
         {
             return
         }
@@ -292,17 +296,17 @@ final class AgentPromptPanelController: NSWindowController, PhasmThemeRefreshabl
 
     @objc private func handlePanelDidResize(_ notification: Notification) {
         guard !isRepositioning,
-              let panel = window,
-              panel.isVisible,
-              let parentWindow = attachedParentWindow,
-              let anchorView,
-              anchorView.window === parentWindow
+            let panel = window,
+            panel.isVisible,
+            let parentWindow = attachedParentWindow,
+            let anchorView,
+            anchorView.window === parentWindow
         else { return }
 
         let newSize = panel.frame.size
         if let lastAppliedSize,
-           abs(newSize.width - lastAppliedSize.width) <= 0.5,
-           abs(newSize.height - lastAppliedSize.height) <= 0.5
+            abs(newSize.width - lastAppliedSize.width) <= 0.5,
+            abs(newSize.height - lastAppliedSize.height) <= 0.5
         {
             return
         }
@@ -319,8 +323,8 @@ final class AgentPromptPanelController: NSWindowController, PhasmThemeRefreshabl
             y: panel.frame.minY - anchorRectInScreen.minY
         )
         if let lastAppliedRelativeOrigin,
-           abs(relativeOrigin.x - lastAppliedRelativeOrigin.x) > 0.5
-           || abs(relativeOrigin.y - lastAppliedRelativeOrigin.y) > 0.5
+            abs(relativeOrigin.x - lastAppliedRelativeOrigin.x) > 0.5
+                || abs(relativeOrigin.y - lastAppliedRelativeOrigin.y) > 0.5
         {
             self.lastAppliedRelativeOrigin = relativeOrigin
             placement.capturePosition(
@@ -390,6 +394,7 @@ final class AgentPromptPanelController: NSWindowController, PhasmThemeRefreshabl
 private final class AgentPromptPanel: NSPanel {
     var onToggleShortcut: (() -> Void)?
     var onEscape: (() -> Void)?
+    var onSelectTab: ((AgentPanelTab) -> Void)?
 
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
@@ -398,10 +403,21 @@ private final class AgentPromptPanel: NSPanel {
         if event.type == .keyDown {
             let mods = event.modifierFlags.intersection([.command, .option, .control, .shift])
             if mods == [.command, .shift],
-               event.charactersIgnoringModifiers?.lowercased() == "e" || event.keyCode == 14
+                event.charactersIgnoringModifiers?.lowercased() == "e" || event.keyCode == 14
             {
                 onToggleShortcut?()
                 return true
+            }
+            if mods == .command {
+                let chars = event.charactersIgnoringModifiers
+                if chars == "1" || event.keyCode == 18 {
+                    onSelectTab?(.compose)
+                    return true
+                }
+                if chars == "2" || event.keyCode == 19 {
+                    onSelectTab?(.sessions)
+                    return true
+                }
             }
             if mods.isEmpty, event.keyCode == 53 {
                 onEscape?()
@@ -422,6 +438,9 @@ private final class PromptPanelHeaderView: NSView {
 
     override func hitTest(_ point: NSPoint) -> NSView? {
         guard !isHidden, frame.contains(point) else { return nil }
+        if let hit = super.hitTest(point), hit is NSControl {
+            return hit
+        }
         return self
     }
 
@@ -443,6 +462,13 @@ final class AgentPromptOverlayView: NSView, PhasmThemeRefreshable, NSTextViewDel
     var onPasteWithoutSending: ((String) -> Void)?
     var onPreferredHeightChanged: (() -> Void)?
     var onResetPlacement: (() -> Void)?
+    var onTabSelected: ((AgentPanelTab) -> Void)?
+    var onRequestSessions: ((Bool) -> Void)?
+    var onResumeSession: ((AgentDiscoveredSession) -> Void)?
+    var onRequestSessionDetail: ((AgentDiscoveredSession) -> Void)?
+    var onRequestActiveThread: (() -> Void)?
+    var onRequestCapabilities: (() -> Void)?
+    var onOpenFile: ((URL) -> Void)?
 
     var repositoryRoot: URL? {
         didSet {
@@ -456,23 +482,28 @@ final class AgentPromptOverlayView: NSView, PhasmThemeRefreshable, NSTextViewDel
         }
     }
 
-    private static let headerHeight: CGFloat = 38
-    private static let historyHorizontalPadding: CGFloat = 6
-    private static let historyVerticalPadding: CGFloat = 6
+    var currentWorkingDirectory: String?
+
+    private enum ComposeUpperMode {
+        case journal
+        case files
+        case skills
+    }
+
+    private static let headerHeight: CGFloat = 40
+    private static let tabsBarHeight: CGFloat = 38
     private static let mentionRowHeight: CGFloat = 32
     private static let mentionVerticalPadding: CGFloat = 6
-    private static let minMentionHeight: CGFloat = 120
-    private static let maxMentionHeight: CGFloat = 240
-    private static let composerTopInset: CGFloat = 6
+    private static let composerBoxPadding: CGFloat = 10
     private static let composerFooterHeight: CGFloat = 26
-    private static let composerFooterTopGap: CGFloat = 4
-    private static let composerBottomInset: CGFloat = 10
-    private static let editorHorizontalInset: CGFloat = 10
+    private static let composerFooterTopGap: CGFloat = 6
     private static let attachmentsRowHeight: CGFloat = 44
     private static let attachmentsBottomGap: CGFloat = 6
-    private static let minEditorHeight: CGFloat = 68
-    private static let minHistoryHeight: CGFloat = 40
-    private static let defaultMaxHeight: CGFloat = 400
+    private static let minEditorHeight: CGFloat = 46
+    private static let maxEditorHeight: CGFloat = 112
+    private static let defaultMaxHeight: CGFloat = 560
+    private static let preferredUpperHeight: CGFloat = 300
+    private static let preferredSessionsContentHeight: CGFloat = 420
 
     private static let timeFormatter: DateFormatter = {
         let formatter = DateFormatter()
@@ -480,42 +511,86 @@ final class AgentPromptOverlayView: NSView, PhasmThemeRefreshable, NSTextViewDel
         return formatter
     }()
 
+    private static let shortDateFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "MMM d"
+        return formatter
+    }()
+
     private let bodyStack = NSStackView()
 
+    // Header (no traffic lights, no Active badge)
     private let headerView = PromptPanelHeaderView()
+    private let agentIconBadge = NSView()
     private let agentIconView = NSImageView()
-    private let titleLabel = NSTextField(labelWithString: "Prompt")
-    private let subtitleLabel = NSTextField(labelWithString: "")
-    private let statusPillView = PromptStatusPillView()
+    private let titleLabel = NSTextField(labelWithString: "Agent")
+    private let collapseButton = PhasmHoverButton(
+        symbolName: "chevron.down",
+        pointSize: 12,
+        weight: .medium,
+        cornerRadius: PhasmRadius.s,
+        toolTip: "Collapse panel"
+    )
     private let headerDivider = PhasmHairlineView(orientation: .horizontal)
 
+    // 2-Tab Segmented Bar
+    private let tabsBar = AgentPanelTabBar()
+    private let tabsDivider = PhasmHairlineView(orientation: .horizontal)
+
+    // Tab 1: Compose — Upper Container (swaps Journal / Files / Skills)
     private let upperContainer = NSView()
-    private let historyScrollView = NSScrollView()
-    private let historyDocumentView = PhasmFlippedView()
-    private let historyStackView = NSStackView()
+    private var upperHeightConstraint: NSLayoutConstraint!
+
+    // Upper Mode 1: Journal
+    private let composeJournalContainer = NSView()
+    private let composeJournalStack = NSStackView()
+    private let composeJournalToolbar = NSView()
+    private let composeJournalSearchField = AgentPanelSearchBar(placeholder: "Search journal…")
+    private let composeJournalToolbarDivider = PhasmHairlineView(orientation: .horizontal)
+    private let composeSessionSubbar = NSView()
+    private let composeSessionSubbarMeta = AgentMetaLineView()
+    private let composeSessionSubbarDivider = PhasmHairlineView(orientation: .horizontal)
+    private let composeTimelineView = AgentTimelineJournalView(allowInsert: true)
+
+    // Upper Mode 2: Files (@ mentions)
+    private let mentionContainer = NSView()
     private let mentionScrollView = NSScrollView()
     private let mentionTableView = NSTableView()
     private let mentionEmptyLabel = NSTextField(labelWithString: "No matching files")
-    private let upperDivider = PhasmHairlineView(orientation: .horizontal)
-    private var upperHeightConstraint: NSLayoutConstraint!
 
+    // Upper Mode 3: Skills & MCP (/ Skills)
+    private let skillsContainer = NSView()
+    private let skillsToolbar = NSView()
+    private let skillsSearchField = AgentPanelSearchBar(placeholder: "Filter skills & MCP…")
+    private let refreshSkillsButton = PhasmHoverButton(
+        symbolName: "arrow.clockwise",
+        pointSize: 11.5,
+        weight: .medium,
+        cornerRadius: PhasmRadius.s,
+        toolTip: "Refresh skills & MCP"
+    )
+    private let skillsToolbarDivider = PhasmHairlineView(orientation: .horizontal)
+    private let skillsScrollView = NSScrollView()
+    private let skillsDocumentView = PhasmFlippedView()
+    private let skillsStackView = NSStackView()
+    private let skillsStateLabel = NSTextField(wrappingLabelWithString: "")
+
+    private let upperDivider = PhasmHairlineView(orientation: .horizontal)
+
+    // Tab 1: Compose Dock
     private let composerContainer = NSView()
+    private let composeBox = NSView()
     private let attachmentsScrollView = NSScrollView()
     private let attachmentsStackView = NSStackView()
     private var attachmentsHeightConstraint: NSLayoutConstraint!
     private var editorTopConstraint: NSLayoutConstraint!
     private let editorScrollView = NSScrollView()
     private let textView = PromptComposerTextView()
-    private let placeholderLabel = PromptPlaceholderLabel(labelWithString: "Write a prompt… (@ to mention files)")
+    private let placeholderLabel = PromptPlaceholderLabel(labelWithString: "Write a prompt… (@ files, / skills)")
     private let footerRow = NSView()
-    private let attachMenuButton = PhasmHoverButton(
-        symbolName: "plus",
-        pointSize: 12,
-        weight: .semibold,
-        cornerRadius: PhasmRadius.s,
-        toolTip: "Add files or images"
-    )
-    private let shortcutHintLabel = NSTextField(labelWithString: "⌘↩ Send")
+    private let skillsChipButton = ComposeChipButton(title: "/ Skills", toolTip: "Browse skills & MCP")
+    private let filesChipButton = ComposeChipButton(title: "@ File", toolTip: "Mention project file")
+    private let attachImageButton = ComposeChipButton(title: nil, symbolName: "photo", toolTip: "Attach image")
     private let pasteButton = PromptActionButton(
         title: "Paste",
         symbolName: nil,
@@ -531,7 +606,80 @@ final class AgentPromptOverlayView: NSView, PhasmThemeRefreshable, NSTextViewDel
     )
     private var editorHeightConstraint: NSLayoutConstraint!
 
-    private var isMentionActive = false
+    // Tab 2: Sessions (Subview A: Flat List, Subview B: In-Tab Detail)
+    private let sessionsContainer = NSView()
+    private var sessionsHeightConstraint: NSLayoutConstraint!
+
+    // Subview A: Sessions List
+    private let sessionsListView = NSView()
+    private let sessionsToolbar = NSView()
+    private let sessionsSearchField = AgentPanelSearchBar(placeholder: "Search sessions…")
+    private let allProjectsButton = ComposeChipButton(title: "All projects", toolTip: "Show sessions across all projects")
+    private let refreshSessionsButton = PhasmHoverButton(
+        symbolName: "arrow.clockwise",
+        pointSize: 11.5,
+        weight: .medium,
+        cornerRadius: PhasmRadius.s,
+        toolTip: "Refresh sessions"
+    )
+    private let sessionsToolbarDivider = PhasmHairlineView(orientation: .horizontal)
+    private let sessionsScrollView = NSScrollView()
+    private let sessionsDocumentView = PhasmFlippedView()
+    private let sessionsStackView = NSStackView()
+    private let sessionsStateStack = NSStackView()
+    private let sessionsStateLabel = NSTextField(labelWithString: "")
+    private let showAllProjectsButton = PromptActionButton(
+        title: "Show all projects",
+        symbolName: nil,
+        style: .secondary,
+        toolTip: "List sessions across all projects"
+    )
+
+    // Subview B: Selected Session Journal (in-tab drill-down)
+    private let sessionsDetailView = NSView()
+    private let detailHeaderBar = NSView()
+    private let detailBackButton = PhasmHoverButton(
+        symbolName: "chevron.left",
+        pointSize: 13,
+        weight: .semibold,
+        cornerRadius: PhasmRadius.s,
+        toolTip: "Back to sessions"
+    )
+    private let detailTitleLabel = NSTextField(labelWithString: "")
+    private let detailSubtitleMeta = AgentMetaLineView()
+    private let detailHeaderDivider = PhasmHairlineView(orientation: .horizontal)
+    private let detailToolbar = NSView()
+    private let detailSearchField = AgentPanelSearchBar(placeholder: "Search journal…")
+    private let detailToolbarDivider = PhasmHairlineView(orientation: .horizontal)
+    private let detailTimelineView = AgentTimelineJournalView(allowInsert: false)
+    private let detailFooterDivider = PhasmHairlineView(orientation: .horizontal)
+    private let detailFooterBar = NSView()
+    private let detailFooterHintLabel = NSTextField(labelWithString: "Viewing past session")
+    private let detailResumeButton = PromptActionButton(
+        title: "Resume in TUI",
+        symbolName: "arrow.up.right",
+        iconPosition: .trailing,
+        style: .primary,
+        toolTip: "Resume this session in a new terminal tab"
+    )
+
+    // State
+    private(set) var activeTab: AgentPanelTab = .compose
+    private var upperMode: ComposeUpperMode = .journal
+    private var allSessions: [AgentDiscoveredSession] = []
+    private var isSessionsLoading = false
+    private(set) var includeAllProjects = false
+    private(set) var selectedDetailSession: AgentDiscoveredSession?
+
+    private var activeThreadMessages: [AgentThreadMessage] = []
+    private var isActiveThreadLoading = false
+    private var detailThreadMessages: [AgentThreadMessage] = []
+    private var isDetailThreadLoading = false
+
+    private var capabilitiesSnapshot = AgentCapabilitiesSnapshot.empty
+    private var isCapabilitiesLoading = false
+    private var hasLoadedCapabilities = false
+
     private var isMentionLoading = false
     private var mentionEntries: [ProjectFileEntry] = []
     private var activeMentionRange: NSRange?
@@ -562,6 +710,10 @@ final class AgentPromptOverlayView: NSView, PhasmThemeRefreshable, NSTextViewDel
         fatalError("init(coder:) has not been implemented")
     }
 
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+    }
+
     override var mouseDownCanMoveWindow: Bool { false }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -569,6 +721,11 @@ final class AgentPromptOverlayView: NSView, PhasmThemeRefreshable, NSTextViewDel
     override func layout() {
         super.layout()
         updateScrollableHeights()
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        applyAppearance()
     }
 
     override func viewDidChangeEffectiveAppearance() {
@@ -589,32 +746,160 @@ final class AgentPromptOverlayView: NSView, PhasmThemeRefreshable, NSTextViewDel
     }
 
     func handleEscape() {
-        if isMentionActive {
-            dismissMentionList()
-        } else {
-            onDismiss?()
+        if activeTab == .compose {
+            if upperMode == .files {
+                dismissMentionList()
+                return
+            }
+            if upperMode == .skills {
+                setUpperMode(.journal)
+                focusEditor()
+                return
+            }
+        } else if activeTab == .sessions, selectedDetailSession != nil {
+            exitSessionDetail()
+            return
         }
+        onDismiss?()
     }
 
     func dismissTransientPopovers() {
         dismissMentionList()
+        if upperMode == .skills {
+            setUpperMode(.journal)
+        }
+    }
+
+    func resetForPresent() {
+        selectedDetailSession = nil
+        composeJournalSearchField.stringValue = ""
+        composeTimelineView.setSearchQuery("")
+        skillsSearchField.stringValue = ""
+        detailSearchField.stringValue = ""
+        detailTimelineView.setSearchQuery("")
+        dismissMentionList()
+        setUpperMode(.journal)
+        syncSessionsSubviewVisibility()
     }
 
     func refreshTheme() {
         applyAppearance()
     }
 
+    func selectTab(_ tab: AgentPanelTab, notify: Bool = true) {
+        let changed = activeTab != tab
+        activeTab = tab
+        tabsBar.select(tab, notify: false)
+        if tab != .compose {
+            dismissMentionList()
+            if upperMode == .skills {
+                setUpperMode(.journal)
+            }
+        }
+        syncActiveTabVisibility()
+        updateScrollableHeights()
+        if tab == .compose {
+            focusEditor()
+        }
+        if notify && changed {
+            onTabSelected?(tab)
+        }
+    }
+
+    // MARK: - Data Setters
+
+    func setActiveThreadLoading(_ loading: Bool) {
+        isActiveThreadLoading = loading
+        if loading {
+            composeTimelineView.setLoading(true, message: "Loading journal…")
+            updateComposeSessionSubbar()
+        } else {
+            refreshComposeTimeline(scrollToBottom: false)
+        }
+    }
+
+    func setActiveThreadMessages(_ messages: [AgentThreadMessage]) {
+        isActiveThreadLoading = false
+        activeThreadMessages = messages
+        let hasQuery = !composeJournalSearchField.stringValue
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .isEmpty
+        refreshComposeTimeline(scrollToBottom: !hasQuery)
+    }
+
+    func setSessionsLoading(_ loading: Bool) {
+        isSessionsLoading = loading
+        rebuildSessionRows()
+    }
+
+    func setSessions(_ sessions: [AgentDiscoveredSession]) {
+        isSessionsLoading = false
+        allSessions = sessions
+        tabsBar.setSessionsCount(sessions.isEmpty ? nil : sessions.count)
+        rebuildSessionRows()
+        updateComposeSessionSubbar()
+    }
+
+    func setDetailThreadLoading(_ loading: Bool, session: AgentDiscoveredSession) {
+        selectedDetailSession = session
+        isDetailThreadLoading = loading
+        syncDetailHeader(for: session)
+        syncSessionsSubviewVisibility()
+        detailTimelineView.setLoading(loading, message: "Loading session journal…")
+    }
+
+    func setDetailThreadMessages(_ messages: [AgentThreadMessage], session: AgentDiscoveredSession) {
+        selectedDetailSession = session
+        isDetailThreadLoading = false
+        detailThreadMessages = messages
+        syncDetailHeader(for: session)
+        syncSessionsSubviewVisibility()
+        let entries = AgentTimelineEntry.build(
+            from: messages,
+            agentKind: session.agentKind,
+            assistantName: Self.assistantDisplayName(for: session.agentKind)
+        )
+        let hasQuery = !detailSearchField.stringValue
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .isEmpty
+        detailTimelineView.setEntries(
+            entries,
+            sessionKey: "detail-\(session.id)",
+            emptyHint: "No messages in this session",
+            scrollToBottom: !hasQuery
+        )
+    }
+
+    func setCapabilitiesLoading(_ loading: Bool) {
+        isCapabilitiesLoading = loading
+        rebuildSkillsRows()
+    }
+
+    func setCapabilities(_ snapshot: AgentCapabilitiesSnapshot) {
+        isCapabilitiesLoading = false
+        hasLoadedCapabilities = true
+        capabilitiesSnapshot = snapshot
+        rebuildSkillsRows()
+    }
+
     func update(
         context: AgentPromptContext,
         history: [PromptHistoryEntry]
     ) {
+        let externalIDChanged = currentContext?.externalSessionID != context.externalSessionID
         currentContext = context
         applyContext(context)
 
         let cappedHistory = Array(history.suffix(PromptHistoryBuffer.defaultCapacity))
-        if currentHistory != cappedHistory {
+        let historyChanged = currentHistory != cappedHistory
+        if historyChanged {
             currentHistory = cappedHistory
-            rebuildHistoryRows()
+        }
+        if externalIDChanged || (historyChanged && context.externalSessionID == nil) {
+            refreshComposeTimeline(scrollToBottom: true)
+        }
+        if externalIDChanged && activeTab == .sessions && selectedDetailSession == nil {
+            rebuildSessionRows()
         }
         updateScrollableHeights()
     }
@@ -673,13 +958,10 @@ final class AgentPromptOverlayView: NSView, PhasmThemeRefreshable, NSTextViewDel
         let shouldBeCompact = cardWidth < CGFloat(PromptOverlaySizing.compactWidthThreshold)
         guard isCompactLayout != shouldBeCompact else { return }
         isCompactLayout = shouldBeCompact
-        if let currentContext {
-            applyContext(currentContext)
-        }
-        placeholderLabel.stringValue = isCompactLayout
+        placeholderLabel.stringValue =
+            isCompactLayout
             ? "Write a prompt…"
-            : "Write a prompt… (@ to mention files)"
-        shortcutHintLabel.isHidden = isCompactLayout
+            : "Write a prompt… (@ files, / skills)"
     }
 
     func textDidChange(_ notification: Notification) {
@@ -691,9 +973,11 @@ final class AgentPromptOverlayView: NSView, PhasmThemeRefreshable, NSTextViewDel
     }
 
     func textViewDidChangeSelection(_ notification: Notification) {
-        guard !isUpdatingTextProgrammatically, isMentionActive else { return }
+        guard !isUpdatingTextProgrammatically, upperMode == .files else { return }
         updateMentionAutocomplete()
     }
+
+    // MARK: - Setup Views
 
     private func setupViews() {
         bodyStack.orientation = .vertical
@@ -702,14 +986,19 @@ final class AgentPromptOverlayView: NSView, PhasmThemeRefreshable, NSTextViewDel
         bodyStack.translatesAutoresizingMaskIntoConstraints = false
 
         setupHeader()
+        setupTabsBar()
         setupUpperSection()
         setupComposer()
+        setupSessionsTab()
 
         bodyStack.addArrangedSubview(headerView)
         bodyStack.addArrangedSubview(headerDivider)
+        bodyStack.addArrangedSubview(tabsBar)
+        bodyStack.addArrangedSubview(tabsDivider)
         bodyStack.addArrangedSubview(upperContainer)
         bodyStack.addArrangedSubview(upperDivider)
         bodyStack.addArrangedSubview(composerContainer)
+        bodyStack.addArrangedSubview(sessionsContainer)
 
         addSubview(bodyStack)
 
@@ -721,10 +1010,15 @@ final class AgentPromptOverlayView: NSView, PhasmThemeRefreshable, NSTextViewDel
 
             headerView.widthAnchor.constraint(equalTo: bodyStack.widthAnchor),
             headerDivider.widthAnchor.constraint(equalTo: bodyStack.widthAnchor),
+            tabsBar.widthAnchor.constraint(equalTo: bodyStack.widthAnchor),
+            tabsDivider.widthAnchor.constraint(equalTo: bodyStack.widthAnchor),
             upperContainer.widthAnchor.constraint(equalTo: bodyStack.widthAnchor),
             upperDivider.widthAnchor.constraint(equalTo: bodyStack.widthAnchor),
             composerContainer.widthAnchor.constraint(equalTo: bodyStack.widthAnchor),
+            sessionsContainer.widthAnchor.constraint(equalTo: bodyStack.widthAnchor),
         ])
+
+        syncActiveTabVisibility()
     }
 
     private func setupHeader() {
@@ -733,79 +1027,169 @@ final class AgentPromptOverlayView: NSView, PhasmThemeRefreshable, NSTextViewDel
             self?.onResetPlacement?()
         }
 
+        agentIconBadge.wantsLayer = true
+        agentIconBadge.layer?.cornerRadius = PhasmRadius.s
+        agentIconBadge.translatesAutoresizingMaskIntoConstraints = false
+
         agentIconView.translatesAutoresizingMaskIntoConstraints = false
         agentIconView.imageScaling = .scaleProportionallyDown
+        agentIconBadge.addSubview(agentIconView)
 
-        titleLabel.font = .systemFont(ofSize: 13, weight: .semibold)
+        titleLabel.font = .systemFont(ofSize: 13.5, weight: .semibold)
         titleLabel.lineBreakMode = .byTruncatingTail
         titleLabel.usesSingleLineMode = true
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
-        titleLabel.setContentHuggingPriority(.defaultHigh, for: .horizontal)
+        titleLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
         titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
-        subtitleLabel.font = .systemFont(ofSize: 11.5, weight: .regular)
-        subtitleLabel.lineBreakMode = .byTruncatingTail
-        subtitleLabel.usesSingleLineMode = true
-        subtitleLabel.translatesAutoresizingMaskIntoConstraints = false
-        subtitleLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        subtitleLabel.setContentCompressionResistancePriority(.fittingSizeCompression, for: .horizontal)
-        subtitleLabel.isHidden = true
+        collapseButton.target = self
+        collapseButton.action = #selector(collapseButtonTapped)
+        collapseButton.setAccessibilityLabel("Collapse panel")
 
-        statusPillView.isHidden = true
-
-        let leadingStack = NSStackView(views: [agentIconView, titleLabel, subtitleLabel, statusPillView])
-        leadingStack.orientation = .horizontal
-        leadingStack.alignment = .centerY
-        leadingStack.spacing = 6
-        leadingStack.translatesAutoresizingMaskIntoConstraints = false
-        leadingStack.setHuggingPriority(.defaultLow, for: .horizontal)
-        leadingStack.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-
-        headerView.addSubview(leadingStack)
+        headerView.addSubview(agentIconBadge)
+        headerView.addSubview(titleLabel)
+        headerView.addSubview(collapseButton)
 
         let headerHeightConstraint = headerView.heightAnchor.constraint(equalToConstant: Self.headerHeight)
         headerHeightConstraint.priority = NSLayoutConstraint.Priority(999)
 
-        let leadingTrailingConstraint = leadingStack.trailingAnchor.constraint(
-            lessThanOrEqualTo: headerView.trailingAnchor,
-            constant: -14
-        )
-        leadingTrailingConstraint.priority = NSLayoutConstraint.Priority(999)
-
         NSLayoutConstraint.activate([
             headerHeightConstraint,
 
-            agentIconView.widthAnchor.constraint(equalToConstant: 15),
-            agentIconView.heightAnchor.constraint(equalToConstant: 15),
+            agentIconBadge.leadingAnchor.constraint(equalTo: headerView.leadingAnchor, constant: 14),
+            agentIconBadge.centerYAnchor.constraint(equalTo: headerView.centerYAnchor),
+            agentIconBadge.widthAnchor.constraint(equalToConstant: 22),
+            agentIconBadge.heightAnchor.constraint(equalToConstant: 22),
 
-            leadingStack.leadingAnchor.constraint(equalTo: headerView.leadingAnchor, constant: 14),
-            leadingStack.centerYAnchor.constraint(equalTo: headerView.centerYAnchor),
-            leadingTrailingConstraint,
+            agentIconView.centerXAnchor.constraint(equalTo: agentIconBadge.centerXAnchor),
+            agentIconView.centerYAnchor.constraint(equalTo: agentIconBadge.centerYAnchor),
+            agentIconView.widthAnchor.constraint(equalToConstant: 14),
+            agentIconView.heightAnchor.constraint(equalToConstant: 14),
+
+            titleLabel.leadingAnchor.constraint(equalTo: agentIconBadge.trailingAnchor, constant: 8),
+            titleLabel.centerYAnchor.constraint(equalTo: headerView.centerYAnchor),
+            titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: collapseButton.leadingAnchor, constant: -8),
+
+            collapseButton.trailingAnchor.constraint(equalTo: headerView.trailingAnchor, constant: -10),
+            collapseButton.centerYAnchor.constraint(equalTo: headerView.centerYAnchor),
+            collapseButton.widthAnchor.constraint(equalToConstant: 26),
+            collapseButton.heightAnchor.constraint(equalToConstant: 26),
         ])
+    }
+
+    private func setupTabsBar() {
+        tabsBar.onSelectTab = { [weak self] tab in
+            self?.selectTab(tab)
+        }
+        let heightConstraint = tabsBar.heightAnchor.constraint(equalToConstant: Self.tabsBarHeight)
+        heightConstraint.priority = NSLayoutConstraint.Priority(999)
+        heightConstraint.isActive = true
     }
 
     private func setupUpperSection() {
         upperContainer.translatesAutoresizingMaskIntoConstraints = false
-        upperContainer.isHidden = true
-        upperDivider.isHidden = true
 
-        historyStackView.orientation = .vertical
-        historyStackView.alignment = .leading
-        historyStackView.spacing = 2
-        historyStackView.translatesAutoresizingMaskIntoConstraints = false
+        setupComposeJournalMode()
+        setupMentionMode()
+        setupSkillsMode()
 
-        historyDocumentView.translatesAutoresizingMaskIntoConstraints = false
-        historyDocumentView.addSubview(historyStackView)
+        upperContainer.addSubview(composeJournalContainer)
+        upperContainer.addSubview(mentionContainer)
+        upperContainer.addSubview(skillsContainer)
 
-        historyScrollView.translatesAutoresizingMaskIntoConstraints = false
-        historyScrollView.drawsBackground = false
-        historyScrollView.borderType = .noBorder
-        historyScrollView.hasVerticalScroller = true
-        historyScrollView.hasHorizontalScroller = false
-        historyScrollView.autohidesScrollers = true
-        historyScrollView.contentView.drawsBackground = false
-        historyScrollView.documentView = historyDocumentView
-        historyScrollView.isHidden = true
+        upperHeightConstraint = upperContainer.heightAnchor.constraint(equalToConstant: Self.preferredUpperHeight)
+        upperHeightConstraint.priority = NSLayoutConstraint.Priority(485)
+
+        NSLayoutConstraint.activate([
+            upperHeightConstraint,
+
+            composeJournalContainer.topAnchor.constraint(equalTo: upperContainer.topAnchor),
+            composeJournalContainer.leadingAnchor.constraint(equalTo: upperContainer.leadingAnchor),
+            composeJournalContainer.trailingAnchor.constraint(equalTo: upperContainer.trailingAnchor),
+            composeJournalContainer.bottomAnchor.constraint(equalTo: upperContainer.bottomAnchor),
+
+            mentionContainer.topAnchor.constraint(equalTo: upperContainer.topAnchor),
+            mentionContainer.leadingAnchor.constraint(equalTo: upperContainer.leadingAnchor),
+            mentionContainer.trailingAnchor.constraint(equalTo: upperContainer.trailingAnchor),
+            mentionContainer.bottomAnchor.constraint(equalTo: upperContainer.bottomAnchor),
+
+            skillsContainer.topAnchor.constraint(equalTo: upperContainer.topAnchor),
+            skillsContainer.leadingAnchor.constraint(equalTo: upperContainer.leadingAnchor),
+            skillsContainer.trailingAnchor.constraint(equalTo: upperContainer.trailingAnchor),
+            skillsContainer.bottomAnchor.constraint(equalTo: upperContainer.bottomAnchor),
+        ])
+
+        syncUpperModeVisibility()
+    }
+
+    private func setupComposeJournalMode() {
+        composeJournalContainer.translatesAutoresizingMaskIntoConstraints = false
+
+        composeJournalStack.orientation = .vertical
+        composeJournalStack.alignment = .leading
+        composeJournalStack.spacing = 0
+        composeJournalStack.translatesAutoresizingMaskIntoConstraints = false
+
+        composeJournalToolbar.translatesAutoresizingMaskIntoConstraints = false
+        composeJournalSearchField.onTextChanged = { [weak self] query in
+            self?.composeTimelineView.setSearchQuery(query)
+        }
+        composeJournalToolbar.addSubview(composeJournalSearchField)
+
+        composeSessionSubbar.translatesAutoresizingMaskIntoConstraints = false
+        composeSessionSubbar.isHidden = true
+        composeSessionSubbarDivider.isHidden = true
+
+        composeSessionSubbar.addSubview(composeSessionSubbarMeta)
+
+        composeTimelineView.onInsertIntoCompose = { [weak self] text in
+            guard let self else { return }
+            self.setDraftText(text)
+            self.onDraftChanged?(text)
+            self.focusEditor()
+        }
+
+        composeJournalStack.addArrangedSubview(composeJournalToolbar)
+        composeJournalStack.addArrangedSubview(composeJournalToolbarDivider)
+        composeJournalStack.addArrangedSubview(composeSessionSubbar)
+        composeJournalStack.addArrangedSubview(composeSessionSubbarDivider)
+        composeJournalStack.addArrangedSubview(composeTimelineView)
+        composeJournalContainer.addSubview(composeJournalStack)
+
+        let toolbarHeight = composeJournalToolbar.heightAnchor.constraint(equalToConstant: 46)
+        toolbarHeight.priority = NSLayoutConstraint.Priority(999)
+        let subbarHeight = composeSessionSubbar.heightAnchor.constraint(equalToConstant: 26)
+        subbarHeight.priority = NSLayoutConstraint.Priority(999)
+
+        NSLayoutConstraint.activate([
+            composeJournalStack.topAnchor.constraint(equalTo: composeJournalContainer.topAnchor),
+            composeJournalStack.leadingAnchor.constraint(equalTo: composeJournalContainer.leadingAnchor),
+            composeJournalStack.trailingAnchor.constraint(equalTo: composeJournalContainer.trailingAnchor),
+            composeJournalStack.bottomAnchor.constraint(equalTo: composeJournalContainer.bottomAnchor),
+
+            composeJournalToolbar.widthAnchor.constraint(equalTo: composeJournalStack.widthAnchor),
+            toolbarHeight,
+            composeJournalToolbarDivider.widthAnchor.constraint(equalTo: composeJournalStack.widthAnchor),
+
+            composeJournalSearchField.leadingAnchor.constraint(equalTo: composeJournalToolbar.leadingAnchor, constant: 12),
+            composeJournalSearchField.trailingAnchor.constraint(equalTo: composeJournalToolbar.trailingAnchor, constant: -12),
+            composeJournalSearchField.centerYAnchor.constraint(equalTo: composeJournalToolbar.centerYAnchor),
+
+            composeSessionSubbar.widthAnchor.constraint(equalTo: composeJournalStack.widthAnchor),
+            subbarHeight,
+            composeSessionSubbarDivider.widthAnchor.constraint(equalTo: composeJournalStack.widthAnchor),
+
+            composeSessionSubbarMeta.leadingAnchor.constraint(equalTo: composeSessionSubbar.leadingAnchor, constant: 14),
+            composeSessionSubbarMeta.trailingAnchor.constraint(equalTo: composeSessionSubbar.trailingAnchor, constant: -14),
+            composeSessionSubbarMeta.centerYAnchor.constraint(equalTo: composeSessionSubbar.centerYAnchor),
+
+            composeTimelineView.widthAnchor.constraint(equalTo: composeJournalStack.widthAnchor),
+        ])
+    }
+
+    private func setupMentionMode() {
+        mentionContainer.translatesAutoresizingMaskIntoConstraints = false
+        mentionContainer.isHidden = true
 
         let mentionColumn = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("PromptMentionFileColumn"))
         mentionColumn.resizingMask = .autoresizingMask
@@ -829,65 +1213,134 @@ final class AgentPromptOverlayView: NSView, PhasmThemeRefreshable, NSTextViewDel
         mentionScrollView.autohidesScrollers = true
         mentionScrollView.contentView.drawsBackground = false
         mentionScrollView.documentView = mentionTableView
-        mentionScrollView.isHidden = true
 
         mentionEmptyLabel.font = .systemFont(ofSize: 12)
         mentionEmptyLabel.alignment = .center
         mentionEmptyLabel.translatesAutoresizingMaskIntoConstraints = false
         mentionEmptyLabel.isHidden = true
 
-        upperContainer.addSubview(historyScrollView)
-        upperContainer.addSubview(mentionScrollView)
-        upperContainer.addSubview(mentionEmptyLabel)
-
-        upperHeightConstraint = upperContainer.heightAnchor.constraint(equalToConstant: 0)
-        upperHeightConstraint.priority = NSLayoutConstraint.Priority(485)
+        mentionContainer.addSubview(mentionScrollView)
+        mentionContainer.addSubview(mentionEmptyLabel)
 
         NSLayoutConstraint.activate([
-            upperHeightConstraint,
-
-            historyScrollView.topAnchor.constraint(equalTo: upperContainer.topAnchor),
-            historyScrollView.leadingAnchor.constraint(equalTo: upperContainer.leadingAnchor),
-            historyScrollView.trailingAnchor.constraint(equalTo: upperContainer.trailingAnchor),
-            historyScrollView.bottomAnchor.constraint(equalTo: upperContainer.bottomAnchor),
-
-            historyDocumentView.widthAnchor.constraint(equalTo: historyScrollView.contentView.widthAnchor),
-
-            historyStackView.topAnchor.constraint(
-                equalTo: historyDocumentView.topAnchor,
-                constant: Self.historyVerticalPadding
-            ),
-            historyStackView.leadingAnchor.constraint(
-                equalTo: historyDocumentView.leadingAnchor,
-                constant: Self.historyHorizontalPadding
-            ),
-            historyStackView.trailingAnchor.constraint(
-                equalTo: historyDocumentView.trailingAnchor,
-                constant: -Self.historyHorizontalPadding
-            ),
-            historyStackView.bottomAnchor.constraint(
-                equalTo: historyDocumentView.bottomAnchor,
-                constant: -Self.historyVerticalPadding
-            ),
-
             mentionScrollView.topAnchor.constraint(
-                equalTo: upperContainer.topAnchor,
+                equalTo: mentionContainer.topAnchor,
                 constant: Self.mentionVerticalPadding
             ),
-            mentionScrollView.leadingAnchor.constraint(equalTo: upperContainer.leadingAnchor, constant: 6),
-            mentionScrollView.trailingAnchor.constraint(equalTo: upperContainer.trailingAnchor, constant: -6),
+            mentionScrollView.leadingAnchor.constraint(equalTo: mentionContainer.leadingAnchor, constant: 6),
+            mentionScrollView.trailingAnchor.constraint(equalTo: mentionContainer.trailingAnchor, constant: -6),
             mentionScrollView.bottomAnchor.constraint(
-                equalTo: upperContainer.bottomAnchor,
+                equalTo: mentionContainer.bottomAnchor,
                 constant: -Self.mentionVerticalPadding
             ),
 
-            mentionEmptyLabel.centerXAnchor.constraint(equalTo: upperContainer.centerXAnchor),
-            mentionEmptyLabel.centerYAnchor.constraint(equalTo: upperContainer.centerYAnchor),
+            mentionEmptyLabel.centerXAnchor.constraint(equalTo: mentionContainer.centerXAnchor),
+            mentionEmptyLabel.centerYAnchor.constraint(equalTo: mentionContainer.centerYAnchor),
+        ])
+    }
+
+    private func setupSkillsMode() {
+        skillsContainer.translatesAutoresizingMaskIntoConstraints = false
+        skillsContainer.isHidden = true
+
+        skillsToolbar.translatesAutoresizingMaskIntoConstraints = false
+
+        skillsSearchField.onTextChanged = { [weak self] _ in
+            self?.rebuildSkillsRows()
+        }
+
+        refreshSkillsButton.target = self
+        refreshSkillsButton.action = #selector(refreshSkillsTapped)
+        refreshSkillsButton.setAccessibilityLabel("Refresh skills and MCP")
+
+        skillsToolbar.addSubview(skillsSearchField)
+        skillsToolbar.addSubview(refreshSkillsButton)
+
+        skillsStackView.orientation = .vertical
+        skillsStackView.alignment = .leading
+        skillsStackView.spacing = 2
+        skillsStackView.translatesAutoresizingMaskIntoConstraints = false
+
+        skillsDocumentView.translatesAutoresizingMaskIntoConstraints = false
+        skillsDocumentView.addSubview(skillsStackView)
+
+        skillsScrollView.translatesAutoresizingMaskIntoConstraints = false
+        skillsScrollView.drawsBackground = false
+        skillsScrollView.borderType = .noBorder
+        skillsScrollView.hasVerticalScroller = true
+        skillsScrollView.hasHorizontalScroller = false
+        skillsScrollView.autohidesScrollers = true
+        skillsScrollView.contentView.drawsBackground = false
+        skillsScrollView.contentView.postsBoundsChangedNotifications = true
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(clipViewBoundsDidChange(_:)),
+            name: NSView.boundsDidChangeNotification,
+            object: skillsScrollView.contentView
+        )
+        skillsScrollView.documentView = skillsDocumentView
+
+        skillsStateLabel.font = .systemFont(ofSize: 12, weight: .regular)
+        skillsStateLabel.alignment = .center
+        skillsStateLabel.maximumNumberOfLines = 3
+        skillsStateLabel.preferredMaxLayoutWidth = 320
+        skillsStateLabel.translatesAutoresizingMaskIntoConstraints = false
+        skillsStateLabel.isHidden = true
+
+        skillsContainer.addSubview(skillsToolbar)
+        skillsContainer.addSubview(skillsToolbarDivider)
+        skillsContainer.addSubview(skillsScrollView)
+        skillsContainer.addSubview(skillsStateLabel)
+
+        let toolbarHeight = skillsToolbar.heightAnchor.constraint(equalToConstant: 46)
+        toolbarHeight.priority = NSLayoutConstraint.Priority(999)
+
+        NSLayoutConstraint.activate([
+            skillsToolbar.topAnchor.constraint(equalTo: skillsContainer.topAnchor),
+            skillsToolbar.leadingAnchor.constraint(equalTo: skillsContainer.leadingAnchor),
+            skillsToolbar.trailingAnchor.constraint(equalTo: skillsContainer.trailingAnchor),
+            toolbarHeight,
+
+            skillsSearchField.leadingAnchor.constraint(equalTo: skillsToolbar.leadingAnchor, constant: 12),
+            skillsSearchField.centerYAnchor.constraint(equalTo: skillsToolbar.centerYAnchor),
+
+            refreshSkillsButton.leadingAnchor.constraint(equalTo: skillsSearchField.trailingAnchor, constant: 6),
+            refreshSkillsButton.trailingAnchor.constraint(equalTo: skillsToolbar.trailingAnchor, constant: -10),
+            refreshSkillsButton.centerYAnchor.constraint(equalTo: skillsToolbar.centerYAnchor),
+            refreshSkillsButton.widthAnchor.constraint(equalToConstant: 24),
+            refreshSkillsButton.heightAnchor.constraint(equalToConstant: 24),
+
+            skillsToolbarDivider.topAnchor.constraint(equalTo: skillsToolbar.bottomAnchor),
+            skillsToolbarDivider.leadingAnchor.constraint(equalTo: skillsContainer.leadingAnchor),
+            skillsToolbarDivider.trailingAnchor.constraint(equalTo: skillsContainer.trailingAnchor),
+
+            skillsScrollView.topAnchor.constraint(equalTo: skillsToolbarDivider.bottomAnchor),
+            skillsScrollView.leadingAnchor.constraint(equalTo: skillsContainer.leadingAnchor),
+            skillsScrollView.trailingAnchor.constraint(equalTo: skillsContainer.trailingAnchor),
+            skillsScrollView.bottomAnchor.constraint(equalTo: skillsContainer.bottomAnchor),
+
+            skillsDocumentView.widthAnchor.constraint(equalTo: skillsScrollView.contentView.widthAnchor),
+
+            skillsStackView.topAnchor.constraint(equalTo: skillsDocumentView.topAnchor, constant: 6),
+            skillsStackView.leadingAnchor.constraint(equalTo: skillsDocumentView.leadingAnchor, constant: 6),
+            skillsStackView.trailingAnchor.constraint(equalTo: skillsDocumentView.trailingAnchor, constant: -6),
+            skillsStackView.bottomAnchor.constraint(equalTo: skillsDocumentView.bottomAnchor, constant: -6),
+
+            skillsStateLabel.centerXAnchor.constraint(equalTo: skillsScrollView.centerXAnchor),
+            skillsStateLabel.centerYAnchor.constraint(equalTo: skillsScrollView.centerYAnchor),
+            skillsStateLabel.leadingAnchor.constraint(greaterThanOrEqualTo: skillsContainer.leadingAnchor, constant: 24),
+            skillsStateLabel.trailingAnchor.constraint(lessThanOrEqualTo: skillsContainer.trailingAnchor, constant: -24),
         ])
     }
 
     private func setupComposer() {
         composerContainer.translatesAutoresizingMaskIntoConstraints = false
+        composerContainer.wantsLayer = true
+
+        composeBox.translatesAutoresizingMaskIntoConstraints = false
+        composeBox.wantsLayer = true
+        composeBox.layer?.cornerRadius = 10
+        composeBox.layer?.borderWidth = 1
 
         attachmentsStackView.orientation = .horizontal
         attachmentsStackView.alignment = .centerY
@@ -917,7 +1370,7 @@ final class AgentPromptOverlayView: NSView, PhasmThemeRefreshable, NSTextViewDel
         textView.isAutomaticSpellingCorrectionEnabled = false
         textView.isAutomaticLinkDetectionEnabled = false
         textView.font = .systemFont(ofSize: 13, weight: .regular)
-        textView.textContainerInset = NSSize(width: 0, height: 8)
+        textView.textContainerInset = NSSize(width: 0, height: 6)
         textView.textContainer?.lineFragmentPadding = 4
         textView.textContainer?.widthTracksTextView = true
         textView.isHorizontallyResizable = false
@@ -935,7 +1388,7 @@ final class AgentPromptOverlayView: NSView, PhasmThemeRefreshable, NSTextViewDel
             self?.handleEscape()
         }
         textView.onHandleNavigationKey = { [weak self] key in
-            guard let self, self.isMentionActive else { return false }
+            guard let self, self.upperMode == .files else { return false }
             switch key {
             case .up:
                 self.moveMentionSelection(delta: -1)
@@ -967,18 +1420,15 @@ final class AgentPromptOverlayView: NSView, PhasmThemeRefreshable, NSTextViewDel
 
         footerRow.translatesAutoresizingMaskIntoConstraints = false
 
-        attachMenuButton.target = self
-        attachMenuButton.action = #selector(attachMenuTapped)
-        attachMenuButton.setAccessibilityLabel("Add files or images")
-
-        shortcutHintLabel.font = .systemFont(ofSize: 10.5, weight: .regular)
-        shortcutHintLabel.usesSingleLineMode = true
-        shortcutHintLabel.lineBreakMode = .byTruncatingTail
-        shortcutHintLabel.translatesAutoresizingMaskIntoConstraints = false
-        shortcutHintLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        shortcutHintLabel.setContentCompressionResistancePriority(.fittingSizeCompression, for: .horizontal)
-        shortcutHintLabel.isHidden = isCompactLayout
-
+        skillsChipButton.onTap = { [weak self] in
+            self?.toggleSkillsMode()
+        }
+        filesChipButton.onTap = { [weak self] in
+            self?.triggerMentionFromButton()
+        }
+        attachImageButton.onTap = { [weak self] in
+            self?.menuAttachImage()
+        }
         pasteButton.onTap = { [weak self] in
             self?.triggerPasteWithoutSending()
         }
@@ -986,15 +1436,21 @@ final class AgentPromptOverlayView: NSView, PhasmThemeRefreshable, NSTextViewDel
             self?.triggerSubmit()
         }
 
-        footerRow.addSubview(attachMenuButton)
-        footerRow.addSubview(shortcutHintLabel)
+        let leftToolsStack = NSStackView(views: [skillsChipButton, filesChipButton, attachImageButton])
+        leftToolsStack.orientation = .horizontal
+        leftToolsStack.alignment = .centerY
+        leftToolsStack.spacing = 4
+        leftToolsStack.translatesAutoresizingMaskIntoConstraints = false
+
+        footerRow.addSubview(leftToolsStack)
         footerRow.addSubview(pasteButton)
         footerRow.addSubview(sendButton)
 
-        composerContainer.addSubview(attachmentsScrollView)
-        composerContainer.addSubview(editorScrollView)
-        composerContainer.addSubview(placeholderLabel)
-        composerContainer.addSubview(footerRow)
+        composeBox.addSubview(attachmentsScrollView)
+        composeBox.addSubview(editorScrollView)
+        composeBox.addSubview(placeholderLabel)
+        composeBox.addSubview(footerRow)
+        composerContainer.addSubview(composeBox)
 
         attachmentsHeightConstraint = attachmentsScrollView.heightAnchor.constraint(equalToConstant: 0)
         attachmentsHeightConstraint.priority = NSLayoutConstraint.Priority(999)
@@ -1010,25 +1466,15 @@ final class AgentPromptOverlayView: NSView, PhasmThemeRefreshable, NSTextViewDel
         let footerHeightConstraint = footerRow.heightAnchor.constraint(equalToConstant: Self.composerFooterHeight)
         footerHeightConstraint.priority = NSLayoutConstraint.Priority(999)
 
-        let footerBottomConstraint = footerRow.bottomAnchor.constraint(
-            equalTo: composerContainer.bottomAnchor,
-            constant: -Self.composerBottomInset
-        )
-        footerBottomConstraint.priority = NSLayoutConstraint.Priority(999)
-
-        let hintTrailingConstraint = shortcutHintLabel.trailingAnchor.constraint(
-            lessThanOrEqualTo: pasteButton.leadingAnchor,
-            constant: -6
-        )
-        hintTrailingConstraint.priority = NSLayoutConstraint.Priority(999)
-
         NSLayoutConstraint.activate([
-            attachmentsScrollView.topAnchor.constraint(
-                equalTo: composerContainer.topAnchor,
-                constant: Self.composerTopInset
-            ),
-            attachmentsScrollView.leadingAnchor.constraint(equalTo: composerContainer.leadingAnchor, constant: 14),
-            attachmentsScrollView.trailingAnchor.constraint(equalTo: composerContainer.trailingAnchor, constant: -14),
+            composeBox.topAnchor.constraint(equalTo: composerContainer.topAnchor, constant: Self.composerBoxPadding),
+            composeBox.leadingAnchor.constraint(equalTo: composerContainer.leadingAnchor, constant: 12),
+            composeBox.trailingAnchor.constraint(equalTo: composerContainer.trailingAnchor, constant: -12),
+            composeBox.bottomAnchor.constraint(equalTo: composerContainer.bottomAnchor, constant: -Self.composerBoxPadding),
+
+            attachmentsScrollView.topAnchor.constraint(equalTo: composeBox.topAnchor, constant: 6),
+            attachmentsScrollView.leadingAnchor.constraint(equalTo: composeBox.leadingAnchor, constant: 8),
+            attachmentsScrollView.trailingAnchor.constraint(equalTo: composeBox.trailingAnchor, constant: -8),
             attachmentsHeightConstraint,
 
             attachmentsStackView.topAnchor.constraint(equalTo: attachmentsScrollView.contentView.topAnchor),
@@ -1036,37 +1482,23 @@ final class AgentPromptOverlayView: NSView, PhasmThemeRefreshable, NSTextViewDel
             attachmentsStackView.leadingAnchor.constraint(equalTo: attachmentsScrollView.contentView.leadingAnchor),
 
             editorTopConstraint,
-            editorScrollView.leadingAnchor.constraint(
-                equalTo: composerContainer.leadingAnchor,
-                constant: Self.editorHorizontalInset
-            ),
-            editorScrollView.trailingAnchor.constraint(
-                equalTo: composerContainer.trailingAnchor,
-                constant: -Self.editorHorizontalInset
-            ),
+            editorScrollView.leadingAnchor.constraint(equalTo: composeBox.leadingAnchor, constant: 6),
+            editorScrollView.trailingAnchor.constraint(equalTo: composeBox.trailingAnchor, constant: -6),
             editorHeightConstraint,
 
-            placeholderLabel.topAnchor.constraint(equalTo: editorScrollView.topAnchor, constant: 8),
+            placeholderLabel.topAnchor.constraint(equalTo: editorScrollView.topAnchor, constant: 6),
             placeholderLabel.leadingAnchor.constraint(equalTo: editorScrollView.leadingAnchor, constant: 4),
             placeholderLabel.trailingAnchor.constraint(lessThanOrEqualTo: editorScrollView.trailingAnchor, constant: -4),
 
-            footerRow.topAnchor.constraint(
-                equalTo: editorScrollView.bottomAnchor,
-                constant: Self.composerFooterTopGap
-            ),
-            footerRow.leadingAnchor.constraint(equalTo: composerContainer.leadingAnchor, constant: 10),
-            footerRow.trailingAnchor.constraint(equalTo: composerContainer.trailingAnchor, constant: -12),
-            footerBottomConstraint,
+            footerRow.topAnchor.constraint(equalTo: editorScrollView.bottomAnchor, constant: Self.composerFooterTopGap),
+            footerRow.leadingAnchor.constraint(equalTo: composeBox.leadingAnchor, constant: 8),
+            footerRow.trailingAnchor.constraint(equalTo: composeBox.trailingAnchor, constant: -8),
+            footerRow.bottomAnchor.constraint(equalTo: composeBox.bottomAnchor, constant: -7),
             footerHeightConstraint,
 
-            attachMenuButton.leadingAnchor.constraint(equalTo: footerRow.leadingAnchor),
-            attachMenuButton.centerYAnchor.constraint(equalTo: footerRow.centerYAnchor),
-            attachMenuButton.widthAnchor.constraint(equalToConstant: 24),
-            attachMenuButton.heightAnchor.constraint(equalToConstant: 24),
-
-            shortcutHintLabel.leadingAnchor.constraint(equalTo: attachMenuButton.trailingAnchor, constant: 6),
-            shortcutHintLabel.centerYAnchor.constraint(equalTo: footerRow.centerYAnchor),
-            hintTrailingConstraint,
+            leftToolsStack.leadingAnchor.constraint(equalTo: footerRow.leadingAnchor),
+            leftToolsStack.centerYAnchor.constraint(equalTo: footerRow.centerYAnchor),
+            leftToolsStack.trailingAnchor.constraint(lessThanOrEqualTo: pasteButton.leadingAnchor, constant: -6),
 
             sendButton.trailingAnchor.constraint(equalTo: footerRow.trailingAnchor),
             sendButton.centerYAnchor.constraint(equalTo: footerRow.centerYAnchor),
@@ -1078,80 +1510,719 @@ final class AgentPromptOverlayView: NSView, PhasmThemeRefreshable, NSTextViewDel
         syncComposerState()
     }
 
+    private func setupSessionsTab() {
+        sessionsContainer.translatesAutoresizingMaskIntoConstraints = false
+        sessionsContainer.isHidden = true
+
+        setupSessionsListSubview()
+        setupSessionsDetailSubview()
+
+        sessionsContainer.addSubview(sessionsListView)
+        sessionsContainer.addSubview(sessionsDetailView)
+
+        sessionsHeightConstraint = sessionsContainer.heightAnchor.constraint(
+            equalToConstant: Self.preferredSessionsContentHeight
+        )
+        sessionsHeightConstraint.priority = NSLayoutConstraint.Priority(485)
+
+        NSLayoutConstraint.activate([
+            sessionsHeightConstraint,
+
+            sessionsListView.topAnchor.constraint(equalTo: sessionsContainer.topAnchor),
+            sessionsListView.leadingAnchor.constraint(equalTo: sessionsContainer.leadingAnchor),
+            sessionsListView.trailingAnchor.constraint(equalTo: sessionsContainer.trailingAnchor),
+            sessionsListView.bottomAnchor.constraint(equalTo: sessionsContainer.bottomAnchor),
+
+            sessionsDetailView.topAnchor.constraint(equalTo: sessionsContainer.topAnchor),
+            sessionsDetailView.leadingAnchor.constraint(equalTo: sessionsContainer.leadingAnchor),
+            sessionsDetailView.trailingAnchor.constraint(equalTo: sessionsContainer.trailingAnchor),
+            sessionsDetailView.bottomAnchor.constraint(equalTo: sessionsContainer.bottomAnchor),
+        ])
+
+        syncSessionsSubviewVisibility()
+    }
+
+    private func setupSessionsListSubview() {
+        sessionsListView.translatesAutoresizingMaskIntoConstraints = false
+
+        sessionsToolbar.translatesAutoresizingMaskIntoConstraints = false
+
+        sessionsSearchField.onTextChanged = { [weak self] _ in
+            self?.rebuildSessionRows()
+        }
+        sessionsSearchField.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        sessionsSearchField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        allProjectsButton.isActive = includeAllProjects
+        allProjectsButton.onTap = { [weak self] in
+            self?.toggleAllProjects()
+        }
+
+        refreshSessionsButton.target = self
+        refreshSessionsButton.action = #selector(refreshSessionsTapped)
+        refreshSessionsButton.setAccessibilityLabel("Refresh sessions")
+
+        sessionsToolbar.addSubview(sessionsSearchField)
+        sessionsToolbar.addSubview(allProjectsButton)
+        sessionsToolbar.addSubview(refreshSessionsButton)
+
+        sessionsStackView.orientation = .vertical
+        sessionsStackView.alignment = .leading
+        sessionsStackView.spacing = 0
+        sessionsStackView.translatesAutoresizingMaskIntoConstraints = false
+
+        sessionsDocumentView.translatesAutoresizingMaskIntoConstraints = false
+        sessionsDocumentView.addSubview(sessionsStackView)
+
+        sessionsScrollView.translatesAutoresizingMaskIntoConstraints = false
+        sessionsScrollView.drawsBackground = false
+        sessionsScrollView.borderType = .noBorder
+        sessionsScrollView.hasVerticalScroller = true
+        sessionsScrollView.hasHorizontalScroller = false
+        sessionsScrollView.autohidesScrollers = true
+        sessionsScrollView.contentView.drawsBackground = false
+        sessionsScrollView.contentView.postsBoundsChangedNotifications = true
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(clipViewBoundsDidChange(_:)),
+            name: NSView.boundsDidChangeNotification,
+            object: sessionsScrollView.contentView
+        )
+        sessionsScrollView.documentView = sessionsDocumentView
+
+        sessionsStateLabel.font = .systemFont(ofSize: 12, weight: .regular)
+        sessionsStateLabel.alignment = .center
+        sessionsStateLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        showAllProjectsButton.isEnabled = true
+        showAllProjectsButton.isHidden = true
+        showAllProjectsButton.onTap = { [weak self] in
+            self?.enableAllProjectsFromEmptyState()
+        }
+
+        sessionsStateStack.orientation = .vertical
+        sessionsStateStack.alignment = .centerX
+        sessionsStateStack.spacing = 8
+        sessionsStateStack.translatesAutoresizingMaskIntoConstraints = false
+        sessionsStateStack.addArrangedSubview(sessionsStateLabel)
+        sessionsStateStack.addArrangedSubview(showAllProjectsButton)
+        sessionsStateStack.isHidden = true
+
+        sessionsListView.addSubview(sessionsToolbar)
+        sessionsListView.addSubview(sessionsToolbarDivider)
+        sessionsListView.addSubview(sessionsScrollView)
+        sessionsListView.addSubview(sessionsStateStack)
+
+        let toolbarHeightConstraint = sessionsToolbar.heightAnchor.constraint(equalToConstant: 46)
+        toolbarHeightConstraint.priority = NSLayoutConstraint.Priority(999)
+
+        NSLayoutConstraint.activate([
+            sessionsToolbar.topAnchor.constraint(equalTo: sessionsListView.topAnchor),
+            sessionsToolbar.leadingAnchor.constraint(equalTo: sessionsListView.leadingAnchor),
+            sessionsToolbar.trailingAnchor.constraint(equalTo: sessionsListView.trailingAnchor),
+            toolbarHeightConstraint,
+
+            sessionsSearchField.leadingAnchor.constraint(equalTo: sessionsToolbar.leadingAnchor, constant: 12),
+            sessionsSearchField.centerYAnchor.constraint(equalTo: sessionsToolbar.centerYAnchor),
+
+            allProjectsButton.leadingAnchor.constraint(equalTo: sessionsSearchField.trailingAnchor, constant: 8),
+            allProjectsButton.centerYAnchor.constraint(equalTo: sessionsToolbar.centerYAnchor),
+
+            refreshSessionsButton.leadingAnchor.constraint(equalTo: allProjectsButton.trailingAnchor, constant: 6),
+            refreshSessionsButton.trailingAnchor.constraint(equalTo: sessionsToolbar.trailingAnchor, constant: -10),
+            refreshSessionsButton.centerYAnchor.constraint(equalTo: sessionsToolbar.centerYAnchor),
+            refreshSessionsButton.widthAnchor.constraint(equalToConstant: 24),
+            refreshSessionsButton.heightAnchor.constraint(equalToConstant: 24),
+
+            sessionsToolbarDivider.topAnchor.constraint(equalTo: sessionsToolbar.bottomAnchor),
+            sessionsToolbarDivider.leadingAnchor.constraint(equalTo: sessionsListView.leadingAnchor),
+            sessionsToolbarDivider.trailingAnchor.constraint(equalTo: sessionsListView.trailingAnchor),
+
+            sessionsScrollView.topAnchor.constraint(equalTo: sessionsToolbarDivider.bottomAnchor),
+            sessionsScrollView.leadingAnchor.constraint(equalTo: sessionsListView.leadingAnchor),
+            sessionsScrollView.trailingAnchor.constraint(equalTo: sessionsListView.trailingAnchor),
+            sessionsScrollView.bottomAnchor.constraint(equalTo: sessionsListView.bottomAnchor),
+
+            sessionsDocumentView.widthAnchor.constraint(equalTo: sessionsScrollView.contentView.widthAnchor),
+
+            sessionsStackView.topAnchor.constraint(equalTo: sessionsDocumentView.topAnchor, constant: 6),
+            sessionsStackView.leadingAnchor.constraint(equalTo: sessionsDocumentView.leadingAnchor, constant: 8),
+            sessionsStackView.trailingAnchor.constraint(equalTo: sessionsDocumentView.trailingAnchor, constant: -8),
+            sessionsStackView.bottomAnchor.constraint(equalTo: sessionsDocumentView.bottomAnchor, constant: -10),
+
+            sessionsStateStack.centerXAnchor.constraint(equalTo: sessionsScrollView.centerXAnchor),
+            sessionsStateStack.centerYAnchor.constraint(equalTo: sessionsScrollView.centerYAnchor),
+        ])
+    }
+
+    private func setupSessionsDetailSubview() {
+        sessionsDetailView.translatesAutoresizingMaskIntoConstraints = false
+        sessionsDetailView.isHidden = true
+
+        detailHeaderBar.translatesAutoresizingMaskIntoConstraints = false
+
+        detailBackButton.target = self
+        detailBackButton.action = #selector(detailBackTapped)
+        detailBackButton.setAccessibilityLabel("Back to sessions")
+
+        detailTitleLabel.font = .systemFont(ofSize: 13, weight: .semibold)
+        detailTitleLabel.lineBreakMode = .byTruncatingTail
+        detailTitleLabel.usesSingleLineMode = true
+        detailTitleLabel.translatesAutoresizingMaskIntoConstraints = false
+        detailTitleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        detailHeaderBar.addSubview(detailBackButton)
+        detailHeaderBar.addSubview(detailTitleLabel)
+        detailHeaderBar.addSubview(detailSubtitleMeta)
+
+        detailToolbar.translatesAutoresizingMaskIntoConstraints = false
+        detailSearchField.onTextChanged = { [weak self] query in
+            self?.detailTimelineView.setSearchQuery(query)
+        }
+        detailToolbar.addSubview(detailSearchField)
+
+        detailFooterBar.translatesAutoresizingMaskIntoConstraints = false
+        detailFooterBar.wantsLayer = true
+
+        detailFooterHintLabel.font = .systemFont(ofSize: 11.5, weight: .regular)
+        detailFooterHintLabel.usesSingleLineMode = true
+        detailFooterHintLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        detailResumeButton.isEnabled = true
+        detailResumeButton.onTap = { [weak self] in
+            guard let session = self?.selectedDetailSession else { return }
+            self?.onResumeSession?(session)
+        }
+
+        detailFooterBar.addSubview(detailFooterHintLabel)
+        detailFooterBar.addSubview(detailResumeButton)
+
+        sessionsDetailView.addSubview(detailHeaderBar)
+        sessionsDetailView.addSubview(detailHeaderDivider)
+        sessionsDetailView.addSubview(detailToolbar)
+        sessionsDetailView.addSubview(detailToolbarDivider)
+        sessionsDetailView.addSubview(detailTimelineView)
+        sessionsDetailView.addSubview(detailFooterDivider)
+        sessionsDetailView.addSubview(detailFooterBar)
+
+        let detailToolbarHeight = detailToolbar.heightAnchor.constraint(equalToConstant: 46)
+        detailToolbarHeight.priority = NSLayoutConstraint.Priority(999)
+        let detailFooterHeight = detailFooterBar.heightAnchor.constraint(equalToConstant: 44)
+        detailFooterHeight.priority = NSLayoutConstraint.Priority(999)
+
+        NSLayoutConstraint.activate([
+            detailHeaderBar.topAnchor.constraint(equalTo: sessionsDetailView.topAnchor),
+            detailHeaderBar.leadingAnchor.constraint(equalTo: sessionsDetailView.leadingAnchor),
+            detailHeaderBar.trailingAnchor.constraint(equalTo: sessionsDetailView.trailingAnchor),
+
+            detailBackButton.leadingAnchor.constraint(equalTo: detailHeaderBar.leadingAnchor, constant: 10),
+            detailBackButton.topAnchor.constraint(equalTo: detailHeaderBar.topAnchor, constant: 8),
+            detailBackButton.widthAnchor.constraint(equalToConstant: 24),
+            detailBackButton.heightAnchor.constraint(equalToConstant: 24),
+
+            detailTitleLabel.leadingAnchor.constraint(equalTo: detailBackButton.trailingAnchor, constant: 6),
+            detailTitleLabel.trailingAnchor.constraint(equalTo: detailHeaderBar.trailingAnchor, constant: -14),
+            detailTitleLabel.centerYAnchor.constraint(equalTo: detailBackButton.centerYAnchor),
+
+            detailSubtitleMeta.topAnchor.constraint(equalTo: detailTitleLabel.bottomAnchor, constant: 2),
+            detailSubtitleMeta.leadingAnchor.constraint(equalTo: detailTitleLabel.leadingAnchor),
+            detailSubtitleMeta.trailingAnchor.constraint(equalTo: detailHeaderBar.trailingAnchor, constant: -14),
+            detailSubtitleMeta.bottomAnchor.constraint(equalTo: detailHeaderBar.bottomAnchor, constant: -8),
+
+            detailHeaderDivider.topAnchor.constraint(equalTo: detailHeaderBar.bottomAnchor),
+            detailHeaderDivider.leadingAnchor.constraint(equalTo: sessionsDetailView.leadingAnchor),
+            detailHeaderDivider.trailingAnchor.constraint(equalTo: sessionsDetailView.trailingAnchor),
+
+            detailToolbar.topAnchor.constraint(equalTo: detailHeaderDivider.bottomAnchor),
+            detailToolbar.leadingAnchor.constraint(equalTo: sessionsDetailView.leadingAnchor),
+            detailToolbar.trailingAnchor.constraint(equalTo: sessionsDetailView.trailingAnchor),
+            detailToolbarHeight,
+
+            detailSearchField.leadingAnchor.constraint(equalTo: detailToolbar.leadingAnchor, constant: 12),
+            detailSearchField.trailingAnchor.constraint(equalTo: detailToolbar.trailingAnchor, constant: -12),
+            detailSearchField.centerYAnchor.constraint(equalTo: detailToolbar.centerYAnchor),
+
+            detailToolbarDivider.topAnchor.constraint(equalTo: detailToolbar.bottomAnchor),
+            detailToolbarDivider.leadingAnchor.constraint(equalTo: sessionsDetailView.leadingAnchor),
+            detailToolbarDivider.trailingAnchor.constraint(equalTo: sessionsDetailView.trailingAnchor),
+
+            detailTimelineView.topAnchor.constraint(equalTo: detailToolbarDivider.bottomAnchor),
+            detailTimelineView.leadingAnchor.constraint(equalTo: sessionsDetailView.leadingAnchor),
+            detailTimelineView.trailingAnchor.constraint(equalTo: sessionsDetailView.trailingAnchor),
+            detailTimelineView.bottomAnchor.constraint(equalTo: detailFooterDivider.topAnchor),
+
+            detailFooterDivider.leadingAnchor.constraint(equalTo: sessionsDetailView.leadingAnchor),
+            detailFooterDivider.trailingAnchor.constraint(equalTo: sessionsDetailView.trailingAnchor),
+            detailFooterDivider.bottomAnchor.constraint(equalTo: detailFooterBar.topAnchor),
+
+            detailFooterBar.leadingAnchor.constraint(equalTo: sessionsDetailView.leadingAnchor),
+            detailFooterBar.trailingAnchor.constraint(equalTo: sessionsDetailView.trailingAnchor),
+            detailFooterBar.bottomAnchor.constraint(equalTo: sessionsDetailView.bottomAnchor),
+            detailFooterHeight,
+
+            detailFooterHintLabel.leadingAnchor.constraint(equalTo: detailFooterBar.leadingAnchor, constant: 14),
+            detailFooterHintLabel.centerYAnchor.constraint(equalTo: detailFooterBar.centerYAnchor),
+            detailFooterHintLabel.trailingAnchor.constraint(lessThanOrEqualTo: detailResumeButton.leadingAnchor, constant: -8),
+
+            detailResumeButton.trailingAnchor.constraint(equalTo: detailFooterBar.trailingAnchor, constant: -12),
+            detailResumeButton.centerYAnchor.constraint(equalTo: detailFooterBar.centerYAnchor),
+        ])
+    }
+
+    // MARK: - Mode & Visibility Sync
+
+    private func syncActiveTabVisibility() {
+        let isCompose = activeTab == .compose
+        upperContainer.isHidden = !isCompose
+        upperDivider.isHidden = !isCompose
+        composerContainer.isHidden = !isCompose
+        sessionsContainer.isHidden = isCompose
+        if isCompose {
+            syncUpperModeVisibility()
+        } else {
+            syncSessionsSubviewVisibility()
+        }
+    }
+
+    private func setUpperMode(_ mode: ComposeUpperMode) {
+        upperMode = mode
+        syncUpperModeVisibility()
+        updateScrollableHeights()
+    }
+
+    private func syncUpperModeVisibility() {
+        composeJournalContainer.isHidden = upperMode != .journal
+        mentionContainer.isHidden = upperMode != .files
+        skillsContainer.isHidden = upperMode != .skills
+        skillsChipButton.isActive = (upperMode == .skills)
+        filesChipButton.isActive = (upperMode == .files)
+        if upperMode == .files {
+            mentionEmptyLabel.stringValue = isMentionLoading ? "Indexing project files…" : "No matching files"
+            mentionEmptyLabel.isHidden = !mentionEntries.isEmpty
+        }
+    }
+
+    private func syncSessionsSubviewVisibility() {
+        let isDetail = selectedDetailSession != nil
+        sessionsListView.isHidden = isDetail
+        sessionsDetailView.isHidden = !isDetail
+    }
+
+    // MARK: - Actions
+
+    @objc private func collapseButtonTapped() {
+        onDismiss?()
+    }
+
+    private func toggleSkillsMode() {
+        if upperMode == .skills {
+            setUpperMode(.journal)
+            focusEditor()
+            return
+        }
+        dismissMentionList(restoreJournal: false)
+        setUpperMode(.skills)
+        if !hasLoadedCapabilities && !isCapabilitiesLoading {
+            onRequestCapabilities?()
+        } else {
+            rebuildSkillsRows()
+        }
+        skillsSearchField.focus()
+    }
+
+    @objc private func refreshSkillsTapped() {
+        onRequestCapabilities?()
+    }
+
+    private func toggleAllProjects() {
+        includeAllProjects.toggle()
+        allProjectsButton.isActive = includeAllProjects
+        onRequestSessions?(includeAllProjects)
+    }
+
+    @objc private func refreshSessionsTapped() {
+        onRequestSessions?(includeAllProjects)
+    }
+
+    private func enableAllProjectsFromEmptyState() {
+        includeAllProjects = true
+        allProjectsButton.isActive = true
+        onRequestSessions?(true)
+    }
+
+    @objc private func detailBackTapped() {
+        exitSessionDetail()
+    }
+
+    private func exitSessionDetail() {
+        selectedDetailSession = nil
+        detailSearchField.stringValue = ""
+        detailTimelineView.setSearchQuery("")
+        syncSessionsSubviewVisibility()
+        rebuildSessionRows()
+    }
+
+    // MARK: - Compose Journal
+
+    private func refreshComposeTimeline(scrollToBottom: Bool) {
+        let externalID = currentContext?.externalSessionID?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hasExternalSession = !(externalID?.isEmpty ?? true)
+
+        if hasExternalSession {
+            if isActiveThreadLoading {
+                composeTimelineView.setLoading(true, message: "Loading journal…")
+            } else {
+                let entries = AgentTimelineEntry.build(
+                    from: activeThreadMessages,
+                    agentKind: currentContext?.agentKind,
+                    assistantName: Self.assistantDisplayName(for: currentContext?.agentKind)
+                )
+                composeTimelineView.setEntries(
+                    entries,
+                    sessionKey: "active-\(externalID ?? "")",
+                    emptyHint: "No messages in this session yet",
+                    scrollToBottom: scrollToBottom
+                )
+            }
+        } else {
+            let entries = AgentTimelineEntry.build(from: currentHistory)
+            composeTimelineView.setEntries(
+                entries,
+                sessionKey: "memory",
+                emptyHint: "Start a conversation below",
+                scrollToBottom: scrollToBottom
+            )
+        }
+        updateComposeSessionSubbar()
+    }
+
+    private func updateComposeSessionSubbar() {
+        let externalID = currentContext?.externalSessionID
+        let matchedSession = externalID.flatMap { id in allSessions.first { $0.id == id } }
+        var trailingParts: [String] = []
+        if !activeThreadMessages.isEmpty {
+            let count = activeThreadMessages.count
+            trailingParts.append(count == 1 ? "1 message" : "\(count) messages")
+            if let lastDate = activeThreadMessages.last?.timestamp {
+                trailingParts.append(Self.timeFormatter.string(from: lastDate))
+            }
+        } else if let count = matchedSession?.messageCount, count > 0 {
+            trailingParts.append(count == 1 ? "1 message" : "\(count) messages")
+        }
+
+        composeSessionSubbarMeta.configure(branch: matchedSession?.gitBranch, trailingParts: trailingParts)
+        let isEmpty = composeSessionSubbarMeta.isEmpty
+        composeSessionSubbar.isHidden = isEmpty
+        composeSessionSubbarDivider.isHidden = isEmpty
+    }
+
+    // MARK: - Skills & MCP Mode
+
+    private func rebuildSkillsRows() {
+        for view in skillsStackView.arrangedSubviews {
+            skillsStackView.removeArrangedSubview(view)
+            view.removeFromSuperview()
+        }
+
+        if isCapabilitiesLoading {
+            skillsScrollView.isHidden = true
+            skillsStateLabel.stringValue = "Loading skills & MCP…"
+            skillsStateLabel.isHidden = false
+            return
+        }
+
+        let query = skillsSearchField.stringValue
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+
+        let skills =
+            query.isEmpty
+            ? capabilitiesSnapshot.skills
+            : capabilitiesSnapshot.skills.filter {
+                $0.name.lowercased().contains(query)
+                    || ($0.description?.lowercased().contains(query) ?? false)
+            }
+        let mcps =
+            query.isEmpty
+            ? capabilitiesSnapshot.mcpServers
+            : capabilitiesSnapshot.mcpServers.filter {
+                $0.name.lowercased().contains(query)
+                    || ($0.detail?.lowercased().contains(query) ?? false)
+            }
+
+        if skills.isEmpty && mcps.isEmpty {
+            skillsScrollView.isHidden = true
+            skillsStateLabel.stringValue =
+                query.isEmpty
+                ? "No skills or MCP servers found"
+                : "No matching skills or MCP servers"
+            skillsStateLabel.isHidden = false
+            return
+        }
+
+        skillsStateLabel.isHidden = true
+        skillsScrollView.isHidden = false
+
+        var addedSection = false
+        if !skills.isEmpty {
+            let header = CapabilitiesSectionHeaderView(
+                title: "Skills",
+                count: skills.count,
+                topInset: 2
+            )
+            skillsStackView.addArrangedSubview(header)
+            header.widthAnchor.constraint(equalTo: skillsStackView.widthAnchor).isActive = true
+
+            for skill in skills {
+                let row = CapabilitySkillRowView(skill: skill)
+                row.onInsert = { [weak self] selected in
+                    self?.insertSkillIntoCompose(selected)
+                }
+                row.onOpenFile = { [weak self] url in
+                    self?.onOpenFile?(url)
+                }
+                skillsStackView.addArrangedSubview(row)
+                row.widthAnchor.constraint(equalTo: skillsStackView.widthAnchor).isActive = true
+            }
+            addedSection = true
+        }
+
+        if !mcps.isEmpty {
+            let header = CapabilitiesSectionHeaderView(
+                title: "MCP Servers",
+                count: mcps.count,
+                topInset: addedSection ? 8 : 2
+            )
+            skillsStackView.addArrangedSubview(header)
+            header.widthAnchor.constraint(equalTo: skillsStackView.widthAnchor).isActive = true
+
+            for server in mcps {
+                let row = CapabilityMCPRowView(server: server)
+                row.onOpenFile = { [weak self] url in
+                    self?.onOpenFile?(url)
+                }
+                skillsStackView.addArrangedSubview(row)
+                row.widthAnchor.constraint(equalTo: skillsStackView.widthAnchor).isActive = true
+            }
+        }
+
+        refreshPhasmThemeHierarchy(in: skillsStackView)
+    }
+
+    private func insertSkillIntoCompose(_ skill: AgentSkillItem) {
+        let token = "/\(skill.name) "
+        let existing = textView.string
+        let updated: String
+        if existing.isEmpty {
+            updated = token
+        } else if existing.last?.isWhitespace == true || existing.last?.isNewline == true {
+            updated = existing + token
+        } else {
+            updated = existing + " " + token
+        }
+        setDraftText(updated)
+        onDraftChanged?(updated)
+        setUpperMode(.journal)
+        focusEditor()
+    }
+
+    // MARK: - Sessions Tab
+
+    private func filteredSessions() -> [AgentDiscoveredSession] {
+        let query = sessionsSearchField.stringValue
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+        guard !query.isEmpty else { return allSessions }
+        return allSessions.filter { session in
+            if session.title.lowercased().contains(query) { return true }
+            if session.id.lowercased().contains(query) { return true }
+            if let preview = session.lastMessagePreview?.lowercased(), preview.contains(query) { return true }
+            if let branch = session.gitBranch?.lowercased(), branch.contains(query) { return true }
+            if let cwd = session.workingDirectory?.lowercased(), cwd.contains(query) { return true }
+            return false
+        }
+    }
+
+    private func rebuildSessionRows() {
+        for view in sessionsStackView.arrangedSubviews {
+            sessionsStackView.removeArrangedSubview(view)
+            view.removeFromSuperview()
+        }
+
+        if isSessionsLoading {
+            sessionsScrollView.isHidden = true
+            sessionsStateLabel.stringValue = "Loading sessions…"
+            showAllProjectsButton.isHidden = true
+            sessionsStateStack.isHidden = false
+            return
+        }
+
+        let visibleSessions = filteredSessions()
+        if visibleSessions.isEmpty {
+            sessionsScrollView.isHidden = true
+            let hasQuery = !sessionsSearchField.stringValue
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .isEmpty
+            sessionsStateLabel.stringValue = hasQuery ? "No matching sessions" : "No sessions found"
+            showAllProjectsButton.isHidden = includeAllProjects || hasQuery
+            sessionsStateStack.isHidden = false
+            return
+        }
+
+        sessionsStateStack.isHidden = true
+        sessionsScrollView.isHidden = false
+
+        let currentExternalID = currentContext?.externalSessionID
+        let now = Date()
+        let calendar = Calendar.current
+
+        var groups: [(label: String, sessions: [AgentDiscoveredSession])] = []
+        for session in visibleSessions {
+            let label = AgentTimelineJournalView.formatDateGroup(session.updatedAt, now: now, calendar: calendar)
+            if let lastIndex = groups.indices.last, groups[lastIndex].label == label {
+                groups[lastIndex].sessions.append(session)
+            } else {
+                groups.append((label: label, sessions: [session]))
+            }
+        }
+
+        for (groupIdx, group) in groups.enumerated() {
+            let header = SessionDateGroupHeaderView(title: group.label, isFirst: groupIdx == 0)
+            sessionsStackView.addArrangedSubview(header)
+            header.widthAnchor.constraint(equalTo: sessionsStackView.widthAnchor).isActive = true
+
+            for (rowIdx, session) in group.sessions.enumerated() {
+                let isCurrent = currentExternalID != nil && session.id == currentExternalID
+                let projectName: String? =
+                    if includeAllProjects, let dir = session.workingDirectory, !dir.isEmpty {
+                        URL(fileURLWithPath: dir).lastPathComponent
+                    } else {
+                        nil
+                    }
+                let timestampText = Self.formatSessionTimeOnly(session.updatedAt)
+                let showDivider = rowIdx < group.sessions.count - 1
+                let row = FlatSessionRowView(
+                    session: session,
+                    timestampText: timestampText,
+                    projectName: projectName,
+                    isCurrent: isCurrent,
+                    showDivider: showDivider
+                )
+                row.onSelect = { [weak self] selected in
+                    self?.handleSessionRowSelected(selected)
+                }
+                sessionsStackView.addArrangedSubview(row)
+                row.widthAnchor.constraint(equalTo: sessionsStackView.widthAnchor).isActive = true
+            }
+        }
+
+        refreshPhasmThemeHierarchy(in: sessionsStackView)
+    }
+
+    @objc private func clipViewBoundsDidChange(_ notification: Notification) {
+        guard let clipView = notification.object as? NSClipView else { return }
+        let stackView: NSStackView
+        if clipView === skillsScrollView.contentView {
+            stackView = skillsStackView
+        } else if clipView === sessionsScrollView.contentView {
+            stackView = sessionsStackView
+        } else {
+            return
+        }
+        for view in stackView.arrangedSubviews {
+            (view as? AgentPanelHoverSyncable)?.syncHoverWithCursor(in: clipView)
+        }
+    }
+
+    private func handleSessionRowSelected(_ session: AgentDiscoveredSession) {
+        if let currentID = currentContext?.externalSessionID, session.id == currentID {
+            selectedDetailSession = nil
+            selectTab(.compose)
+            return
+        }
+        selectedDetailSession = session
+        detailSearchField.stringValue = ""
+        detailTimelineView.setSearchQuery("")
+        syncDetailHeader(for: session)
+        syncSessionsSubviewVisibility()
+        onRequestSessionDetail?(session)
+    }
+
+    private func syncDetailHeader(for session: AgentDiscoveredSession) {
+        detailTitleLabel.stringValue = session.title
+        detailTitleLabel.toolTip = session.title
+
+        var trailingParts: [String] = []
+        if let dir = session.workingDirectory, !dir.isEmpty {
+            let folder = URL(fileURLWithPath: dir).lastPathComponent
+            if !folder.isEmpty {
+                trailingParts.append(folder)
+            }
+        }
+        if let messages = session.messageCount, messages > 0 {
+            trailingParts.append(messages == 1 ? "1 message" : "\(messages) messages")
+        }
+        let timeStr = Self.formatSessionRowTimestamp(session.updatedAt, now: Date(), calendar: Calendar.current)
+        if !timeStr.isEmpty {
+            trailingParts.append(timeStr)
+        }
+        detailSubtitleMeta.configure(branch: session.gitBranch, trailingParts: trailingParts)
+    }
+
+    private static func formatSessionTimeOnly(_ date: Date) -> String {
+        guard date > .distantPast else { return "" }
+        return timeFormatter.string(from: date)
+    }
+
+    private static func formatSessionRowTimestamp(_ date: Date, now: Date, calendar: Calendar) -> String {
+        guard date > .distantPast else { return "" }
+        if calendar.isDate(date, inSameDayAs: now) {
+            return timeFormatter.string(from: date)
+        }
+        if let yesterday = calendar.date(byAdding: .day, value: -1, to: now),
+            calendar.isDate(date, inSameDayAs: yesterday)
+        {
+            return "Yesterday"
+        }
+        return shortDateFormatter.string(from: date)
+    }
+
+    private static func assistantDisplayName(for kind: AgentResumeKind?) -> String {
+        switch kind {
+        case .claude:
+            return "Claude"
+        case .codex:
+            return "Codex"
+        case .agy:
+            return "Agy"
+        case .opencode:
+            return "OpenCode"
+        case nil:
+            return "Assistant"
+        }
+    }
+
+    // MARK: - Context & Attachments
+
     private func applyContext(_ context: AgentPromptContext) {
         let trimmedTitle = context.title.trimmingCharacters(in: .whitespacesAndNewlines)
-        titleLabel.stringValue = trimmedTitle.isEmpty ? "Prompt" : trimmedTitle
+        titleLabel.stringValue = trimmedTitle.isEmpty ? "Agent" : trimmedTitle
 
-        if let kind = context.agentKind, let icon = PhasmIcons.agentIcon(kind, size: 15) {
+        let brandColor = AgentPanelPalette.brandColor(for: context.agentKind)
+        agentIconBadge.layer?.backgroundColor = AgentPanelPalette.brandTint(for: context.agentKind).resolvedCGColor(in: self)
+
+        if let kind = context.agentKind, let icon = PhasmIcons.agentIcon(kind, size: 14) {
             agentIconView.image = icon
-            agentIconView.contentTintColor = PhasmColors.textPrimary
+            agentIconView.contentTintColor = brandColor
         } else {
-            let symbolConfig = NSImage.SymbolConfiguration(pointSize: 13, weight: .medium)
+            let symbolConfig = NSImage.SymbolConfiguration(pointSize: 12, weight: .medium)
             let sparkles = NSImage(
                 systemSymbolName: "sparkles",
                 accessibilityDescription: "Agent"
             )?.withSymbolConfiguration(symbolConfig)
             sparkles?.isTemplate = true
             agentIconView.image = sparkles
-            agentIconView.contentTintColor = PhasmColors.accentBlue
-        }
-
-        let trimmedSubtitle = context.subtitle?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let showSubtitle = !isCompactLayout && !trimmedSubtitle.isEmpty
-        subtitleLabel.stringValue = showSubtitle ? "· \(trimmedSubtitle)" : ""
-        subtitleLabel.isHidden = !showSubtitle
-
-        if let badge = context.statusBadgeText?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !badge.isEmpty
-        {
-            statusPillView.configure(text: badge, status: context.status)
-            statusPillView.isHidden = false
-        } else {
-            statusPillView.isHidden = true
-        }
-    }
-
-    private func rebuildHistoryRows() {
-        for view in historyStackView.arrangedSubviews {
-            historyStackView.removeArrangedSubview(view)
-            view.removeFromSuperview()
-        }
-
-        for entry in currentHistory {
-            let timeText = Self.timeFormatter.string(from: entry.timestamp)
-            let row = PromptHistoryRowView(text: entry.text, timestampText: timeText)
-            row.onSelect = { [weak self] selectedText in
-                guard let self else { return }
-                self.setDraftText(selectedText)
-                self.focusEditor()
-                self.onDraftChanged?(selectedText)
-            }
-            historyStackView.addArrangedSubview(row)
-            row.widthAnchor.constraint(equalTo: historyStackView.widthAnchor).isActive = true
-        }
-
-        syncUpperSectionVisibility()
-        updateScrollableHeights()
-        if !isMentionActive && !currentHistory.isEmpty {
-            scrollHistoryToBottom()
-        }
-    }
-
-    private func syncUpperSectionVisibility() {
-        if isMentionActive {
-            upperContainer.isHidden = false
-            upperDivider.isHidden = false
-            historyScrollView.isHidden = true
-            mentionScrollView.isHidden = false
-            mentionEmptyLabel.stringValue = isMentionLoading ? "Indexing project files…" : "No matching files"
-            mentionEmptyLabel.isHidden = !mentionEntries.isEmpty
-        } else {
-            mentionScrollView.isHidden = true
-            mentionEmptyLabel.isHidden = true
-            let hasHistory = !currentHistory.isEmpty
-            upperContainer.isHidden = !hasHistory
-            upperDivider.isHidden = !hasHistory
-            historyScrollView.isHidden = !hasHistory
+            agentIconView.contentTintColor = brandColor
         }
     }
 
@@ -1173,6 +2244,8 @@ final class AgentPromptOverlayView: NSView, PhasmThemeRefreshable, NSTextViewDel
             }
             attachmentsStackView.addArrangedSubview(chip)
         }
+
+        refreshPhasmThemeHierarchy(in: attachmentsStackView)
     }
 
     private func appendAttachments(_ newAttachments: [PromptImageAttachment]) {
@@ -1192,109 +2265,68 @@ final class AgentPromptOverlayView: NSView, PhasmThemeRefreshable, NSTextViewDel
         onAttachmentsChanged?(attachments)
     }
 
+    // MARK: - Height Layout
+
     private func updateScrollableHeights() {
         let sizingMaxHeight = currentSizing.maxHeight > 0 ? CGFloat(currentSizing.maxHeight) : Self.defaultMaxHeight
-        let maxCardHeight = fixedCardSize?.height
+        let maxCardHeight =
+            fixedCardSize?.height
             ?? (maxHeightOverride.map { min(sizingMaxHeight, $0) } ?? sizingMaxHeight)
-        let hasHistory = !currentHistory.isEmpty
-        let hasUpperSection = isMentionActive || hasHistory
+
+        let topChromeHeight = Self.headerHeight + 1 + Self.tabsBarHeight + 1
+
+        if activeTab == .sessions {
+            let remainingBudget = max(0, maxCardHeight - topChromeHeight)
+            let desiredContentHeight =
+                fixedCardSize != nil
+                ? remainingBudget
+                : min(remainingBudget, Self.preferredSessionsContentHeight)
+
+            if abs(sessionsHeightConstraint.constant - desiredContentHeight) > 0.5 {
+                sessionsHeightConstraint.constant = desiredContentHeight
+            }
+
+            if let fixedHeight = fixedCardSize?.height {
+                computedPreferredHeight = max(1, ceil(fixedHeight))
+                return
+            }
+
+            let totalHeight = min(maxCardHeight, max(1, ceil(topChromeHeight + desiredContentHeight)))
+            let heightChanged = abs(computedPreferredHeight - totalHeight) > 0.5
+            computedPreferredHeight = totalHeight
+            if heightChanged {
+                onPreferredHeightChanged?()
+            }
+            return
+        }
+
         let attachmentsExtra: CGFloat = attachments.isEmpty ? 0 : (Self.attachmentsRowHeight + Self.attachmentsBottomGap)
-        let fixedChromeHeight = Self.headerHeight
-            + 1 // headerDivider
-            + (hasUpperSection ? 1 : 0) // upperDivider
-            + Self.composerTopInset
+        let composerFixedChrome =
+            1  // upperDivider
+            + Self.composerBoxPadding * 2
+            + 6  // attachments top inset
             + attachmentsExtra
             + Self.composerFooterTopGap
             + Self.composerFooterHeight
-            + Self.composerBottomInset
+            + 7  // footer bottom inset
 
+        let fixedChromeHeight = topChromeHeight + composerFixedChrome
         let remainingBudget = max(0, maxCardHeight - fixedChromeHeight)
         let isFixedHeight = fixedCardSize != nil
-        let desiredEditorHeight = isFixedHeight ? remainingBudget : measureDesiredEditorHeight()
 
-        if isMentionActive {
-            let editorFloor = min(Self.minEditorHeight, remainingBudget)
-            let desiredMentionHeight = min(
-                Self.maxMentionHeight,
-                max(
-                    Self.minMentionHeight,
-                    CGFloat(max(1, mentionEntries.count)) * Self.mentionRowHeight + Self.mentionVerticalPadding * 2
-                )
-            )
-            let actualMentionHeight: CGFloat
-            let clampedEditor: CGFloat
-            if isFixedHeight {
-                actualMentionHeight = min(desiredMentionHeight, max(0, remainingBudget - editorFloor))
-                clampedEditor = max(0, remainingBudget - actualMentionHeight)
-            } else {
-                clampedEditor = min(
-                    max(editorFloor, desiredEditorHeight),
-                    max(editorFloor, remainingBudget - min(desiredMentionHeight, max(0, remainingBudget - editorFloor)))
-                )
-                let availableForMention = max(0, remainingBudget - clampedEditor)
-                actualMentionHeight = min(desiredMentionHeight, availableForMention)
-            }
+        let desiredEditorHeight = min(Self.maxEditorHeight, max(Self.minEditorHeight, measureDesiredEditorHeight()))
+        let actualEditorHeight = min(desiredEditorHeight, max(Self.minEditorHeight, remainingBudget * 0.4))
+        let availableForUpper = max(0, remainingBudget - actualEditorHeight)
+        let actualUpperHeight =
+            isFixedHeight
+            ? availableForUpper
+            : min(availableForUpper, Self.preferredUpperHeight)
 
-            if abs(upperHeightConstraint.constant - actualMentionHeight) > 0.5 {
-                upperHeightConstraint.constant = actualMentionHeight
-            }
-            if abs(editorHeightConstraint.constant - clampedEditor) > 0.5 {
-                editorHeightConstraint.constant = clampedEditor
-            }
-        } else if !hasHistory {
-            let clampedEditor: CGFloat
-            if isFixedHeight {
-                clampedEditor = remainingBudget
-            } else {
-                let floorHeight = min(Self.minEditorHeight, remainingBudget)
-                clampedEditor = min(max(floorHeight, desiredEditorHeight), remainingBudget)
-            }
-            if abs(upperHeightConstraint.constant) > 0.5 {
-                upperHeightConstraint.constant = 0
-            }
-            if abs(editorHeightConstraint.constant - clampedEditor) > 0.5 {
-                editorHeightConstraint.constant = clampedEditor
-            }
-        } else {
-            let cardWidth = fixedCardSize?.width
-                ?? (currentSizing.cardWidth > 1 ? CGFloat(currentSizing.cardWidth) : bounds.width)
-            let targetWidth = max(120, cardWidth)
-            if abs(historyDocumentView.frame.width - targetWidth) > 0.5 {
-                historyDocumentView.frame.size.width = targetWidth
-            }
-
-            historyStackView.layoutSubtreeIfNeeded()
-            let historyContentHeight = historyStackView.fittingSize.height + Self.historyVerticalPadding * 2
-
-            let editorFloor = min(Self.minEditorHeight, floor(remainingBudget * 0.45))
-            let maxHistoryAllowed = max(0, remainingBudget - editorFloor)
-            let preferredHistoryCap = max(Self.minHistoryHeight, floor(remainingBudget * 0.55))
-            let actualHistoryHeight: CGFloat
-            let actualEditorHeight: CGFloat
-            if isFixedHeight {
-                actualHistoryHeight = min(historyContentHeight, min(maxHistoryAllowed, preferredHistoryCap))
-                actualEditorHeight = max(0, remainingBudget - actualHistoryHeight)
-            } else {
-                let desiredEditorWithinBudget = min(
-                    desiredEditorHeight,
-                    max(editorFloor, remainingBudget - min(historyContentHeight, preferredHistoryCap))
-                )
-                actualHistoryHeight = min(
-                    historyContentHeight,
-                    max(0, min(maxHistoryAllowed, remainingBudget - desiredEditorWithinBudget))
-                )
-                actualEditorHeight = min(
-                    max(editorFloor, desiredEditorHeight),
-                    max(editorFloor, remainingBudget - actualHistoryHeight)
-                )
-            }
-
-            if abs(upperHeightConstraint.constant - actualHistoryHeight) > 0.5 {
-                upperHeightConstraint.constant = actualHistoryHeight
-            }
-            if abs(editorHeightConstraint.constant - actualEditorHeight) > 0.5 {
-                editorHeightConstraint.constant = actualEditorHeight
-            }
+        if abs(upperHeightConstraint.constant - actualUpperHeight) > 0.5 {
+            upperHeightConstraint.constant = actualUpperHeight
+        }
+        if abs(editorHeightConstraint.constant - actualEditorHeight) > 0.5 {
+            editorHeightConstraint.constant = actualEditorHeight
         }
 
         if let fixedHeight = fixedCardSize?.height {
@@ -1304,7 +2336,7 @@ final class AgentPromptOverlayView: NSView, PhasmThemeRefreshable, NSTextViewDel
 
         let totalHeight = min(
             maxCardHeight,
-            max(1, ceil(fixedChromeHeight + upperHeightConstraint.constant + editorHeightConstraint.constant))
+            max(1, ceil(fixedChromeHeight + actualUpperHeight + actualEditorHeight))
         )
         let heightChanged = abs(computedPreferredHeight - totalHeight) > 0.5
         computedPreferredHeight = totalHeight
@@ -1315,15 +2347,17 @@ final class AgentPromptOverlayView: NSView, PhasmThemeRefreshable, NSTextViewDel
 
     private func measureDesiredEditorHeight() -> CGFloat {
         guard let layoutManager = textView.layoutManager,
-              let textContainer = textView.textContainer
+            let textContainer = textView.textContainer
         else {
             return Self.minEditorHeight
         }
 
-        let targetCardWidth = fixedCardSize?.width
+        let targetCardWidth =
+            fixedCardSize?.width
             ?? (currentSizing.cardWidth > 1 ? CGFloat(currentSizing.cardWidth) : bounds.width)
-        let fallbackWidth = max(100, targetCardWidth - Self.editorHorizontalInset * 2)
-        let viewportWidth = abs(bounds.width - targetCardWidth) <= 0.5 && editorScrollView.contentView.bounds.width > 1
+        let fallbackWidth = max(100, targetCardWidth - 36)
+        let viewportWidth =
+            abs(bounds.width - targetCardWidth) <= 0.5 && editorScrollView.contentView.bounds.width > 1
             ? editorScrollView.contentView.bounds.width
             : fallbackWidth
         let containerWidth = max(60, viewportWidth - textView.textContainerInset.width * 2)
@@ -1333,16 +2367,8 @@ final class AgentPromptOverlayView: NSView, PhasmThemeRefreshable, NSTextViewDel
         layoutManager.ensureLayout(for: textContainer)
         let usedHeight = layoutManager.usedRect(for: textContainer).height
         let lineHeight = layoutManager.defaultLineHeight(for: textView.font ?? .systemFont(ofSize: 13))
-        let threeLineFloor = max(Self.minEditorHeight, ceil(lineHeight * 3) + textView.textContainerInset.height * 2)
-        let contentHeight = max(lineHeight, usedHeight) + textView.textContainerInset.height * 2
-        return ceil(max(threeLineFloor, contentHeight))
-    }
-
-    private func scrollHistoryToBottom() {
-        historyDocumentView.layoutSubtreeIfNeeded()
-        let maxY = max(0, historyDocumentView.frame.height - historyScrollView.contentView.bounds.height)
-        historyScrollView.contentView.scroll(to: NSPoint(x: 0, y: maxY))
-        historyScrollView.reflectScrolledClipView(historyScrollView.contentView)
+        let contentHeight = max(lineHeight * 2, usedHeight) + textView.textContainerInset.height * 2
+        return ceil(max(Self.minEditorHeight, contentHeight))
     }
 
     private func syncComposerState() {
@@ -1365,55 +2391,9 @@ final class AgentPromptOverlayView: NSView, PhasmThemeRefreshable, NSTextViewDel
         onPasteWithoutSending?(composed)
     }
 
-    // MARK: - + Menu Actions
+    // MARK: - Image Attachment Picker
 
-    @objc private func attachMenuTapped() {
-        let menu = NSMenu()
-
-        let mentionItem = NSMenuItem(
-            title: "Mention Project File (@)",
-            action: #selector(menuMentionProjectFile),
-            keyEquivalent: ""
-        )
-        mentionItem.target = self
-        mentionItem.image = NSImage(systemSymbolName: "at", accessibilityDescription: nil)
-        menu.addItem(mentionItem)
-
-        let attachImageItem = NSMenuItem(
-            title: "Attach Image…",
-            action: #selector(menuAttachImage),
-            keyEquivalent: ""
-        )
-        attachImageItem.target = self
-        attachImageItem.image = NSImage(systemSymbolName: "photo", accessibilityDescription: nil)
-        menu.addItem(attachImageItem)
-
-        let attachFileItem = NSMenuItem(
-            title: "Attach File from Disk…",
-            action: #selector(menuAttachFileFromDisk),
-            keyEquivalent: ""
-        )
-        attachFileItem.target = self
-        attachFileItem.image = NSImage(systemSymbolName: "doc", accessibilityDescription: nil)
-        menu.addItem(attachFileItem)
-
-        menu.update()
-        let menuHeight = menu.size.height
-        let anchorY: CGFloat = attachMenuButton.isFlipped
-            ? -(menuHeight + 4)
-            : (attachMenuButton.bounds.maxY + menuHeight + 4)
-        let anchor = NSPoint(x: 0, y: anchorY)
-
-        attachMenuButton.isActiveState = true
-        defer { attachMenuButton.isActiveState = false }
-        menu.popUp(positioning: nil, at: anchor, in: attachMenuButton)
-    }
-
-    @objc private func menuMentionProjectFile() {
-        triggerMentionFromButton()
-    }
-
-    @objc private func menuAttachImage() {
+    private func menuAttachImage() {
         let panel = NSOpenPanel()
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
@@ -1442,65 +2422,6 @@ final class AgentPromptOverlayView: NSView, PhasmThemeRefreshable, NSTextViewDel
             let response = panel.runModal()
             finish(response)
         }
-    }
-
-    @objc private func menuAttachFileFromDisk() {
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = true
-        panel.canChooseDirectories = true
-        panel.allowsMultipleSelection = true
-        panel.prompt = "Attach"
-        if let root = repositoryRoot {
-            panel.directoryURL = root
-        }
-
-        let finish: (NSApplication.ModalResponse) -> Void = { [weak self] response in
-            guard let self else { return }
-            if response == .OK, !panel.urls.isEmpty {
-                self.insertFileReferences(panel.urls)
-            }
-            self.window?.makeKeyAndOrderFront(nil)
-            self.window?.makeFirstResponder(self.textView)
-        }
-
-        if let hostWindow = window?.parent ?? window {
-            panel.beginSheetModal(for: hostWindow) { response in
-                finish(response)
-            }
-        } else {
-            let response = panel.runModal()
-            finish(response)
-        }
-    }
-
-    private func insertFileReferences(_ urls: [URL]) {
-        let tokens = urls.map { formattedFileReference(for: $0) }
-        guard !tokens.isEmpty else { return }
-        let selected = textView.selectedRange()
-        let nsText = textView.string as NSString
-        var prefix = ""
-        if selected.location > 0 && selected.location <= nsText.length {
-            let prevChar = nsText.substring(with: NSRange(location: selected.location - 1, length: 1))
-            if prevChar.rangeOfCharacter(from: .whitespacesAndNewlines) == nil {
-                prefix = " "
-            }
-        }
-        let snippet = prefix + tokens.joined(separator: " ") + " "
-        insertSnippetAtSelection(snippet)
-    }
-
-    private func formattedFileReference(for fileURL: URL) -> String {
-        let standardizedFile = fileURL.standardizedFileURL
-        if let root = repositoryRoot?.standardizedFileURL {
-            let rootPath = root.path.hasSuffix("/") ? root.path : root.path + "/"
-            if standardizedFile.path.hasPrefix(rootPath) {
-                let rel = String(standardizedFile.path.dropFirst(rootPath.count))
-                if !rel.isEmpty {
-                    return "@\(rel)"
-                }
-            }
-        }
-        return standardizedFile.path
     }
 
     private func insertSnippetAtSelection(_ snippet: String) {
@@ -1533,7 +2454,9 @@ final class AgentPromptOverlayView: NSView, PhasmThemeRefreshable, NSTextViewDel
 
     private func updateMentionAutocomplete() {
         guard let token = currentMentionToken() else {
-            dismissMentionList()
+            if upperMode == .files {
+                dismissMentionList()
+            }
             return
         }
         showMentionList(for: token)
@@ -1541,7 +2464,6 @@ final class AgentPromptOverlayView: NSView, PhasmThemeRefreshable, NSTextViewDel
 
     private func showMentionList(for token: (range: NSRange, query: String)) {
         activeMentionRange = token.range
-        isMentionActive = true
         preloadProjectFilesIfNeeded()
         mentionEntries = FuzzyMatcher.filterAndRank(query: token.query, entries: cachedFiles, limit: 30)
         isMentionLoading = cachedFilesRoot == nil && repositoryRoot != nil
@@ -1550,22 +2472,18 @@ final class AgentPromptOverlayView: NSView, PhasmThemeRefreshable, NSTextViewDel
             mentionTableView.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
             mentionTableView.scrollRowToVisible(0)
         }
-        syncUpperSectionVisibility()
-        updateScrollableHeights()
+        setUpperMode(.files)
     }
 
-    private func dismissMentionList() {
-        let wasActive = isMentionActive
+    private func dismissMentionList(restoreJournal: Bool = true) {
+        let wasFiles = upperMode == .files
         activeMentionRange = nil
-        isMentionActive = false
         isMentionLoading = false
         mentionEntries = []
-        guard wasActive else { return }
+        guard wasFiles else { return }
         mentionTableView.reloadData()
-        syncUpperSectionVisibility()
-        updateScrollableHeights()
-        if !currentHistory.isEmpty {
-            scrollHistoryToBottom()
+        if restoreJournal {
+            setUpperMode(.journal)
         }
     }
 
@@ -1652,7 +2570,7 @@ final class AgentPromptOverlayView: NSView, PhasmThemeRefreshable, NSTextViewDel
             guard let self, !Task.isCancelled else { return }
             self.cachedFilesRoot = root
             self.cachedFiles = entries
-            if self.isMentionActive, let token = self.currentMentionToken() {
+            if self.upperMode == .files, let token = self.currentMentionToken() {
                 self.mentionEntries = FuzzyMatcher.filterAndRank(query: token.query, entries: entries, limit: 30)
                 self.isMentionLoading = false
                 self.mentionTableView.reloadData()
@@ -1660,7 +2578,7 @@ final class AgentPromptOverlayView: NSView, PhasmThemeRefreshable, NSTextViewDel
                     self.mentionTableView.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
                     self.mentionTableView.scrollRowToVisible(0)
                 }
-                self.syncUpperSectionVisibility()
+                self.syncUpperModeVisibility()
                 self.updateScrollableHeights()
             }
         }
@@ -1680,7 +2598,8 @@ final class AgentPromptOverlayView: NSView, PhasmThemeRefreshable, NSTextViewDel
         guard mentionEntries.indices.contains(row) else { return nil }
         let entry = mentionEntries[row]
         let id = NSUserInterfaceItemIdentifier("PromptMentionCell")
-        let cell = (tableView.makeView(withIdentifier: id, owner: self) as? PromptMentionCellView)
+        let cell =
+            (tableView.makeView(withIdentifier: id, owner: self) as? PromptMentionCellView)
             ?? PromptMentionCellView(identifier: id)
         cell.configure(entry: entry)
         return cell
@@ -1689,25 +2608,49 @@ final class AgentPromptOverlayView: NSView, PhasmThemeRefreshable, NSTextViewDel
     // MARK: - Appearance
 
     private func applyAppearance() {
+        let brandColor = AgentPanelPalette.brandColor(for: currentContext?.agentKind)
+        agentIconBadge.layer?.backgroundColor = AgentPanelPalette.brandTint(for: currentContext?.agentKind).resolvedCGColor(in: self)
+        agentIconView.contentTintColor = brandColor
         titleLabel.textColor = PhasmColors.textPrimary
-        subtitleLabel.textColor = PhasmColors.textSecondary
-        if currentContext?.agentKind != nil {
-            agentIconView.contentTintColor = PhasmColors.textPrimary
-        } else {
-            agentIconView.contentTintColor = PhasmColors.accentBlue
-        }
-        attachMenuButton.applyAppearance()
-        statusPillView.refreshTheme()
+        collapseButton.applyAppearance()
         headerDivider.setColor(PhasmColors.hairline)
-        upperDivider.setColor(PhasmColors.hairline)
+
+        tabsBar.refreshTheme()
+        tabsDivider.setColor(PhasmColors.hairline)
+
+        composeJournalSearchField.refreshTheme()
+        composeJournalToolbarDivider.setColor(PhasmColors.hairline)
+        composeSessionSubbarMeta.refreshTheme()
+        composeSessionSubbarDivider.setColor(PhasmColors.hairline)
+        composeTimelineView.refreshTheme()
+
         mentionEmptyLabel.textColor = PhasmColors.textSecondary
-        if isMentionActive, !mentionEntries.isEmpty {
+        if upperMode == .files, !mentionEntries.isEmpty {
             let sel = mentionTableView.selectedRowIndexes
             mentionTableView.reloadData()
             if !sel.isEmpty {
                 mentionTableView.selectRowIndexes(sel, byExtendingSelection: false)
             }
         }
+
+        skillsSearchField.refreshTheme()
+        refreshSkillsButton.applyAppearance()
+        skillsToolbarDivider.setColor(PhasmColors.hairline)
+        skillsStateLabel.textColor = PhasmColors.textSecondary
+        for view in skillsStackView.arrangedSubviews {
+            (view as? PhasmThemeRefreshable)?.refreshTheme()
+        }
+
+        upperDivider.setColor(PhasmColors.hairline)
+
+        let isLight = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .aqua
+        let dockTint =
+            isLight
+            ? NSColor.black.withAlphaComponent(0.025)
+            : NSColor.black.withAlphaComponent(0.16)
+        composerContainer.layer?.backgroundColor = dockTint.resolvedCGColor(in: self)
+        composeBox.layer?.backgroundColor = PhasmColors.elevatedSurface.resolvedCGColor(in: self)
+        composeBox.layer?.borderColor = PhasmColors.panelBorder.resolvedCGColor(in: self)
 
         textView.textColor = PhasmColors.textPrimary
         textView.insertionPointColor = PhasmColors.textPrimary
@@ -1716,879 +2659,35 @@ final class AgentPromptOverlayView: NSView, PhasmThemeRefreshable, NSTextViewDel
             .foregroundColor: PhasmColors.textPrimary,
         ]
         placeholderLabel.textColor = PhasmColors.textTertiary
-        shortcutHintLabel.textColor = PhasmColors.textTertiary
+        for view in attachmentsStackView.arrangedSubviews {
+            (view as? PhasmThemeRefreshable)?.refreshTheme()
+        }
+        skillsChipButton.refreshTheme()
+        filesChipButton.refreshTheme()
+        attachImageButton.refreshTheme()
         pasteButton.refreshTheme()
         sendButton.refreshTheme()
-    }
-}
 
-@MainActor
-private final class PromptStatusPillView: NSView, PhasmThemeRefreshable {
-    private let dotView = NSView()
-    private let label = NSTextField(labelWithString: "")
-    private var status: AgentSessionStatus = .idle
-
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
-        translatesAutoresizingMaskIntoConstraints = false
-        wantsLayer = true
-        layer?.cornerRadius = PhasmRadius.xs
-        layer?.masksToBounds = true
-
-        dotView.translatesAutoresizingMaskIntoConstraints = false
-        dotView.wantsLayer = true
-        dotView.layer?.cornerRadius = 3
-
-        label.font = .systemFont(ofSize: 10.5, weight: .medium)
-        label.usesSingleLineMode = true
-        label.lineBreakMode = .byTruncatingTail
-        label.translatesAutoresizingMaskIntoConstraints = false
-        label.setContentHuggingPriority(.required, for: .horizontal)
-        label.setContentCompressionResistancePriority(.required, for: .horizontal)
-
-        addSubview(dotView)
-        addSubview(label)
-
-        NSLayoutConstraint.activate([
-            heightAnchor.constraint(equalToConstant: 18),
-
-            dotView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 6),
-            dotView.centerYAnchor.constraint(equalTo: centerYAnchor),
-            dotView.widthAnchor.constraint(equalToConstant: 6),
-            dotView.heightAnchor.constraint(equalToConstant: 6),
-
-            label.leadingAnchor.constraint(equalTo: dotView.trailingAnchor, constant: 4),
-            label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
-            label.centerYAnchor.constraint(equalTo: centerYAnchor),
-        ])
-
-        setContentHuggingPriority(.required, for: .horizontal)
-        setContentCompressionResistancePriority(.required, for: .horizontal)
-        applyAppearance()
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        applyAppearance()
-    }
-
-    func configure(text: String, status: AgentSessionStatus) {
-        label.stringValue = text
-        self.status = status
-        applyAppearance()
-    }
-
-    func refreshTheme() {
-        applyAppearance()
-    }
-
-    private func applyAppearance() {
-        layer?.backgroundColor = PhasmColors.pillFill.resolvedCGColor(in: self)
-        label.textColor = PhasmColors.textSecondary
-        let dotColor: NSColor
-        switch status {
-        case .working, .done:
-            dotColor = PhasmColors.runningGreen
-        case .needsInput:
-            dotColor = PhasmColors.bellAmber
-        case .error:
-            dotColor = PhasmColors.gitDeleted
-        case .idle:
-            dotColor = PhasmColors.textTertiary
-        }
-        dotView.layer?.backgroundColor = dotColor.resolvedCGColor(in: self)
-    }
-}
-
-@MainActor
-private final class PromptHistoryRowView: NSView, PhasmThemeRefreshable {
-    var onSelect: ((String) -> Void)?
-
-    private let fullText: String
-    private let bodyLabel = NSTextField(wrappingLabelWithString: "")
-    private let timeLabel = NSTextField(labelWithString: "")
-    private var trackingArea: NSTrackingArea?
-    private var isHovered = false
-    private var isPressed = false
-
-    init(text: String, timestampText: String) {
-        self.fullText = text
-        super.init(frame: .zero)
-        translatesAutoresizingMaskIntoConstraints = false
-        wantsLayer = true
-        layer?.cornerRadius = PhasmRadius.s
-        layer?.masksToBounds = true
-        toolTip = "Click to edit prompt"
-
-        bodyLabel.stringValue = text
-        bodyLabel.font = .systemFont(ofSize: 12.5, weight: .regular)
-        bodyLabel.maximumNumberOfLines = 3
-        bodyLabel.lineBreakMode = .byTruncatingTail
-        bodyLabel.usesSingleLineMode = false
-        bodyLabel.cell?.wraps = true
-        bodyLabel.cell?.truncatesLastVisibleLine = true
-        bodyLabel.isEditable = false
-        bodyLabel.isSelectable = false
-        bodyLabel.drawsBackground = false
-        bodyLabel.isBezeled = false
-        bodyLabel.translatesAutoresizingMaskIntoConstraints = false
-        bodyLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-
-        timeLabel.stringValue = timestampText
-        timeLabel.font = .monospacedDigitSystemFont(ofSize: 10.5, weight: .regular)
-        timeLabel.usesSingleLineMode = true
-        timeLabel.alignment = .right
-        timeLabel.translatesAutoresizingMaskIntoConstraints = false
-        timeLabel.setContentHuggingPriority(.required, for: .horizontal)
-        timeLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
-
-        addSubview(bodyLabel)
-        addSubview(timeLabel)
-
-        NSLayoutConstraint.activate([
-            bodyLabel.topAnchor.constraint(equalTo: topAnchor, constant: 6),
-            bodyLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
-            bodyLabel.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -6),
-
-            timeLabel.topAnchor.constraint(equalTo: topAnchor, constant: 7),
-            timeLabel.leadingAnchor.constraint(equalTo: bodyLabel.trailingAnchor, constant: 8),
-            timeLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
-        ])
-
-        setAccessibilityElement(true)
-        setAccessibilityRole(.button)
-        setAccessibilityLabel(text)
-        applyAppearance()
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-
-    override var mouseDownCanMoveWindow: Bool { false }
-
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-
-    override func layout() {
-        super.layout()
-        let availableBodyWidth = max(60, bounds.width - 8 - 8 - 8 - timeLabel.fittingSize.width)
-        if abs(bodyLabel.preferredMaxLayoutWidth - availableBodyWidth) > 0.5 {
-            bodyLabel.preferredMaxLayoutWidth = availableBodyWidth
-        }
-    }
-
-    override func resetCursorRects() {
-        super.resetCursorRects()
-        addCursorRect(bounds, cursor: .pointingHand)
-    }
-
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        if let trackingArea {
-            removeTrackingArea(trackingArea)
-        }
-        let area = NSTrackingArea(
-            rect: bounds,
-            options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect],
-            owner: self,
-            userInfo: nil
-        )
-        addTrackingArea(area)
-        trackingArea = area
-
-        if let window {
-            let point = convert(window.mouseLocationOutsideOfEventStream, from: nil)
-            let inside = bounds.contains(point)
-            if isHovered != inside {
-                isHovered = inside
-                applyAppearance()
-            }
-        } else if isHovered {
-            isHovered = false
-            applyAppearance()
-        }
-    }
-
-    override func mouseEntered(with event: NSEvent) {
-        guard !isHovered else { return }
-        isHovered = true
-        applyAppearance()
-    }
-
-    override func mouseExited(with event: NSEvent) {
-        guard isHovered else { return }
-        isHovered = false
-        applyAppearance()
-    }
-
-    override func mouseDown(with event: NSEvent) {
-        let point = convert(event.locationInWindow, from: nil)
-        isPressed = bounds.contains(point)
-        applyAppearance()
-    }
-
-    override func mouseDragged(with event: NSEvent) {
-        let point = convert(event.locationInWindow, from: nil)
-        let inside = bounds.contains(point)
-        if isPressed != inside {
-            isPressed = inside
-            applyAppearance()
-        }
-    }
-
-    override func mouseUp(with event: NSEvent) {
-        let wasPressed = isPressed
-        isPressed = false
-        applyAppearance()
-        guard wasPressed else { return }
-        let point = convert(event.locationInWindow, from: nil)
-        if bounds.contains(point) {
-            onSelect?(fullText)
-        }
-    }
-
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        applyAppearance()
-    }
-
-    override func accessibilityPerformPress() -> Bool {
-        onSelect?(fullText)
-        return true
-    }
-
-    func refreshTheme() {
-        applyAppearance()
-    }
-
-    private func applyAppearance() {
-        bodyLabel.textColor = PhasmColors.textPrimary
-        timeLabel.textColor = PhasmColors.textTertiary
-        if isPressed {
-            layer?.backgroundColor = PhasmColors.selectedRow.resolvedCGColor(in: self)
-        } else if isHovered {
-            layer?.backgroundColor = PhasmColors.rowHover.resolvedCGColor(in: self)
-        } else {
-            layer?.backgroundColor = NSColor.clear.cgColor
-        }
-    }
-}
-
-@MainActor
-private final class PromptImageAttachmentChipView: NSView, PhasmThemeRefreshable {
-    var onRemove: ((UUID) -> Void)?
-
-    private let attachmentID: UUID
-    private let thumbView = NSImageView()
-    private let nameLabel = NSTextField(labelWithString: "")
-    private let removeButton = PhasmHoverButton(
-        symbolName: "xmark",
-        pointSize: 9,
-        weight: .bold,
-        cornerRadius: PhasmRadius.xs,
-        toolTip: "Remove image"
-    )
-
-    init(attachment: PromptImageAttachment) {
-        self.attachmentID = attachment.id
-        super.init(frame: .zero)
-        translatesAutoresizingMaskIntoConstraints = false
-        wantsLayer = true
-        layer?.cornerRadius = PhasmRadius.s
-        layer?.borderWidth = 1
-        layer?.masksToBounds = true
-        toolTip = attachment.path
-
-        thumbView.translatesAutoresizingMaskIntoConstraints = false
-        thumbView.wantsLayer = true
-        thumbView.layer?.cornerRadius = PhasmRadius.xs
-        thumbView.layer?.masksToBounds = true
-        thumbView.imageScaling = .scaleProportionallyUpOrDown
-        if let image = NSImage(contentsOf: attachment.fileURL) {
-            thumbView.image = image
-        } else {
-            let cfg = NSImage.SymbolConfiguration(pointSize: 14, weight: .regular)
-            thumbView.image = NSImage(systemSymbolName: "photo", accessibilityDescription: nil)?
-                .withSymbolConfiguration(cfg)
-            thumbView.imageScaling = .scaleProportionallyDown
+        sessionsSearchField.refreshTheme()
+        allProjectsButton.refreshTheme()
+        refreshSessionsButton.applyAppearance()
+        sessionsToolbarDivider.setColor(PhasmColors.hairline)
+        sessionsStateLabel.textColor = PhasmColors.textSecondary
+        showAllProjectsButton.refreshTheme()
+        for view in sessionsStackView.arrangedSubviews {
+            (view as? PhasmThemeRefreshable)?.refreshTheme()
         }
 
-        nameLabel.stringValue = attachment.displayName
-        nameLabel.font = .systemFont(ofSize: 11, weight: .medium)
-        nameLabel.lineBreakMode = .byTruncatingMiddle
-        nameLabel.usesSingleLineMode = true
-        nameLabel.translatesAutoresizingMaskIntoConstraints = false
-        nameLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-
-        removeButton.target = self
-        removeButton.action = #selector(removeTapped)
-        removeButton.setAccessibilityLabel("Remove \(attachment.displayName)")
-
-        addSubview(thumbView)
-        addSubview(nameLabel)
-        addSubview(removeButton)
-
-        NSLayoutConstraint.activate([
-            heightAnchor.constraint(equalToConstant: 42),
-            widthAnchor.constraint(lessThanOrEqualToConstant: 170),
-
-            thumbView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 3),
-            thumbView.centerYAnchor.constraint(equalTo: centerYAnchor),
-            thumbView.widthAnchor.constraint(equalToConstant: 36),
-            thumbView.heightAnchor.constraint(equalToConstant: 36),
-
-            nameLabel.leadingAnchor.constraint(equalTo: thumbView.trailingAnchor, constant: 6),
-            nameLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
-
-            removeButton.leadingAnchor.constraint(equalTo: nameLabel.trailingAnchor, constant: 4),
-            removeButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
-            removeButton.centerYAnchor.constraint(equalTo: centerYAnchor),
-            removeButton.widthAnchor.constraint(equalToConstant: 18),
-            removeButton.heightAnchor.constraint(equalToConstant: 18),
-        ])
-
-        applyAppearance()
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        applyAppearance()
-    }
-
-    func refreshTheme() {
-        applyAppearance()
-    }
-
-    private func applyAppearance() {
-        layer?.backgroundColor = PhasmColors.pillFill.resolvedCGColor(in: self)
-        layer?.borderColor = PhasmColors.pillBorder.resolvedCGColor(in: self)
-        nameLabel.textColor = PhasmColors.textPrimary
-        removeButton.applyAppearance()
-    }
-
-    @objc private func removeTapped() {
-        onRemove?(attachmentID)
-    }
-}
-
-@MainActor
-private final class PromptPlaceholderLabel: NSTextField {
-    override func hitTest(_ point: NSPoint) -> NSView? {
-        nil
-    }
-}
-
-@MainActor
-private final class PromptComposerTextView: NSTextView {
-    enum NavigationKey {
-        case up
-        case down
-        case confirm
-    }
-
-    private static let directImagePasteboardTypes: [NSPasteboard.PasteboardType] = [
-        .png,
-        .tiff,
-        NSPasteboard.PasteboardType("public.jpeg"),
-        NSPasteboard.PasteboardType("public.heic"),
-        NSPasteboard.PasteboardType("org.webmproject.webp"),
-    ]
-
-    var onSubmit: (() -> Void)?
-    var onPasteWithoutSending: (() -> Void)?
-    var onDismiss: (() -> Void)?
-    var onHandleNavigationKey: ((NavigationKey) -> Bool)?
-    var onPasteImages: (([PromptImageAttachment]) -> Void)?
-
-    override var mouseDownCanMoveWindow: Bool { false }
-
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-
-    override func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
-        if item.action == #selector(NSText.paste(_:))
-            || item.action == #selector(NSTextView.pasteAsPlainText(_:))
-        {
-            if canPasteImage(from: .general) {
-                return true
-            }
-        }
-        return super.validateUserInterfaceItem(item)
-    }
-
-    override func paste(_ sender: Any?) {
-        if handleImagePaste(from: .general) {
-            return
-        }
-        super.paste(sender)
-    }
-
-    override func pasteAsPlainText(_ sender: Any?) {
-        if handleImagePaste(from: .general) {
-            return
-        }
-        super.pasteAsPlainText(sender)
-    }
-
-    override func keyDown(with event: NSEvent) {
-        let mods = event.modifierFlags.intersection([.command, .option, .control, .shift])
-        let isReturn = event.keyCode == 36 || event.keyCode == 76
-
-        if isReturn && mods == .command {
-            onSubmit?()
-            return
-        }
-        if isReturn && mods == [.command, .shift] {
-            onPasteWithoutSending?()
-            return
-        }
-        if mods.isEmpty {
-            switch event.keyCode {
-            case 53:
-                onDismiss?()
-                return
-            case 126:
-                if onHandleNavigationKey?(.up) == true { return }
-            case 125:
-                if onHandleNavigationKey?(.down) == true { return }
-            case 36, 76, 48:
-                if onHandleNavigationKey?(.confirm) == true { return }
-            default:
-                break
-            }
-        }
-        super.keyDown(with: event)
-    }
-
-    override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        guard window?.firstResponder === self, event.type == .keyDown else {
-            return super.performKeyEquivalent(with: event)
-        }
-        let mods = event.modifierFlags.intersection([.command, .option, .control, .shift])
-        let isReturn = event.keyCode == 36 || event.keyCode == 76
-
-        if event.keyCode == 53 && mods.isEmpty {
-            onDismiss?()
-            return true
-        }
-        if isReturn && mods == .command {
-            onSubmit?()
-            return true
-        }
-        if isReturn && mods == [.command, .shift] {
-            onPasteWithoutSending?()
-            return true
-        }
-        if mods == .command,
-           event.charactersIgnoringModifiers?.lowercased() == "v" || event.keyCode == 9,
-           canPasteImage(from: .general)
-        {
-            paste(nil)
-            return true
-        }
-        return super.performKeyEquivalent(with: event)
-    }
-
-    private func canPasteImage(from pasteboard: NSPasteboard) -> Bool {
-        if let urls = imageFileURLs(from: pasteboard), !urls.isEmpty {
-            return true
-        }
-
-        let types = pasteboard.types ?? []
-        if Self.directImagePasteboardTypes.contains(where: { types.contains($0) }) {
-            return true
-        }
-
-        let hasPlainText = (pasteboard.string(forType: .string)?.isEmpty == false)
-        if !hasPlainText, pasteboard.canReadObject(forClasses: [NSImage.self], options: nil) {
-            return true
-        }
-
-        return false
-    }
-
-    private func handleImagePaste(from pasteboard: NSPasteboard) -> Bool {
-        if let imageURLs = imageFileURLs(from: pasteboard), !imageURLs.isEmpty {
-            var saved: [PromptImageAttachment] = []
-            for url in imageURLs {
-                if let pngURL = saveImageFileAsTempPNG(url) {
-                    saved.append(PromptImageAttachment(fileURL: pngURL, displayName: url.lastPathComponent))
-                } else {
-                    saved.append(PromptImageAttachment(fileURL: url))
-                }
-            }
-            if !saved.isEmpty {
-                onPasteImages?(saved)
-                return true
-            }
-        }
-
-        if let pngData = pasteboard.data(forType: .png),
-           let savedURL = writeTempPNGData(pngData)
-        {
-            onPasteImages?([PromptImageAttachment(fileURL: savedURL, displayName: "Pasted Image.png")])
-            return true
-        }
-
-        for type in Self.directImagePasteboardTypes where type != .png {
-            if let data = pasteboard.data(forType: type),
-               let pngData = convertImageDataToPNG(data),
-               let savedURL = writeTempPNGData(pngData)
-            {
-                onPasteImages?([PromptImageAttachment(fileURL: savedURL, displayName: "Pasted Image.png")])
-                return true
-            }
-        }
-
-        let hasPlainText = (pasteboard.string(forType: .string)?.isEmpty == false)
-        guard !hasPlainText else { return false }
-
-        if let image = NSImage(pasteboard: pasteboard),
-           let tiffData = image.tiffRepresentation,
-           let rep = NSBitmapImageRep(data: tiffData),
-           let pngData = rep.representation(using: .png, properties: [:]),
-           let savedURL = writeTempPNGData(pngData)
-        {
-            onPasteImages?([PromptImageAttachment(fileURL: savedURL, displayName: "Pasted Image.png")])
-            return true
-        }
-
-        return false
-    }
-
-    private func imageFileURLs(from pasteboard: NSPasteboard) -> [URL]? {
-        guard let urls = pasteboard.readObjects(
-            forClasses: [NSURL.self],
-            options: [.urlReadingFileURLsOnly: true]
-        ) as? [URL], !urls.isEmpty else {
-            return nil
-        }
-        let imageURLs = urls.filter { url in
-            guard url.isFileURL,
-                  let utType = UTType(filenameExtension: url.pathExtension)
-            else { return false }
-            return utType.conforms(to: .image)
-        }
-        return imageURLs.count == urls.count ? imageURLs : nil
-    }
-
-    private func convertImageDataToPNG(_ data: Data) -> Data? {
-        if let rep = NSBitmapImageRep(data: data),
-           let pngData = rep.representation(using: .png, properties: [:])
-        {
-            return pngData
-        }
-        if let image = NSImage(data: data),
-           let tiffData = image.tiffRepresentation,
-           let rep = NSBitmapImageRep(data: tiffData),
-           let pngData = rep.representation(using: .png, properties: [:])
-        {
-            return pngData
-        }
-        return nil
-    }
-
-    private func saveImageFileAsTempPNG(_ sourceURL: URL) -> URL? {
-        guard let image = NSImage(contentsOf: sourceURL),
-              let tiffData = image.tiffRepresentation,
-              let rep = NSBitmapImageRep(data: tiffData),
-              let pngData = rep.representation(using: .png, properties: [:])
-        else { return nil }
-        return writeTempPNGData(pngData)
-    }
-
-    private func writeTempPNGData(_ data: Data) -> URL? {
-        let dir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("phasm-prompt-images", isDirectory: true)
-        do {
-            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-            let fileURL = dir.appendingPathComponent("\(UUID().uuidString).png")
-            try data.write(to: fileURL, options: .atomic)
-            return fileURL
-        } catch {
-            return nil
-        }
-    }
-}
-
-@MainActor
-private final class PromptActionButton: NSView, PhasmThemeRefreshable {
-    enum Style {
-        case primary
-        case secondary
-    }
-
-    enum IconPosition {
-        case leading
-        case trailing
-    }
-
-    var onTap: (() -> Void)?
-
-    var isEnabled: Bool = false {
-        didSet {
-            guard isEnabled != oldValue else { return }
-            if !isEnabled {
-                isHovered = false
-            }
-            window?.invalidateCursorRects(for: self)
-            applyAppearance()
-        }
-    }
-
-    private let style: Style
-    private let titleLabel = NSTextField(labelWithString: "")
-    private let iconView: NSImageView?
-    private var isHovered = false
-    private var trackingAreaRef: NSTrackingArea?
-
-    init(
-        title: String,
-        symbolName: String?,
-        iconPosition: IconPosition = .leading,
-        style: Style,
-        toolTip: String
-    ) {
-        self.style = style
-        if let symbolName {
-            let view = NSImageView()
-            let config = NSImage.SymbolConfiguration(pointSize: 10.5, weight: .semibold)
-            let img = NSImage(systemSymbolName: symbolName, accessibilityDescription: title)?
-                .withSymbolConfiguration(config)
-            img?.isTemplate = true
-            view.image = img
-            view.imageScaling = .scaleProportionallyDown
-            view.translatesAutoresizingMaskIntoConstraints = false
-            self.iconView = view
-        } else {
-            self.iconView = nil
-        }
-
-        super.init(frame: .zero)
-        translatesAutoresizingMaskIntoConstraints = false
-        wantsLayer = true
-        layer?.cornerRadius = PhasmRadius.s
-        layer?.borderWidth = style == .secondary ? 1 : 0
-        self.toolTip = toolTip
-
-        titleLabel.stringValue = title
-        titleLabel.font = .systemFont(ofSize: 11.5, weight: .medium)
-        titleLabel.usesSingleLineMode = true
-        titleLabel.translatesAutoresizingMaskIntoConstraints = false
-        titleLabel.setContentHuggingPriority(.required, for: .horizontal)
-        titleLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
-
-        var arrangedViews: [NSView] = []
-        switch iconPosition {
-        case .leading:
-            if let iconView {
-                arrangedViews.append(iconView)
-            }
-            arrangedViews.append(titleLabel)
-        case .trailing:
-            arrangedViews.append(titleLabel)
-            if let iconView {
-                arrangedViews.append(iconView)
-            }
-        }
-
-        let stack = NSStackView(views: arrangedViews)
-        stack.orientation = .horizontal
-        stack.alignment = .centerY
-        stack.spacing = 4
-        stack.translatesAutoresizingMaskIntoConstraints = false
-
-        addSubview(stack)
-
-        NSLayoutConstraint.activate([
-            heightAnchor.constraint(equalToConstant: 24),
-            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 9),
-            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -9),
-            stack.centerYAnchor.constraint(equalTo: centerYAnchor),
-        ])
-
-        setContentHuggingPriority(.required, for: .horizontal)
-        setContentCompressionResistancePriority(.required, for: .horizontal)
-        setAccessibilityElement(true)
-        setAccessibilityRole(.button)
-        setAccessibilityLabel(title)
-        applyAppearance()
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-
-    override var mouseDownCanMoveWindow: Bool { false }
-
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-
-    override func resetCursorRects() {
-        super.resetCursorRects()
-        if isEnabled {
-            addCursorRect(bounds, cursor: .pointingHand)
-        }
-    }
-
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        if let trackingAreaRef {
-            removeTrackingArea(trackingAreaRef)
-        }
-        let area = NSTrackingArea(
-            rect: bounds,
-            options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect],
-            owner: self,
-            userInfo: nil
-        )
-        addTrackingArea(area)
-        trackingAreaRef = area
-
-        if let window, isEnabled {
-            let point = convert(window.mouseLocationOutsideOfEventStream, from: nil)
-            let inside = bounds.contains(point)
-            if isHovered != inside {
-                isHovered = inside
-                applyAppearance()
-            }
-        } else if isHovered {
-            isHovered = false
-            applyAppearance()
-        }
-    }
-
-    override func mouseEntered(with event: NSEvent) {
-        guard isEnabled else { return }
-        isHovered = true
-        applyAppearance()
-    }
-
-    override func mouseExited(with event: NSEvent) {
-        isHovered = false
-        applyAppearance()
-    }
-
-    override func mouseUp(with event: NSEvent) {
-        guard isEnabled, bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
-        onTap?()
-    }
-
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        applyAppearance()
-    }
-
-    override func accessibilityPerformPress() -> Bool {
-        guard isEnabled else { return false }
-        onTap?()
-        return true
-    }
-
-    func refreshTheme() {
-        applyAppearance()
-    }
-
-    private func applyAppearance() {
-        switch style {
-        case .primary:
-            let accent = PhasmColors.accentBlue.resolvedColor(in: self)
-            if isEnabled {
-                let hoverAccent = accent.blended(withFraction: 0.12, of: .white) ?? accent
-                layer?.backgroundColor = (isHovered ? hoverAccent : accent).resolvedCGColor(in: self)
-                titleLabel.textColor = .white
-                iconView?.contentTintColor = .white
-            } else {
-                layer?.backgroundColor = accent.withAlphaComponent(0.32).resolvedCGColor(in: self)
-                let muted = NSColor.white.withAlphaComponent(0.55)
-                titleLabel.textColor = muted
-                iconView?.contentTintColor = muted
-            }
-            alphaValue = 1.0
-        case .secondary:
-            let bg = (isHovered && isEnabled) ? PhasmColors.pillHover : PhasmColors.pillFill
-            layer?.backgroundColor = bg.resolvedCGColor(in: self)
-            layer?.borderColor = PhasmColors.pillBorder.resolvedCGColor(in: self)
-            let fg = isEnabled ? PhasmColors.textPrimary : PhasmColors.textTertiary
-            titleLabel.textColor = fg
-            iconView?.contentTintColor = fg
-            alphaValue = isEnabled ? 1.0 : 0.55
-        }
-    }
-}
-
-// MARK: - Inline @-Mention Cell
-
-@MainActor
-private final class PromptMentionCellView: NSTableCellView {
-    private let iconView = NSImageView()
-    private let nameLabel = NSTextField(labelWithString: "")
-    private let pathLabel = NSTextField(labelWithString: "")
-
-    init(identifier: NSUserInterfaceItemIdentifier) {
-        super.init(frame: .zero)
-        self.identifier = identifier
-
-        iconView.imageScaling = .scaleProportionallyDown
-        iconView.translatesAutoresizingMaskIntoConstraints = false
-
-        nameLabel.font = .systemFont(ofSize: 12.5, weight: .medium)
-        nameLabel.lineBreakMode = .byTruncatingTail
-        nameLabel.setContentHuggingPriority(.required, for: .horizontal)
-        nameLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
-        nameLabel.translatesAutoresizingMaskIntoConstraints = false
-
-        pathLabel.font = .systemFont(ofSize: 11.5, weight: .regular)
-        pathLabel.lineBreakMode = .byTruncatingMiddle
-        pathLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        pathLabel.translatesAutoresizingMaskIntoConstraints = false
-
-        addSubview(iconView)
-        addSubview(nameLabel)
-        addSubview(pathLabel)
-
-        NSLayoutConstraint.activate([
-            iconView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
-            iconView.centerYAnchor.constraint(equalTo: centerYAnchor),
-            iconView.widthAnchor.constraint(equalToConstant: 16),
-            iconView.heightAnchor.constraint(equalToConstant: 16),
-
-            nameLabel.leadingAnchor.constraint(equalTo: iconView.trailingAnchor, constant: PhasmSpacing.s),
-            nameLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
-
-            pathLabel.leadingAnchor.constraint(equalTo: nameLabel.trailingAnchor, constant: PhasmSpacing.s),
-            pathLabel.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -8),
-            pathLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
-        ])
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-
-    func configure(entry: ProjectFileEntry) {
-        iconView.image = PhasmIcons.fileIcon(
-            for: entry.url,
-            isDirectory: false,
-            isDark: PhasmIcons.isDark(for: self),
-            size: 16
-        )
-        iconView.contentTintColor = nil
-        nameLabel.stringValue = entry.fileName
-        nameLabel.textColor = PhasmColors.textPrimary
-        let parent = (entry.relativePath as NSString).deletingLastPathComponent
-        pathLabel.stringValue = parent.isEmpty ? "" : parent
-        pathLabel.textColor = PhasmColors.textSecondary
+        detailBackButton.applyAppearance()
+        detailTitleLabel.textColor = PhasmColors.textPrimary
+        detailSubtitleMeta.refreshTheme()
+        detailHeaderDivider.setColor(PhasmColors.hairline)
+        detailSearchField.refreshTheme()
+        detailToolbarDivider.setColor(PhasmColors.hairline)
+        detailTimelineView.refreshTheme()
+        detailFooterDivider.setColor(PhasmColors.hairline)
+        detailFooterBar.layer?.backgroundColor = dockTint.resolvedCGColor(in: self)
+        detailFooterHintLabel.textColor = PhasmColors.textSecondary
+        detailResumeButton.refreshTheme()
     }
 }

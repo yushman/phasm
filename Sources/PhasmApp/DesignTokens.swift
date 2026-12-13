@@ -1,5 +1,6 @@
 import AppKit
 import PhasmCore
+import QuartzCore
 
 @MainActor
 protocol PhasmThemeRefreshable: AnyObject {
@@ -312,6 +313,19 @@ enum PhasmColors {
         }
     }
 
+    static func agentBrandColor(for kind: AgentResumeKind) -> NSColor {
+        switch kind {
+        case .claude:
+            return NSColor(srgbRed: 0.851, green: 0.467, blue: 0.341, alpha: 1.0)
+        case .codex:
+            return NSColor(srgbRed: 0.063, green: 0.639, blue: 0.498, alpha: 1.0)
+        case .agy:
+            return NSColor(srgbRed: 0.306, green: 0.549, blue: 1.0, alpha: 1.0)
+        case .opencode:
+            return NSColor(srgbRed: 0.631, green: 0.631, blue: 0.667, alpha: 1.0)
+        }
+    }
+
     private static func dynamic(dark: NSColor, light: NSColor) -> NSColor {
         NSColor(name: nil) { appearance in
             let match = appearance.bestMatch(from: [.darkAqua, .aqua])
@@ -448,6 +462,11 @@ final class PhasmHairlineView: NSView {
         case .vertical:
             return NSSize(width: 1, height: NSView.noIntrinsicMetric)
         }
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        applyColor()
     }
 
     override func viewDidChangeEffectiveAppearance() {
@@ -762,6 +781,11 @@ final class PhasmHoverButton: NSButton {
         applyAppearance()
     }
 
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        applyAppearance()
+    }
+
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         applyAppearance()
@@ -909,6 +933,11 @@ final class PhasmPillButton: NSButton {
 
     override func mouseExited(with event: NSEvent) {
         isHovered = false
+        applyAppearance()
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
         applyAppearance()
     }
 
@@ -1304,6 +1333,147 @@ final class PhasmThemedLabel: NSTextField, PhasmThemeRefreshable {
         case .tertiary:
             textColor = PhasmColors.textTertiary
         }
+    }
+}
+
+@MainActor
+final class AgentStatusIconView: NSView, PhasmThemeRefreshable {
+    private static let pulseAnimationKey = "agentStatusPulse"
+
+    private let imageView = NSImageView()
+    private let pulseDotLayer = CALayer()
+    private var status: AgentSessionStatus = .idle
+
+    override var isHidden: Bool {
+        didSet {
+            updatePulseAnimation()
+        }
+    }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        translatesAutoresizingMaskIntoConstraints = false
+
+        imageView.imageScaling = .scaleProportionallyDown
+        imageView.translatesAutoresizingMaskIntoConstraints = false
+        imageView.isHidden = true
+        addSubview(imageView)
+
+        NSLayoutConstraint.activate([
+            imageView.leadingAnchor.constraint(equalTo: leadingAnchor),
+            imageView.trailingAnchor.constraint(equalTo: trailingAnchor),
+            imageView.topAnchor.constraint(equalTo: topAnchor),
+            imageView.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ])
+
+        pulseDotLayer.bounds = CGRect(x: 0, y: 0, width: 7, height: 7)
+        pulseDotLayer.cornerRadius = 3.5
+        pulseDotLayer.isHidden = true
+        layer?.addSublayer(pulseDotLayer)
+
+        isHidden = true
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func layout() {
+        super.layout()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        pulseDotLayer.position = CGPoint(x: bounds.midX, y: bounds.midY)
+        CATransaction.commit()
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        updatePulseAnimation()
+    }
+
+    override func viewDidHide() {
+        super.viewDidHide()
+        updatePulseAnimation()
+    }
+
+    override func viewDidUnhide() {
+        super.viewDidUnhide()
+        updatePulseAnimation()
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        refreshTheme()
+    }
+
+    func configure(status: AgentSessionStatus, toolTip: String?) {
+        self.status = status
+        self.toolTip = toolTip
+
+        switch status {
+        case .idle:
+            imageView.image = nil
+            imageView.isHidden = true
+            pulseDotLayer.isHidden = true
+            isHidden = true
+        case .working:
+            imageView.image = nil
+            imageView.isHidden = true
+            pulseDotLayer.isHidden = false
+            isHidden = false
+        case .needsInput:
+            pulseDotLayer.isHidden = true
+            imageView.image = Self.symbolImage(named: "pause.circle.fill", description: "Needs Input")
+            imageView.isHidden = false
+            isHidden = false
+        case .done:
+            pulseDotLayer.isHidden = true
+            imageView.image = Self.symbolImage(named: "checkmark.circle.fill", description: "Done")
+            imageView.isHidden = false
+            isHidden = false
+        case .error:
+            pulseDotLayer.isHidden = true
+            imageView.image = Self.symbolImage(named: "exclamationmark.circle.fill", description: "Error")
+            imageView.isHidden = false
+            isHidden = false
+        }
+
+        refreshTheme()
+        updatePulseAnimation()
+    }
+
+    func refreshTheme() {
+        let color = PhasmColors.agentStatusColor(for: status)
+        pulseDotLayer.backgroundColor = color.resolvedCGColor(in: self)
+        imageView.contentTintColor = color
+    }
+
+    private func updatePulseAnimation() {
+        let shouldAnimate = (status == .working) && (window != nil) && !isHidden && !isHiddenOrHasHiddenAncestor
+        if shouldAnimate {
+            guard pulseDotLayer.animation(forKey: Self.pulseAnimationKey) == nil else {
+                return
+            }
+            let pulse = CABasicAnimation(keyPath: "opacity")
+            pulse.fromValue = 1.0
+            pulse.toValue = 0.35
+            pulse.duration = 1.0
+            pulse.autoreverses = true
+            pulse.repeatCount = .infinity
+            pulse.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            pulse.isRemovedOnCompletion = false
+            pulseDotLayer.add(pulse, forKey: Self.pulseAnimationKey)
+        } else {
+            pulseDotLayer.removeAnimation(forKey: Self.pulseAnimationKey)
+        }
+    }
+
+    private static func symbolImage(named name: String, description: String) -> NSImage? {
+        let config = NSImage.SymbolConfiguration(pointSize: 11.5, weight: .medium)
+        return NSImage(systemSymbolName: name, accessibilityDescription: description)?
+            .withSymbolConfiguration(config)
     }
 }
 

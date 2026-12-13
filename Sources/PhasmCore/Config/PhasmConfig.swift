@@ -8,6 +8,8 @@ public struct AgentPreset: Identifiable, Sendable, Equatable {
     public var installHooksCommand: String?
     public var uninstallHooksCommand: String?
     public var pluginDirectory: URL?
+    public var configPath: String?
+    public var sessionsPath: String?
 
     public init(
         id: String? = nil,
@@ -16,7 +18,9 @@ public struct AgentPreset: Identifiable, Sendable, Equatable {
         env: [String: String] = [:],
         installHooksCommand: String? = nil,
         uninstallHooksCommand: String? = nil,
-        pluginDirectory: URL? = nil
+        pluginDirectory: URL? = nil,
+        configPath: String? = nil,
+        sessionsPath: String? = nil
     ) {
         self.id = id ?? Self.makeID(from: name)
         self.name = name
@@ -25,6 +29,8 @@ public struct AgentPreset: Identifiable, Sendable, Equatable {
         self.installHooksCommand = installHooksCommand
         self.uninstallHooksCommand = uninstallHooksCommand
         self.pluginDirectory = pluginDirectory?.standardizedFileURL
+        self.configPath = configPath
+        self.sessionsPath = sessionsPath
     }
 
     public static func makeID(from name: String) -> String {
@@ -271,6 +277,16 @@ public struct PhasmConfig: Sendable, Equatable {
         }
     }
 
+    public func agentPreset(for kind: AgentResumeKind) -> AgentPreset? {
+        if let match = agents.first(where: { AgentSessionResume.detectKind(inCommand: $0.command) == kind }) {
+            return match
+        }
+        return agents.first {
+            AgentSessionResume.detectKind(fromName: $0.id, allowAliases: true) == kind
+                || AgentSessionResume.detectKind(fromName: $0.name, allowAliases: true) == kind
+        }
+    }
+
     public func formatter(for fileURL: URL, forSave: Bool) -> FormatterPreset? {
         if forSave && !formatOnSave {
             return nil
@@ -508,6 +524,16 @@ public enum PhasmConfigLoader {
                 } ?? cmd
             }
 
+            let configPath = (table.fields["config_path"] ?? table.fields["configpath"])
+                .flatMap(parseString)
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .flatMap { $0.isEmpty ? nil : $0 }
+
+            let sessionsPath = (table.fields["sessions_path"] ?? table.fields["sessionspath"])
+                .flatMap(parseString)
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .flatMap { $0.isEmpty ? nil : $0 }
+
             result.append(AgentPreset(
                 id: explicitID,
                 name: name,
@@ -515,7 +541,9 @@ public enum PhasmConfigLoader {
                 env: env,
                 installHooksCommand: installHooksCommand,
                 uninstallHooksCommand: uninstallHooksCommand,
-                pluginDirectory: pluginDirectory
+                pluginDirectory: pluginDirectory,
+                configPath: configPath,
+                sessionsPath: sessionsPath
             ))
         }
         return result
@@ -534,7 +562,9 @@ public enum PhasmConfigLoader {
                 env: mergedEnv,
                 installHooksCommand: candidate.installHooksCommand ?? existing.installHooksCommand,
                 uninstallHooksCommand: candidate.uninstallHooksCommand ?? existing.uninstallHooksCommand,
-                pluginDirectory: candidate.pluginDirectory ?? existing.pluginDirectory
+                pluginDirectory: candidate.pluginDirectory ?? existing.pluginDirectory,
+                configPath: candidate.configPath ?? existing.configPath,
+                sessionsPath: candidate.sessionsPath ?? existing.sessionsPath
             )
         } else {
             config.agents.append(candidate)

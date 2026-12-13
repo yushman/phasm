@@ -282,6 +282,14 @@ public enum PhasmConfigWriter: Sendable {
             result.append("name = \(quoteTOMLString(agent.name))")
             result.append("command = \(quoteTOMLString(agent.command))")
 
+            if let configPath = agent.configPath?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !configPath.isEmpty {
+                result.append("config_path = \(quoteTOMLString(configPath))")
+            }
+            if let sessionsPath = agent.sessionsPath?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !sessionsPath.isEmpty {
+                result.append("sessions_path = \(quoteTOMLString(sessionsPath))")
+            }
             if let installHooks = agent.installHooksCommand?.trimmingCharacters(in: .whitespacesAndNewlines),
                !installHooks.isEmpty {
                 result.append("install_hooks = \(quoteTOMLString(installHooks))")

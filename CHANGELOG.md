@@ -6,6 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.4.36] - 2026-12-13
+
+### Added
+- **Redesigned Agent Companion Panel (`⌘⇧E`)**: replaced the single-view prompt overlay with a 2-tab floating companion panel across **Claude Code**, **Codex**, **Antigravity**, and **OpenCode** (including read-only SQLite3 + legacy JSON fallback for OpenCode):
+  - **Compose**: live current-session **Timeline Journal** with vertical rail, date headers, clamped user prompts (2 lines, `+ N more`), clamped assistant responses (3 lines with `</> lang · N lines` code badges when collapsed, 8-line clamped code blocks with `+ N more lines` and full-code Copy when expanded), clamped tool calls (2 lines), lazy 40-item windowing (`Show earlier (+N)`), live search, hover Copy & Insert actions, plus a pinned composer dock with inline upper-container swapping between Journal, `@` project files, and `/ Skills` (with click-to-insert `/skill`, read-only MCP list, and open-file in Phasm editor).
+  - **Sessions**: borderless messenger-style session list grouped by date with 2-line last-message previews, branch/message/tool metadata, live search, `All projects` toggle, and in-tab journal drill-down with **Resume in TUI**.
+- **Per-Agent `config_path` & `sessions_path` Configuration**: added optional `config_path` and `sessions_path` fields to `[[agents]]` in `config.toml` / `.phasm.toml` and **Settings → Agents → CLI Agents**, resolved in precedence `sessions_path` > `config_path` > environment (`CLAUDE_CONFIG_DIR` / `CODEX_HOME`) > agent defaults.
+
+### Changed
+- **Agent Brand Colors & Compact Status Icons**: applied brand-colored agent icons across tabs, the **Workspaces** sidebar, and the Agent Companion Panel (Claude `#D97757`, Codex `#10A37F`, Antigravity `#4E8CFF`, OpenCode `#A1A1AA`), removed the `"Agent"` text badge from tabs (using a compact `4.5pt` orange dot for agent-edited files while preserving manual dirty `●`), and replaced sidebar/tab status dots and text pills with compact `AgentStatusIconView` icons (calm breathing green dot for `Working`, orange pause for `Needs Input`, blue checkmark for `Done`, red circle for `Error`, hidden when `Idle`, while subagents keep their dots).
+
 ## [0.4.35] - 2026-12-11
 
 ### Added

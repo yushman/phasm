@@ -2414,8 +2414,8 @@ private final class TerminalWorkRowCellView: NSView, PhasmThemeRefreshable {
     private let iconView = NSImageView()
     private let titleLabel = NSTextField(labelWithString: "")
     private let subtitleLabel = NSTextField(labelWithString: "")
-    private let statusBadgeLabel = NSTextField(labelWithString: "")
     private let taskLabel = NSTextField(labelWithString: "")
+    private let agentStatusView = AgentStatusIconView()
     private let statusDot = NSView()
 
     private var expandButtonLeadingConstraint: NSLayoutConstraint?
@@ -2425,11 +2425,12 @@ private final class TerminalWorkRowCellView: NSView, PhasmThemeRefreshable {
     private var topRowTopConstraint: NSLayoutConstraint?
     private var subtitleLeadingConstraint: NSLayoutConstraint?
     private var subtitleTrailingConstraint: NSLayoutConstraint?
-    private var titleTrailingToBadgeConstraint: NSLayoutConstraint?
+    private var titleTrailingConstraint: NSLayoutConstraint?
 
     private var lastTitleUsesStatusColor = false
     private var lastStatusColor: NSColor?
     private var lastDotColor: NSColor?
+    private var detectedAgentKind: AgentResumeKind?
     private var isInActiveWorkspaceBlock = true
     private var onToggleExpand: (() -> Void)?
 
@@ -2462,13 +2463,6 @@ private final class TerminalWorkRowCellView: NSView, PhasmThemeRefreshable {
         subtitleLabel.translatesAutoresizingMaskIntoConstraints = false
         subtitleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
-        statusBadgeLabel.font = .systemFont(ofSize: 10, weight: .medium)
-        statusBadgeLabel.lineBreakMode = .byClipping
-        statusBadgeLabel.translatesAutoresizingMaskIntoConstraints = false
-        statusBadgeLabel.setContentHuggingPriority(.required, for: .horizontal)
-        statusBadgeLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
-        statusBadgeLabel.isHidden = true
-
         taskLabel.font = .systemFont(ofSize: 11, weight: .regular)
         taskLabel.textColor = PhasmColors.textSecondary
         taskLabel.lineBreakMode = .byTruncatingTail
@@ -2486,8 +2480,8 @@ private final class TerminalWorkRowCellView: NSView, PhasmThemeRefreshable {
         addSubview(iconView)
         addSubview(titleLabel)
         addSubview(subtitleLabel)
-        addSubview(statusBadgeLabel)
         addSubview(taskLabel)
+        addSubview(agentStatusView)
         addSubview(statusDot)
 
         let expandLeading = expandButton.leadingAnchor.constraint(equalTo: leadingAnchor, constant: WorkspaceTreeMetrics.depth1ContentLeading - 3)
@@ -2504,11 +2498,11 @@ private final class TerminalWorkRowCellView: NSView, PhasmThemeRefreshable {
         topRowTopConstraint = topAnchorConstraint
 
         let subLeading = subtitleLabel.leadingAnchor.constraint(equalTo: titleLabel.trailingAnchor, constant: 6)
-        let subTrailing = subtitleLabel.trailingAnchor.constraint(lessThanOrEqualTo: statusBadgeLabel.leadingAnchor, constant: -6)
-        let titleTrailing = titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: statusBadgeLabel.leadingAnchor, constant: -6)
+        let subTrailing = subtitleLabel.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -26)
+        let titleTrailing = titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -26)
         subtitleLeadingConstraint = subLeading
         subtitleTrailingConstraint = subTrailing
-        titleTrailingToBadgeConstraint = titleTrailing
+        titleTrailingConstraint = titleTrailing
 
         NSLayoutConstraint.activate([
             treeGuide.leadingAnchor.constraint(equalTo: leadingAnchor),
@@ -2533,8 +2527,10 @@ private final class TerminalWorkRowCellView: NSView, PhasmThemeRefreshable {
             subTrailing,
             subtitleLabel.centerYAnchor.constraint(equalTo: iconView.centerYAnchor),
 
-            statusBadgeLabel.trailingAnchor.constraint(equalTo: statusDot.leadingAnchor, constant: -5),
-            statusBadgeLabel.centerYAnchor.constraint(equalTo: iconView.centerYAnchor),
+            agentStatusView.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14),
+            agentStatusView.centerYAnchor.constraint(equalTo: iconView.centerYAnchor),
+            agentStatusView.widthAnchor.constraint(equalToConstant: 13),
+            agentStatusView.heightAnchor.constraint(equalToConstant: 13),
 
             statusDot.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14),
             statusDot.centerYAnchor.constraint(equalTo: iconView.centerYAnchor),
@@ -2583,6 +2579,7 @@ private final class TerminalWorkRowCellView: NSView, PhasmThemeRefreshable {
             fixedBranchY: hasTwoLineSubtitle ? 15 : nil
         )
         iconView.image = PhasmIcons.terminalIcon(for: item.session, size: 13)
+        detectedAgentKind = item.session.detectedAgentKind
 
         let location = WorkspaceSidebarBuilder.terminalLocationDetail(for: item)
 
@@ -2597,33 +2594,29 @@ private final class TerminalWorkRowCellView: NSView, PhasmThemeRefreshable {
                 expandButton.image = PhasmIcons.lucide(iconName, size: 10, fallbackSymbol: fallback)
             }
 
-            let dotColor = PhasmColors.agentStatusColor(for: agentState.status)
-            let badgeText = agentState.statusBadgeText
-            lastDotColor = dotColor
-            lastStatusColor = dotColor
-            statusDot.layer?.backgroundColor = dotColor.resolvedCGColor(in: self)
-            if let badgeText {
-                statusBadgeLabel.stringValue = badgeText
-                statusBadgeLabel.textColor = dotColor
-                statusBadgeLabel.isHidden = false
-            } else {
-                statusBadgeLabel.stringValue = ""
-                statusBadgeLabel.isHidden = true
-            }
+            let statusColor = PhasmColors.agentStatusColor(for: agentState.status)
+            lastDotColor = nil
+            lastStatusColor = statusColor
+            statusDot.isHidden = true
+            agentStatusView.configure(status: agentState.status, toolTip: agentState.statusBadgeText)
+
+            let trailingConstant: CGFloat = agentState.status == .idle ? -14 : -33
+            subtitleTrailingConstraint?.constant = trailingConstant
+            titleTrailingConstraint?.constant = trailingConstant
 
             if let subtitle = agentState.displaySubtitle, !subtitle.isEmpty {
                 titleLabel.stringValue = subtitle
                 titleLabel.font = .systemFont(ofSize: 12.5, weight: .medium)
                 let useStatusColor = (agentState.status == .needsInput || agentState.status == .error)
                 lastTitleUsesStatusColor = useStatusColor
-                titleLabel.textColor = useStatusColor ? dotColor : PhasmColors.textPrimary
+                titleLabel.textColor = useStatusColor ? statusColor : PhasmColors.textPrimary
                 titleLabel.toolTip = subtitle
 
                 subtitleLabel.stringValue = ""
                 subtitleLabel.isHidden = true
                 subtitleLeadingConstraint?.isActive = false
                 subtitleTrailingConstraint?.isActive = false
-                titleTrailingToBadgeConstraint?.isActive = true
+                titleTrailingConstraint?.isActive = true
 
                 if let location {
                     taskLabel.stringValue = "\(item.session.title) · \(location)"
@@ -2645,23 +2638,34 @@ private final class TerminalWorkRowCellView: NSView, PhasmThemeRefreshable {
             expandButton.isHidden = true
             iconLeadingWithExpandConstraint?.isActive = false
             iconLeadingDefaultConstraint?.isActive = true
-            statusBadgeLabel.stringValue = ""
-            statusBadgeLabel.isHidden = true
+            agentStatusView.configure(status: .idle, toolTip: nil)
             applyCompactOneLineLayout(title: item.session.title, location: location)
 
-            let dotColor: NSColor
-            switch item.session.activity {
-            case .running:
-                dotColor = PhasmColors.runningGreen
-            case .bell:
-                dotColor = PhasmColors.bellAmber
-            case .idle:
-                dotColor = PhasmColors.textTertiary
+            if item.session.detectedAgentKind != nil {
+                statusDot.isHidden = true
+                lastDotColor = nil
+                subtitleTrailingConstraint?.constant = -14
+                titleTrailingConstraint?.constant = -14
+            } else {
+                statusDot.isHidden = false
+                subtitleTrailingConstraint?.constant = -26
+                titleTrailingConstraint?.constant = -26
+
+                let dotColor: NSColor
+                switch item.session.activity {
+                case .running:
+                    dotColor = PhasmColors.runningGreen
+                case .bell:
+                    dotColor = PhasmColors.bellAmber
+                case .idle:
+                    dotColor = PhasmColors.textTertiary
+                }
+                lastDotColor = dotColor
+                statusDot.layer?.backgroundColor = dotColor.resolvedCGColor(in: self)
             }
-            lastDotColor = dotColor
-            statusDot.layer?.backgroundColor = dotColor.resolvedCGColor(in: self)
         }
-        iconView.contentTintColor = PhasmColors.textSecondary
+        let iconTint = detectedAgentKind.map { PhasmColors.agentBrandColor(for: $0) } ?? PhasmColors.textSecondary
+        iconView.contentTintColor = iconTint
         subtitleLabel.textColor = PhasmColors.textSecondary
         expandButton.normalTintColor = PhasmColors.textTertiary
         refreshTheme()
@@ -2669,13 +2673,11 @@ private final class TerminalWorkRowCellView: NSView, PhasmThemeRefreshable {
 
     func refreshTheme() {
         treeGuide.refreshTheme()
-        iconView.contentTintColor = PhasmColors.textSecondary
+        iconView.contentTintColor = detectedAgentKind.map { PhasmColors.agentBrandColor(for: $0) } ?? PhasmColors.textSecondary
         titleLabel.textColor = lastTitleUsesStatusColor ? (lastStatusColor ?? PhasmColors.textPrimary) : PhasmColors.textPrimary
         subtitleLabel.textColor = PhasmColors.textSecondary
         taskLabel.textColor = PhasmColors.textSecondary
-        if let lastStatusColor {
-            statusBadgeLabel.textColor = lastStatusColor
-        }
+        agentStatusView.refreshTheme()
         if let lastDotColor {
             statusDot.layer?.backgroundColor = lastDotColor.resolvedCGColor(in: self)
         }
@@ -2690,7 +2692,7 @@ private final class TerminalWorkRowCellView: NSView, PhasmThemeRefreshable {
         titleLabel.toolTip = nil
 
         if let location {
-            titleTrailingToBadgeConstraint?.isActive = false
+            titleTrailingConstraint?.isActive = false
             subtitleLeadingConstraint?.isActive = true
             subtitleTrailingConstraint?.isActive = true
             subtitleLabel.stringValue = location
@@ -2698,7 +2700,7 @@ private final class TerminalWorkRowCellView: NSView, PhasmThemeRefreshable {
         } else {
             subtitleLeadingConstraint?.isActive = false
             subtitleTrailingConstraint?.isActive = false
-            titleTrailingToBadgeConstraint?.isActive = true
+            titleTrailingConstraint?.isActive = true
             subtitleLabel.stringValue = ""
             subtitleLabel.isHidden = true
         }

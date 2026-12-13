@@ -248,7 +248,9 @@ struct PhasmConfigWriterTests {
                 command: "special --flag",
                 env: ["API_MODE": "local", "QUOTED_VAL": #"a"b\c"#],
                 installHooksCommand: "special hooks install",
-                uninstallHooksCommand: "special hooks uninstall"
+                uninstallHooksCommand: "special hooks uninstall",
+                configPath: "~/.special",
+                sessionsPath: "~/.special/sessions"
             ),
         ]
 
@@ -286,6 +288,10 @@ struct PhasmConfigWriterTests {
         #expect(special?.env == ["API_MODE": "local", "QUOTED_VAL": #"a"b\c"#])
         #expect(special?.installHooksCommand == "special hooks install")
         #expect(special?.uninstallHooksCommand == "special hooks uninstall")
+        #expect(special?.configPath == "~/.special")
+        #expect(special?.sessionsPath == "~/.special/sessions")
+        #expect(raw.contains("config_path = \"~/.special\""))
+        #expect(raw.contains("sessions_path = \"~/.special/sessions\""))
         #expect(!loaded.agents.contains(where: { $0.name == "Old Agent" }))
         #expect(!loaded.agents.contains(where: { $0.name == "Second Old" }))
 
