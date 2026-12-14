@@ -32,6 +32,7 @@ jobs:
           cp -R site/. _site/
           cp Scripts/install.sh _site/install.sh
           cp Packaging/AppIcon.svg _site/assets/app-icon.svg
+          cp Packaging/AppIconLight.svg _site/assets/app-icon-light.svg
           cp Packaging/AppIcon.png _site/assets/app-icon.png
           cp docs/assets/screenshot.png _site/assets/screenshot.png
           cp docs/assets/demo-workflow.mp4 _site/assets/demo-workflow.mp4

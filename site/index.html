@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Phasm — ~28 MB Native macOS IDE for CLI AI Agents</title>
   <meta name="description" content="~28 MB native macOS 15+ AppKit &amp; Swift IDE with zero Electron, embedded Ghostty terminal, CLI AI agent hooks, built-in Git, 45-format TextMate highlighting, and unified tabs.">
-  <link rel="icon" type="image/svg+xml" href="./assets/app-icon.svg">
+  <link id="site-favicon" rel="icon" type="image/svg+xml" href="./assets/app-icon.svg" data-icon-dark="./assets/app-icon.svg" data-icon-light="./assets/app-icon-light.svg">
   <link rel="apple-touch-icon" href="./assets/app-icon.png">
   <link rel="canonical" href="https://yushman.github.io/phasm/">
   <link rel="alternate" hreflang="en" href="https://yushman.github.io/phasm/">
@@ -23,6 +23,12 @@
         var saved = localStorage.getItem("phasm-theme");
         if (saved === "light" || saved === "dark") {
           document.documentElement.setAttribute("data-theme", saved);
+          if (saved === "light") {
+            var favicon = document.getElementById("site-favicon");
+            if (favicon && favicon.dataset.iconLight) {
+              favicon.setAttribute("href", favicon.dataset.iconLight);
+            }
+          }
         }
       } catch (_) {}
     })();
@@ -36,7 +42,8 @@
   <header class="site-header">
     <div class="container header-inner">
       <a class="brand" href="./">
-        <img src="./assets/app-icon.svg" alt="Phasm" width="28" height="28">
+        <img class="brand-icon-dark" src="./assets/app-icon.svg" alt="Phasm" width="28" height="28">
+        <img class="brand-icon-light" src="./assets/app-icon-light.svg" alt="" width="28" height="28" aria-hidden="true">
         <span>Phasm</span>
       </a>
 
@@ -104,7 +111,7 @@
                   <polyline points="7 10 12 15 17 10"></polyline>
                   <line x1="12" y1="15" x2="12" y2="3"></line>
                 </svg>
-                <span>Download v0.4.37</span>
+                <span>Download v0.4.38</span>
               </a>
               <a class="btn btn-secondary" href="https://github.com/yushman/phasm" target="_blank" rel="noopener noreferrer">
                 <span>View on GitHub</span>
@@ -528,7 +535,7 @@
           <div class="step-card">
             <div class="step-num">02</div>
             <h3>Download Zip</h3>
-            <p>Grab <code class="inline-code">Phasm-0.4.37-arm64.zip</code> from <a href="https://github.com/yushman/phasm/releases" target="_blank" rel="noopener noreferrer">GitHub Releases</a> and move to <code class="inline-code">/Applications</code>.</p>
+            <p>Grab <code class="inline-code">Phasm-0.4.38-arm64.zip</code> from <a href="https://github.com/yushman/phasm/releases" target="_blank" rel="noopener noreferrer">GitHub Releases</a> and move to <code class="inline-code">/Applications</code>.</p>
           </div>
           <div class="step-card">
             <div class="step-num">03</div>

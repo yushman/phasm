@@ -4,6 +4,14 @@
 
   const setTheme = (theme) => {
     root.setAttribute("data-theme", theme);
+    const favicon = document.getElementById("site-favicon");
+    if (favicon) {
+      const iconHref =
+        theme === "light" ? favicon.dataset.iconLight : favicon.dataset.iconDark;
+      if (iconHref) {
+        favicon.setAttribute("href", iconHref);
+      }
+    }
     try {
       localStorage.setItem(STORAGE_KEY, theme);
     } catch (_) {}

@@ -505,7 +505,7 @@ def render_page(
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>{html.escape(page_title)}</title>
   <meta name="description" content="{html.escape(meta_desc, quote=True)}">
-  <link rel="icon" type="image/svg+xml" href="../assets/app-icon.svg">
+  <link id="site-favicon" rel="icon" type="image/svg+xml" href="../assets/app-icon.svg" data-icon-dark="../assets/app-icon.svg" data-icon-light="../assets/app-icon-light.svg">
   <link rel="apple-touch-icon" href="../assets/app-icon.png">
   <link rel="canonical" href="{canonical}">
   <meta property="og:type" content="article">
@@ -520,6 +520,12 @@ def render_page(
         var saved = localStorage.getItem("phasm-theme");
         if (saved === "light" || saved === "dark") {{
           document.documentElement.setAttribute("data-theme", saved);
+          if (saved === "light") {{
+            var favicon = document.getElementById("site-favicon");
+            if (favicon && favicon.dataset.iconLight) {{
+              favicon.setAttribute("href", favicon.dataset.iconLight);
+            }}
+          }}
         }}
       }} catch (_) {{}}
     }})();
@@ -530,7 +536,8 @@ def render_page(
   <header class="site-header">
     <div class="container header-inner">
       <a class="brand" href="../">
-        <img src="../assets/app-icon.svg" alt="Phasm" width="28" height="28">
+        <img class="brand-icon-dark" src="../assets/app-icon.svg" alt="Phasm" width="28" height="28">
+        <img class="brand-icon-light" src="../assets/app-icon-light.svg" alt="" width="28" height="28" aria-hidden="true">
         <span>Phasm</span>
       </a>
 

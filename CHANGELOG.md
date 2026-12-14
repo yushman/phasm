@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.4.38] - 2026-12-15
+
+### Changed
+- **New App Icon**: updated the macOS application icon (`AppIcon.svg`, transparent `AppIcon.png`, and `AppIcon.icns`) to the new golden-amber ghost design (`icon10`).
+- **GitHub Pages Theme & Icons**: refreshed the landing page and Cookbook accent palette to match the new gold-amber icon (`#FFB800` / `#F27F0C` in dark mode, `#C26600` / `#E07A00` in light mode) with theme-aware header and favicon switching (`icon10` in dark mode, `icon9` in light mode).
+
 ## [0.4.37] - 2026-12-14
 
 ### Fixed
