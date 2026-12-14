@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.4.37] - 2026-12-14
+
+### Fixed
+- **Editor Gutter Line Numbers**: incrementally update `EditorLineIndex` synchronously on text edits so lower line numbers no longer briefly jump by `+1` during typing before the folding debounce fires.
+- **Antigravity (`agy`) Session Discovery**: filter out subagent transcripts (`SYSTEM_MESSAGE` / `SYSTEM` without `USER_INPUT` / `USER_EXPLICIT`) so raw subagent UUIDs no longer appear in the Sessions list or consume discovery slots.
+- **Headless Hook Isolation**: skip `phasm hook` socket resolution when `PHASM_HEADLESS` is enabled (`1`/`true`) so headless agent subprocesses do not leak hook events into unrelated terminal tabs.
+
 ## [0.4.36] - 2026-12-13
 
 ### Added
