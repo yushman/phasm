@@ -1,11 +1,16 @@
 import Foundation
 
 public struct EditorLineIndex: Sendable, Equatable {
-    public let lineStarts: [Int]
-    public let totalUTF16Length: Int
+    public private(set) var lineStarts: [Int]
+    public private(set) var totalUTF16Length: Int
+    private var hasCR: Bool
 
     public var lineCount: Int {
         lineStarts.count
+    }
+
+    public static func == (lhs: EditorLineIndex, rhs: EditorLineIndex) -> Bool {
+        lhs.totalUTF16Length == rhs.totalUTF16Length && lhs.lineStarts == rhs.lineStarts
     }
 
     public init(text: String) {
@@ -13,6 +18,7 @@ public struct EditorLineIndex: Sendable, Equatable {
         let count = utf16.count
         var starts: [Int] = [0]
         starts.reserveCapacity(max(16, count / 40))
+        var foundCR = false
 
         var index = utf16.startIndex
         var offset = 0
@@ -22,6 +28,7 @@ public struct EditorLineIndex: Sendable, Equatable {
             if unit == 0x0A {
                 starts.append(offset + 1)
             } else if unit == 0x0D {
+                foundCR = true
                 if nextIndex == utf16.endIndex || utf16[nextIndex] != 0x0A {
                     starts.append(offset + 1)
                 }
@@ -32,6 +39,116 @@ public struct EditorLineIndex: Sendable, Equatable {
 
         self.lineStarts = starts
         self.totalUTF16Length = count
+        self.hasCR = foundCR
+    }
+
+    /// Incrementally updates the line index for a UTF-16 replacement edit.
+    /// Returns `false` if a full rebuild is required (e.g. out-of-bounds range or ambiguous `\r\n` boundary).
+    @discardableResult
+    public mutating func applyEdit(utf16Range: NSRange, replacement: String) -> Bool {
+        let loc = utf16Range.location
+        let len = utf16Range.length
+        guard loc != NSNotFound,
+              loc >= 0,
+              len >= 0,
+              loc <= totalUTF16Length,
+              len <= totalUTF16Length - loc
+        else {
+            return false
+        }
+        let end = loc + len
+        let repUTF16 = replacement.utf16
+        let repLen = repUTF16.count
+        let delta = repLen - len
+
+        var repStartsWithLF = false
+        var repEndsWithCR = false
+        var repHasCR = false
+        var newStarts: [Int] = []
+
+        if repLen > 0 {
+            var idx = repUTF16.startIndex
+            var offset = 0
+            if repUTF16[idx] == 0x0A {
+                repStartsWithLF = true
+            }
+            while idx < repUTF16.endIndex {
+                let unit = repUTF16[idx]
+                let nextIdx = repUTF16.index(after: idx)
+                if unit == 0x0A {
+                    newStarts.append(loc + offset + 1)
+                } else if unit == 0x0D {
+                    repHasCR = true
+                    if nextIdx == repUTF16.endIndex {
+                        repEndsWithCR = true
+                        newStarts.append(loc + offset + 1)
+                    } else if repUTF16[nextIdx] != 0x0A {
+                        newStarts.append(loc + offset + 1)
+                    }
+                }
+                idx = nextIdx
+                offset += 1
+            }
+        }
+
+        if repEndsWithCR && end < totalUTF16Length {
+            return false
+        }
+
+        let firstAfterLoc = firstLineStartIndex(strictlyAfter: loc)
+        let firstAfterEnd = (len == 0) ? firstAfterLoc : firstLineStartIndex(strictlyAfter: end)
+
+        if hasCR && loc > 0 {
+            if repStartsWithLF {
+                return false
+            }
+            if firstAfterLoc < lineStarts.count && lineStarts[firstAfterLoc] == loc + 1 {
+                return false
+            }
+            if repLen == 0,
+               len > 0,
+               end < totalUTF16Length,
+               firstAfterEnd < lineStarts.count,
+               lineStarts[firstAfterEnd] == end + 1
+            {
+                return false
+            }
+        }
+
+        if newStarts.isEmpty && firstAfterLoc == firstAfterEnd {
+            if delta != 0 {
+                for i in firstAfterLoc..<lineStarts.count {
+                    lineStarts[i] += delta
+                }
+            }
+        } else {
+            if delta != 0 {
+                for i in firstAfterEnd..<lineStarts.count {
+                    lineStarts[i] += delta
+                }
+            }
+            lineStarts.replaceSubrange(firstAfterLoc..<firstAfterEnd, with: newStarts)
+        }
+
+        totalUTF16Length += delta
+        if repHasCR {
+            hasCR = true
+        }
+        return true
+    }
+
+    private func firstLineStartIndex(strictlyAfter offset: Int) -> Int {
+        var low = 1
+        var high = lineStarts.count
+        while low < high {
+            let mid = (low + high) / 2
+            if lineStarts[mid] <= offset {
+                low = mid + 1
+            } else {
+                high = mid
+            }
+        }
+        return low
     }
 
     /// Returns the 1-based line number containing `offset` (UTF-16).

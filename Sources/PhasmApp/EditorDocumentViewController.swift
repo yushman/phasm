@@ -170,6 +170,7 @@ final class EditorDocumentViewController: NSViewController {
     private var foldBadgeViews: [Int: EditorFoldBadgeButton] = [:]
     private var pendingFoldBadgeUpdate = false
     private var pendingFoldLayoutRefreshAfterEdit = false
+    private var pendingLineIndexEdits: [(range: NSRange, replacement: String)] = []
     private var documentEditGeneration: UInt64 = 0
     private var highlightedBracketRanges: [NSTextRange] = []
     private var highlightedFindMatchRanges: [NSTextRange] = []
@@ -1240,6 +1241,7 @@ final class EditorDocumentViewController: NSViewController {
 
     private func setTextProgrammatically(_ text: String) {
         isProgrammaticEdit = true
+        pendingLineIndexEdits.removeAll(keepingCapacity: true)
         documentEditGeneration &+= 1
         textView.text = text
         isProgrammaticEdit = false
@@ -1383,6 +1385,7 @@ final class EditorDocumentViewController: NSViewController {
         foldingTask?.cancel()
         foldingTask = nil
         foldingGeneration &+= 1
+        pendingLineIndexEdits.removeAll(keepingCapacity: true)
         lineIndex = EditorLineIndex(text: "")
         foldState = EditorFoldState()
         foldContentManagerDelegate.lineIndex = lineIndex
@@ -2515,9 +2518,13 @@ final class EditorDocumentViewController: NSViewController {
 
 extension EditorDocumentViewController: @preconcurrency STTextViewDelegate {
     func textView(_ textView: STTextView, willChangeTextIn affectedCharRange: NSTextRange, replacementString: String) {
-        guard !isProgrammaticEdit, !foldState.foldedStartLines.isEmpty else { return }
+        guard !isProgrammaticEdit else { return }
         let nsRange = NSRange(affectedCharRange, in: textView.textContentManager)
         guard nsRange.location != NSNotFound else { return }
+
+        pendingLineIndexEdits.append((range: nsRange, replacement: replacementString))
+
+        guard !foldState.foldedStartLines.isEmpty else { return }
 
         let startLine = lineIndex.lineNumber(forUTF16Offset: nsRange.location)
         let endOffset = nsRange.length > 0 ? max(nsRange.location, NSMaxRange(nsRange) - 1) : nsRange.location
@@ -2553,6 +2560,39 @@ extension EditorDocumentViewController: @preconcurrency STTextViewDelegate {
 
     func textViewDidChangeText(_ notification: Notification) {
         documentEditGeneration &+= 1
+
+        var reusableLineIndex: EditorLineIndex?
+        if !isProgrammaticEdit {
+            let edits = pendingLineIndexEdits
+            pendingLineIndexEdits.removeAll(keepingCapacity: true)
+            let currentLength = textView.textContentManager.offset(
+                from: textView.textContentManager.documentRange.location,
+                to: textView.textContentManager.documentRange.endLocation
+            )
+            var updatedIndex = lineIndex
+            let appliedAll =
+                !edits.isEmpty
+                && edits.allSatisfy {
+                    updatedIndex.applyEdit(utf16Range: $0.range, replacement: $0.replacement)
+                }
+            if appliedAll, updatedIndex.totalUTF16Length == currentLength {
+                lineIndex = updatedIndex
+                reusableLineIndex = updatedIndex
+            } else if currentLength <= 512_000 {
+                let rebuilt = EditorLineIndex(text: textView.text ?? "")
+                lineIndex = rebuilt
+                reusableLineIndex = rebuilt
+            }
+            if reusableLineIndex != nil {
+                foldContentManagerDelegate.lineIndex = lineIndex
+                gutterView.lineIndex = lineIndex
+                updateGutterWidth()
+                gutterView.needsDisplay = true
+            }
+        } else {
+            pendingLineIndexEdits.removeAll(keepingCapacity: true)
+        }
+
         if pendingFoldLayoutRefreshAfterEdit {
             pendingFoldLayoutRefreshAfterEdit = false
             applyFoldStateChange(affectedLineRange: nil)
@@ -2567,7 +2607,7 @@ extension EditorDocumentViewController: @preconcurrency STTextViewDelegate {
         } else {
             updateMatchingBracketHighlight()
         }
-        recomputeFolding(debounceNanoseconds: 80_000_000)
+        recomputeFolding(debounceNanoseconds: 80_000_000, existingLineIndex: reusableLineIndex)
         guard !isProgrammaticEdit else { return }
         onMarkDirty?(true)
     }

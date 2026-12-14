@@ -46,6 +46,103 @@ struct EditorFoldingTests {
         #expect(index.contentEndUTF16Offset(forLine: 4, in: text) == 15)
     }
 
+    @Test("EditorLineIndex.applyEdit handles single-line edits without shifting lower line numbers")
+    func lineIndexApplyEditSingleLine() {
+        var text = "a\n\nb\ncd\n"
+        var index = EditorLineIndex(text: text)
+
+        // Insert a character on line 1 above an empty line 2 and short line 3
+        let insertRange = NSRange(location: 1, length: 0)
+        let insertedChar = index.applyEdit(utf16Range: insertRange, replacement: "x")
+        #expect(insertedChar)
+        text = (text as NSString).replacingCharacters(in: insertRange, with: "x")
+        let expectedAfterInsert = EditorLineIndex(text: text)
+        #expect(index == expectedAfterInsert)
+
+        // Verify every line start maps to its exact line number (no +1 jump on empty/short lines below)
+        for (idx, start) in expectedAfterInsert.lineStarts.enumerated() {
+            #expect(index.lineNumber(forUTF16Offset: start) == idx + 1)
+        }
+
+        // Insert a 2-unit UTF-16 emoji on line 1
+        let emojiRange = NSRange(location: 2, length: 0)
+        let insertedEmoji = index.applyEdit(utf16Range: emojiRange, replacement: "😀")
+        #expect(insertedEmoji)
+        text = (text as NSString).replacingCharacters(in: emojiRange, with: "😀")
+        #expect(index == EditorLineIndex(text: text))
+
+        // Delete 2 UTF-16 units on line 1
+        let deleteRange = NSRange(location: 1, length: 2)
+        let deletedUnits = index.applyEdit(utf16Range: deleteRange, replacement: "")
+        #expect(deletedUnits)
+        text = (text as NSString).replacingCharacters(in: deleteRange, with: "")
+        #expect(index == EditorLineIndex(text: text))
+    }
+
+    @Test("EditorLineIndex.applyEdit matches full rebuild across multi-line and boundary edits")
+    func lineIndexApplyEditMultiLineAndBoundaries() {
+        func applyAndVerify(_ text: inout String, _ index: inout EditorLineIndex, range: NSRange, replacement: String) {
+            let applied = index.applyEdit(utf16Range: range, replacement: replacement)
+            #expect(applied)
+            text = (text as NSString).replacingCharacters(in: range, with: replacement)
+            let expected = EditorLineIndex(text: text)
+            #expect(index == expected)
+            for (lineIdx, start) in expected.lineStarts.enumerated() {
+                #expect(index.lineNumber(forUTF16Offset: start) == lineIdx + 1)
+            }
+        }
+
+        // Start from empty document: edit at offset 0 and end of file
+        var text = ""
+        var index = EditorLineIndex(text: text)
+        applyAndVerify(&text, &index, range: NSRange(location: 0, length: 0), replacement: "first")
+        applyAndVerify(&text, &index, range: NSRange(location: 0, length: 0), replacement: "\n")
+        applyAndVerify(&text, &index, range: NSRange(location: text.utf16.count, length: 0), replacement: "\nsecond\nthird")
+
+        // Insert multiple newlines (Enter key / paste)
+        applyAndVerify(&text, &index, range: NSRange(location: 6, length: 0), replacement: "\n\nalpha\nbeta")
+
+        // Replace multi-line selection with single-line text
+        applyAndVerify(&text, &index, range: NSRange(location: 3, length: 12), replacement: "merged")
+
+        // Replace multi-line selection with multi-line text
+        applyAndVerify(&text, &index, range: NSRange(location: 1, length: text.utf16.count - 3), replacement: "lineA\nlineB\nlineC")
+
+        // Delete across multiple lines to join them
+        applyAndVerify(&text, &index, range: NSRange(location: 4, length: 10), replacement: "")
+
+        // Delete entire document back to empty
+        applyAndVerify(&text, &index, range: NSRange(location: 0, length: text.utf16.count), replacement: "")
+    }
+
+    @Test("EditorLineIndex.applyEdit handles CRLF fast path and returns false on ambiguous boundaries")
+    func lineIndexApplyEditCRLFAndBounds() {
+        // Normal typing at the end of a CRLF line succeeds incrementally
+        var crlfText = "abc\r\ndef\r\n"
+        var crlfIndex = EditorLineIndex(text: crlfText)
+        let endOfLine1 = NSRange(location: 3, length: 0)
+        let appliedCRLF = crlfIndex.applyEdit(utf16Range: endOfLine1, replacement: "X")
+        #expect(appliedCRLF)
+        crlfText = (crlfText as NSString).replacingCharacters(in: endOfLine1, with: "X")
+        #expect(crlfIndex == EditorLineIndex(text: crlfText))
+
+        // Inserting a replacement ending with '\r' before remaining text requests full rebuild
+        var lfIndex = EditorLineIndex(text: "abc\ndef")
+        let appliedTrailingCR = lfIndex.applyEdit(utf16Range: NSRange(location: 3, length: 0), replacement: "\r")
+        #expect(!appliedTrailingCR)
+
+        // Splitting an existing CRLF pair requests full rebuild
+        var splitIndex = EditorLineIndex(text: "a\r\nb")
+        let appliedSplitCRLF = splitIndex.applyEdit(utf16Range: NSRange(location: 2, length: 1), replacement: "")
+        #expect(!appliedSplitCRLF)
+
+        // Out-of-bounds range returns false without mutating
+        let snapshot = lfIndex
+        let appliedOutOfBounds = lfIndex.applyEdit(utf16Range: NSRange(location: 100, length: 1), replacement: "x")
+        #expect(!appliedOutOfBounds)
+        #expect(lfIndex == snapshot)
+    }
+
     @Test("computeFoldRegions handles Swift/JS braces and leaves closing brace visible")
     func swiftBraceFolding() {
         let code = """

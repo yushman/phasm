@@ -208,9 +208,15 @@ public enum PhasmCLIParser {
         case .hookClaude(_, let socketPath),
              .hookAgy(_, let socketPath),
              .hookCodex(_, let socketPath):
+            if isHeadlessEnvironment(environment) {
+                return nil
+            }
             explicitSocketPath = socketPath
             allowDefaultFallback = false
         case .hookOpenCode(_, let socketPath):
+            if isHeadlessEnvironment(environment) {
+                return nil
+            }
             explicitSocketPath = socketPath
             allowDefaultFallback = true
         case .event:
@@ -235,5 +241,12 @@ public enum PhasmCLIParser {
             return defaultSymlinkURL.path
         }
         return nil
+    }
+
+    private static func isHeadlessEnvironment(_ environment: [String: String]) -> Bool {
+        let value = environment["PHASM_HEADLESS"]?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+        return value == "1" || value == "true"
     }
 }

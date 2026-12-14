@@ -1245,6 +1245,38 @@ struct AgentControlTests {
         ) == fallbackURL.path)
     }
 
+    @Test("PhasmCLIParser.resolveSocketPath returns nil for all hook commands when PHASM_HEADLESS is enabled")
+    func cliParserResolveSocketPathSkipsHooksInHeadlessSubprocess() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("phasm-cli-headless-\(UUID().uuidString.prefix(8))", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let fallbackURL = dir.appendingPathComponent("control.sock")
+        try Data().write(to: fallbackURL)
+
+        let hookCommands: [PhasmCLICommand] = [
+            .hookClaude(sessionID: UUID(), socketPath: "/tmp/explicit.sock"),
+            .hookAgy(sessionID: UUID(), socketPath: "/tmp/explicit.sock"),
+            .hookCodex(sessionID: UUID(), socketPath: "/tmp/explicit.sock"),
+            .hookOpenCode(sessionID: UUID(), socketPath: "/tmp/explicit.sock"),
+        ]
+
+        for headlessValue in ["1", "true"] {
+            let env = [
+                "PHASM_HEADLESS": headlessValue,
+                "PHASM_SOCKET": "/tmp/env.sock",
+            ]
+            for command in hookCommands {
+                #expect(PhasmCLIParser.resolveSocketPath(
+                    for: command,
+                    environment: env,
+                    defaultSymlinkURL: fallbackURL
+                ) == nil)
+            }
+        }
+    }
+
     @Test("HookCommandParser extracts unquoted and POSIX-quoted executable paths")
     func hookCommandParserExecutablePaths() {
         #expect(

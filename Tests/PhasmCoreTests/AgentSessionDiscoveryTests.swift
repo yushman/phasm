@@ -313,6 +313,59 @@ struct AgentSessionDiscoveryTests {
         #expect(sessions[1].title == "Plain user prompt")
     }
 
+    @Test("skips Agy subagent transcripts starting with SYSTEM_MESSAGE/SYSTEM without consuming limit")
+    func agySkipsSubagentTranscripts() throws {
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let sub1Logs = root.appendingPathComponent("11111111-1111-1111-1111-111111111111/.system_generated/logs", isDirectory: true)
+        let sub2Logs = root.appendingPathComponent("22222222-2222-2222-2222-222222222222/.system_generated/logs", isDirectory: true)
+        let user1Logs = root.appendingPathComponent("user-conv-1/.system_generated/logs", isDirectory: true)
+        let user2Logs = root.appendingPathComponent("user-conv-2/.system_generated/logs", isDirectory: true)
+        for dir in [sub1Logs, sub2Logs, user1Logs, user2Logs] {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        }
+
+        let sub1File = sub1Logs.appendingPathComponent("transcript.jsonl")
+        try """
+        {"step_index":0,"source":"SYSTEM","type":"SYSTEM_MESSAGE","content":"<SYSTEM_MESSAGE>Delegated task</SYSTEM_MESSAGE>"}
+        {"step_index":1,"type":"PLANNER_RESPONSE","content":"Investigating"}
+        """.write(to: sub1File, atomically: true, encoding: .utf8)
+
+        let sub2File = sub2Logs.appendingPathComponent("transcript_full.jsonl")
+        try """
+        {"step_index":0,"source":"SYSTEM","type":"SYSTEM_MESSAGE","content":"<SYSTEM_MESSAGE>Another subagent</SYSTEM_MESSAGE>"}
+        """.write(to: sub2File, atomically: true, encoding: .utf8)
+
+        let user1File = user1Logs.appendingPathComponent("transcript.jsonl")
+        try """
+        {"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","content":"Fix session picker"}
+        """.write(to: user1File, atomically: true, encoding: .utf8)
+
+        let user2File = user2Logs.appendingPathComponent("transcript.jsonl")
+        try """
+        {"step_index":0,"source":"SYSTEM","type":"USER_INPUT","content":"ignored system"}
+        {"step_index":1,"source":"USER_EXPLICIT","type":"USER_INPUT","content":"Add tests"}
+        """.write(to: user2File, atomically: true, encoding: .utf8)
+
+        let baseTime = Date(timeIntervalSince1970: 1_700_000_000)
+        // Subagents have the newest mtimes so they would fill limit: 2 if not filtered out.
+        try setMTime(sub1File, date: baseTime.addingTimeInterval(40))
+        try setMTime(sub2File, date: baseTime.addingTimeInterval(30))
+        try setMTime(user1File, date: baseTime.addingTimeInterval(20))
+        try setMTime(user2File, date: baseTime.addingTimeInterval(10))
+
+        let preset = AgentPreset(name: "Antigravity", command: "agy", sessionsPath: root.path)
+        let sessions = AgentSessionDiscovery.listSessions(
+            agentKind: .agy,
+            preset: preset,
+            limit: 2
+        )
+
+        #expect(sessions.map(\.id) == ["user-conv-1", "user-conv-2"])
+        #expect(sessions.map(\.title) == ["Fix session picker", "Add tests"])
+    }
+
     @Test("discovers OpenCode sessions from SQLite DB with directory filtering and falls back to legacy flat JSON")
     func openCodeDiscovery() throws {
         // 1. SQLite DB mode

@@ -268,6 +268,7 @@ public enum AgentSessionDiscovery: Sendable {
         var lastMessagePreview: String?
         var messageCount: Int?
         var toolCount: Int?
+        var isSubagent = false
     }
 
     private static func parseClaudeMetadata(at url: URL) -> JSONLSessionMetadata {
@@ -626,6 +627,7 @@ public enum AgentSessionDiscovery: Sendable {
         for candidate in candidates {
             if results.count >= limit { break }
             let meta = parseAgyMetadata(at: candidate.url)
+            if meta.isSubagent { continue }
             if !includeAllProjects, let targetCWD, let cwd = meta.cwd {
                 guard normalizePath(cwd) == targetCWD else { continue }
             }
@@ -653,9 +655,22 @@ public enum AgentSessionDiscovery: Sendable {
         var msgCount = 0
         var tools = 0
         var lastPreview: String?
+        var sawFirstJSONLine = false
+        var startsWithSystemMessage = false
+        var hasExplicitUserInput = false
 
         for line in slices.headLines {
             guard let obj = parseJSONObject(line) else { continue }
+            let type = obj["type"] as? String
+            let source = obj["source"] as? String
+            if !sawFirstJSONLine {
+                sawFirstJSONLine = true
+                startsWithSystemMessage = type == "SYSTEM_MESSAGE" && source == "SYSTEM"
+            }
+            if type == "USER_INPUT", source == "USER_EXPLICIT" {
+                hasExplicitUserInput = true
+            }
+
             if meta.cwd == nil, let rawCWD = nonEmptyTrimmed(obj["cwd"] as? String) {
                 meta.cwd = rawCWD
             }
@@ -687,6 +702,11 @@ public enum AgentSessionDiscovery: Sendable {
             if !slices.isCompleteFile, meta.title != nil, meta.cwd != nil {
                 break
             }
+        }
+
+        if startsWithSystemMessage, !hasExplicitUserInput {
+            meta.isSubagent = true
+            return meta
         }
 
         if slices.isCompleteFile {
