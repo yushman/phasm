@@ -185,18 +185,10 @@ final class TerminalTabContentView: NSView, PhasmThemeRefreshable {
     private var isPromptOverlayOpen = false
     private var promptOverlayLeafID: UUID?
     private var pendingEnterTask: Task<Void, Never>?
-    private var sessionsLoadTask: Task<Void, Never>?
-    private var activeThreadLoadTask: Task<Void, Never>?
-    private var loadedActiveThreadSessionID: String?
-    private var detailThreadLoadTask: Task<Void, Never>?
-    private var capabilitiesLoadTask: Task<Void, Never>?
+    private let panelCoordinator = AgentPromptPanelCoordinator()
 
     deinit {
         pendingEnterTask?.cancel()
-        sessionsLoadTask?.cancel()
-        activeThreadLoadTask?.cancel()
-        detailThreadLoadTask?.cancel()
-        capabilitiesLoadTask?.cancel()
     }
 
     init(
@@ -266,14 +258,7 @@ final class TerminalTabContentView: NSView, PhasmThemeRefreshable {
     }
 
     private func cancelPromptOverlayTasks() {
-        sessionsLoadTask?.cancel()
-        sessionsLoadTask = nil
-        activeThreadLoadTask?.cancel()
-        activeThreadLoadTask = nil
-        detailThreadLoadTask?.cancel()
-        detailThreadLoadTask = nil
-        capabilitiesLoadTask?.cancel()
-        capabilitiesLoadTask = nil
+        panelCoordinator.cancelAllTasks()
     }
 
     func workingDirectory(forLeaf leafID: UUID) -> URL? {
@@ -427,8 +412,7 @@ final class TerminalTabContentView: NSView, PhasmThemeRefreshable {
     func tearDown() {
         pendingEnterTask?.cancel()
         pendingEnterTask = nil
-        loadedActiveThreadSessionID = nil
-        cancelPromptOverlayTasks()
+        panelCoordinator.reset()
         dismissPromptOverlay(restoreFocus: false)
         for host in leafHosts.values {
             host.terminalView.delegate = nil
@@ -538,10 +522,7 @@ final class TerminalTabContentView: NSView, PhasmThemeRefreshable {
                     self.loadSessions(includeAllProjects: self.promptOverlayView.includeAllProjects)
                 }
             case .compose:
-                self.sessionsLoadTask?.cancel()
-                self.sessionsLoadTask = nil
-                self.detailThreadLoadTask?.cancel()
-                self.detailThreadLoadTask = nil
+                self.panelCoordinator.cancelSessionsAndDetailTasks()
                 self.loadActiveThread()
             }
         }
@@ -622,172 +603,84 @@ final class TerminalTabContentView: NSView, PhasmThemeRefreshable {
     }
 
     private func loadSessions(includeAllProjects: Bool) {
-        sessionsLoadTask?.cancel()
-        sessionsLoadTask = nil
-
-        guard let agentKind = currentPromptContext?.agentKind else {
-            promptOverlayView.setSessions([])
-            return
-        }
-
-        let preset = currentAgentPreset
         let cwd = activeWorkingDirectoryPath()
         promptOverlayView.currentWorkingDirectory = cwd
-        promptOverlayView.setSessionsLoading(true)
-
-        sessionsLoadTask = Task { [weak self] in
-            let sessions = await Task.detached(priority: .userInitiated) {
-                AgentSessionDiscovery.listSessions(
-                    agentKind: agentKind,
-                    preset: preset,
-                    currentWorkingDirectory: cwd,
-                    includeAllProjects: includeAllProjects
-                )
-            }.value
-            guard !Task.isCancelled, let self else { return }
-            self.promptOverlayView.setSessions(sessions)
-        }
+        panelCoordinator.loadSessions(
+            agentKind: currentPromptContext?.agentKind,
+            preset: currentAgentPreset,
+            workingDirectory: cwd,
+            includeAllProjects: includeAllProjects,
+            onLoading: { [weak self] loading in
+                self?.promptOverlayView.setSessionsLoading(loading)
+            },
+            onLoaded: { [weak self] sessions in
+                self?.promptOverlayView.setSessions(sessions)
+            }
+        )
     }
 
     private func loadActiveThread() {
-        activeThreadLoadTask?.cancel()
-        activeThreadLoadTask = nil
-
-        guard let agentKind = currentPromptContext?.agentKind,
-              let sessionID = currentPromptContext?.externalSessionID?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !sessionID.isEmpty
-        else {
-            loadedActiveThreadSessionID = nil
-            promptOverlayView.setActiveThreadMessages([], sessionID: nil)
-            return
-        }
-
-        let preset = currentAgentPreset
         let cwdURL = activeWorkingDirectoryPath().map { URL(fileURLWithPath: $0, isDirectory: true) }
-        let existingLoadedSessionID = loadedActiveThreadSessionID
-        let hasExistingMessages = promptOverlayView.hasActiveThreadMessages
-        let shouldShowLoading = !hasExistingMessages
-            || (agentKind != .agy && sessionID != existingLoadedSessionID)
-        if shouldShowLoading {
-            promptOverlayView.setActiveThreadLoading(true)
-        }
-
-        activeThreadLoadTask = Task { [weak self] in
-            let result = await Task.detached(priority: .userInitiated) { () -> (resolvedSessionID: String, messages: [AgentThreadMessage], isSubagentOnly: Bool) in
-                if agentKind == .agy,
-                   AgentSessionThreadLoader.isAgySubagentSession(
-                       sessionID: sessionID,
-                       preset: preset
-                   )
-                {
-                    if let fallbackSessionID = existingLoadedSessionID,
-                       fallbackSessionID != sessionID,
-                       !AgentSessionThreadLoader.isAgySubagentSession(
-                           sessionID: fallbackSessionID,
-                           preset: preset
-                       )
-                    {
-                        let fallbackMessages = AgentSessionThreadLoader.loadThread(
-                            agentKind: agentKind,
-                            sessionID: fallbackSessionID,
-                            sourcePath: nil,
-                            preset: preset,
-                            currentWorkingDirectory: cwdURL
-                        )
-                        return (fallbackSessionID, fallbackMessages, false)
-                    }
-                    return (sessionID, [], true)
-                }
-                let messages = AgentSessionThreadLoader.loadThread(
-                    agentKind: agentKind,
-                    sessionID: sessionID,
-                    sourcePath: nil,
-                    preset: preset,
-                    currentWorkingDirectory: cwdURL
-                )
-                return (sessionID, messages, false)
-            }.value
-            guard !Task.isCancelled, let self else { return }
-            if result.isSubagentOnly {
-                self.promptOverlayView.setActiveThreadLoading(false)
-                return
+        panelCoordinator.loadActiveThread(
+            agentKind: currentPromptContext?.agentKind,
+            externalSessionID: currentPromptContext?.externalSessionID,
+            preset: currentAgentPreset,
+            workingDirectory: cwdURL,
+            hasExistingMessages: { [weak self] in
+                self?.promptOverlayView.hasActiveThreadMessages ?? false
+            },
+            onLoading: { [weak self] loading in
+                self?.promptOverlayView.setActiveThreadLoading(loading)
+            },
+            onLoaded: { [weak self] messages, sessionID in
+                self?.promptOverlayView.setActiveThreadMessages(messages, sessionID: sessionID)
             }
-            if result.messages.isEmpty,
-               result.resolvedSessionID == self.loadedActiveThreadSessionID,
-               self.promptOverlayView.hasActiveThreadMessages
-            {
-                self.promptOverlayView.setActiveThreadLoading(false)
-                return
-            }
-            self.loadedActiveThreadSessionID = result.resolvedSessionID
-            self.promptOverlayView.setActiveThreadMessages(result.messages, sessionID: result.resolvedSessionID)
-        }
+        )
     }
 
     private func loadDetailThread(for session: AgentDiscoveredSession) {
-        detailThreadLoadTask?.cancel()
-        detailThreadLoadTask = nil
-
-        let agentKind = session.agentKind
-        let sessionID = session.id
-        let sourcePath = session.sourcePath
-        let preset = currentAgentPreset
         let cwdURL = activeWorkingDirectoryPath().map { URL(fileURLWithPath: $0, isDirectory: true) }
-        promptOverlayView.setDetailThreadLoading(true, session: session)
-
-        detailThreadLoadTask = Task { [weak self] in
-            let messages = await Task.detached(priority: .userInitiated) {
-                AgentSessionThreadLoader.loadThread(
-                    agentKind: agentKind,
-                    sessionID: sessionID,
-                    sourcePath: sourcePath,
-                    preset: preset,
-                    currentWorkingDirectory: cwdURL
-                )
-            }.value
-            guard !Task.isCancelled, let self else { return }
-            self.promptOverlayView.setDetailThreadMessages(messages, session: session)
-        }
+        panelCoordinator.loadDetailThread(
+            for: session,
+            preset: currentAgentPreset,
+            workingDirectory: cwdURL,
+            onLoading: { [weak self] loading in
+                self?.promptOverlayView.setDetailThreadLoading(loading, session: session)
+            },
+            onLoaded: { [weak self] messages in
+                self?.promptOverlayView.setDetailThreadMessages(messages, session: session)
+            }
+        )
     }
 
     private func loadCapabilities() {
-        capabilitiesLoadTask?.cancel()
-        capabilitiesLoadTask = nil
-
-        guard let agentKind = currentPromptContext?.agentKind else {
-            promptOverlayView.setCapabilities(.empty)
-            return
-        }
-
-        let preset = currentAgentPreset
         let cwdURL = activeWorkingDirectoryPath().map { URL(fileURLWithPath: $0, isDirectory: true) }
-        let repoRoot = repositoryRoot
-        let externalSessionID = currentPromptContext?.externalSessionID
-        promptOverlayView.setCapabilitiesLoading(true)
-
-        capabilitiesLoadTask = Task { [weak self] in
-            let snapshot = await Task.detached(priority: .userInitiated) {
-                AgentCapabilitiesLoader.load(
-                    agentKind: agentKind,
-                    preset: preset,
-                    workingDirectory: cwdURL,
-                    repositoryRoot: repoRoot,
-                    externalSessionID: externalSessionID
-                )
-            }.value
-            guard !Task.isCancelled, let self else { return }
-            self.promptOverlayView.setCapabilities(snapshot)
-        }
+        panelCoordinator.loadCapabilities(
+            agentKind: currentPromptContext?.agentKind,
+            preset: currentAgentPreset,
+            workingDirectory: cwdURL,
+            repositoryRoot: repositoryRoot,
+            externalSessionID: currentPromptContext?.externalSessionID,
+            onLoading: { [weak self] loading in
+                self?.promptOverlayView.setCapabilitiesLoading(loading)
+            },
+            onLoaded: { [weak self] snapshot in
+                self?.promptOverlayView.setCapabilities(snapshot)
+            }
+        )
     }
 
     private func submitPrompt(_ rawText: String, sendEnter: Bool) {
-        let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty,
-              let leafID = promptOverlayLeafID ?? activeLeafID,
-              let host = leafHosts[leafID]
+        guard let targetLeafID = promptOverlayLeafID ?? activeLeafID,
+              let host = leafHosts[targetLeafID],
+              let submission = AgentPromptPanelCoordinator.submitPrompt(
+                  rawText,
+                  leafID: targetLeafID,
+                  sendEnter: sendEnter,
+                  promptState: &promptState
+              )
         else { return }
 
-        promptState.recordSubmission(trimmed, for: leafID)
         promptOverlayView.setDraftText("")
         promptOverlayView.setAttachments([])
         isPromptOverlayOpen = false
@@ -796,11 +689,12 @@ final class TerminalTabContentView: NSView, PhasmThemeRefreshable {
         updatePromptFABVisibility()
 
         _ = host.terminalView.acquireProgrammaticFocus()
-        let pasted = host.terminalView.paste(text: trimmed)
+        let pasted = host.terminalView.paste(text: submission.text)
 
         pendingEnterTask?.cancel()
         pendingEnterTask = nil
-        if sendEnter && pasted {
+        if submission.shouldSendEnter && pasted {
+            let leafID = submission.leafID
             pendingEnterTask = Task { [weak self] in
                 try? await Task.sleep(for: .milliseconds(40))
                 guard !Task.isCancelled,
@@ -1046,13 +940,7 @@ private final class TerminalLeafHost:
     }
 
     func terminalDidChangeWorkingDirectory(_ path: String) {
-        let resolved: URL
-        if path.hasPrefix("file://"), let parsed = URL(string: path), parsed.isFileURL {
-            resolved = parsed.standardizedFileURL
-        } else {
-            resolved = URL(fileURLWithPath: path).standardizedFileURL
-        }
-        onDirectoryChanged?(self, resolved)
+        onDirectoryChanged?(self, TerminalLinkDetector.parseWorkingDirectoryPath(path))
     }
 
     func terminalDidRingBell() {
@@ -1125,41 +1013,27 @@ private final class TerminalLeafHost:
 
     func terminalDidRequestOpenURL(_ url: String, kind _: TerminalOpenURLKind) {
         handledOpenURLInClick = true
-
-        if let parsed = TerminalLinkDetector.parseFileURL(url) {
-            let fileURL = URL(fileURLWithPath: parsed.path).standardizedFileURL
-            if FileManager.default.fileExists(atPath: fileURL.path) {
-                onOpenFileLink?(fileURL, parsed.line, parsed.column)
-                return
-            }
+        guard let target = TerminalLinkDetector.resolveOpenURLTarget(
+            url,
+            workingDirectory: workingDirectory,
+            repositoryRoot: repositoryRoot
+        ) else {
+            return
         }
-
-        if let externalURL = TerminalLinkDetector.parseExternalURL(url) {
+        switch target {
+        case .file(let fileURL, let line, let column):
+            onOpenFileLink?(fileURL, line, column)
+        case .external(let externalURL):
             NSWorkspace.shared.open(externalURL)
-            return
-        }
-
-        if let link = TerminalLinkDetector.detectLinks(in: url).first,
-           let resolved = resolveExistingLink(link) {
-            onOpenFileLink?(resolved, link.line, link.column)
-            return
-        }
-
-        let bareLink = TerminalFileLink(path: url, range: url.startIndex..<url.endIndex)
-        if let resolved = resolveExistingLink(bareLink) {
-            onOpenFileLink?(resolved, nil, nil)
         }
     }
 
     private func resolveExistingLink(_ link: TerminalFileLink) -> URL? {
-        let candidates = link.resolvedCandidates(
+        TerminalLinkDetector.resolveExistingFile(
+            for: link,
             workingDirectory: workingDirectory,
             repositoryRoot: repositoryRoot
         )
-        return candidates.first {
-            var isDir: ObjCBool = false
-            return FileManager.default.fileExists(atPath: $0.path, isDirectory: &isDir) && !isDir.boolValue
-        }
     }
 }
 

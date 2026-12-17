@@ -484,12 +484,6 @@ final class AgentPromptOverlayView: NSView, PhasmThemeRefreshable, NSTextViewDel
 
     var currentWorkingDirectory: String?
 
-    private enum ComposeUpperMode {
-        case journal
-        case files
-        case skills
-    }
-
     private static let headerHeight: CGFloat = 40
     private static let tabsBarHeight: CGFloat = 38
     private static let mentionRowHeight: CGFloat = 32
@@ -652,12 +646,11 @@ final class AgentPromptOverlayView: NSView, PhasmThemeRefreshable, NSTextViewDel
     )
 
     // State
-    private(set) var activeTab: AgentPanelTab = .compose
-    private var upperMode: ComposeUpperMode = .journal
-    private var allSessions: [AgentDiscoveredSession] = []
-    private var isSessionsLoading = false
-    private(set) var includeAllProjects = false
-    private(set) var selectedDetailSession: AgentDiscoveredSession?
+    private var composerState = AgentPromptComposerState()
+    var activeTab: AgentPanelTab { composerState.activeTab }
+    var includeAllProjects: Bool { composerState.includeAllProjects }
+    var selectedDetailSession: AgentDiscoveredSession? { composerState.selectedDetailSession }
+    private var upperMode: ComposeUpperMode { composerState.upperMode }
 
     private var activeThreadMessages: [AgentThreadMessage] = []
     private var activeThreadSessionID: String?
@@ -665,20 +658,12 @@ final class AgentPromptOverlayView: NSView, PhasmThemeRefreshable, NSTextViewDel
     private var detailThreadMessages: [AgentThreadMessage] = []
     private var isDetailThreadLoading = false
 
-    private var capabilitiesSnapshot = AgentCapabilitiesSnapshot.empty
-    private var isCapabilitiesLoading = false
-    private var hasLoadedCapabilities = false
-
-    private var isMentionLoading = false
-    private var mentionEntries: [ProjectFileEntry] = []
-    private var activeMentionRange: NSRange?
     private var cachedFiles: [ProjectFileEntry] = []
     private var cachedFilesRoot: URL?
     private var fileIndexTask: Task<Void, Never>?
 
     private var currentContext: AgentPromptContext?
     private var currentHistory: [PromptHistoryEntry] = []
-    private var attachments: [PromptImageAttachment] = []
     private var currentSizing = PromptOverlaySizing(containerWidth: 1040, containerHeight: 720)
     private var maxHeightOverride: CGFloat?
     private var fixedCardSize: NSSize?
@@ -727,7 +712,7 @@ final class AgentPromptOverlayView: NSView, PhasmThemeRefreshable, NSTextViewDel
     }
 
     var currentAttachments: [PromptImageAttachment] {
-        attachments
+        composerState.attachments
     }
 
     var preferredCardHeight: CGFloat {
@@ -735,39 +720,47 @@ final class AgentPromptOverlayView: NSView, PhasmThemeRefreshable, NSTextViewDel
     }
 
     func handleEscape() {
-        if activeTab == .compose {
-            if upperMode == .files {
-                dismissMentionList()
-                return
-            }
-            if upperMode == .skills {
-                setUpperMode(.journal)
-                focusEditor()
-                return
-            }
-        } else if activeTab == .sessions, selectedDetailSession != nil {
-            exitSessionDetail()
-            return
+        switch composerState.handleEscape() {
+        case .dismissFiles:
+            mentionTableView.reloadData()
+            syncUpperModeVisibility()
+            updateScrollableHeights()
+        case .returnToJournal:
+            syncUpperModeVisibility()
+            updateScrollableHeights()
+            focusEditor()
+        case .exitSessionDetail:
+            detailSearchField.stringValue = ""
+            detailTimelineView.setSearchQuery("")
+            syncSessionsSubviewVisibility()
+            rebuildSessionRows()
+        case .dismissPanel:
+            onDismiss?()
         }
-        onDismiss?()
     }
 
     func dismissTransientPopovers() {
-        dismissMentionList()
-        if upperMode == .skills {
-            setUpperMode(.journal)
+        let dismissedFiles = composerState.dismissTransientPopovers()
+        if dismissedFiles {
+            mentionTableView.reloadData()
         }
+        syncUpperModeVisibility()
+        updateScrollableHeights()
     }
 
     func resetForPresent() {
-        selectedDetailSession = nil
         composeJournalSearchField.stringValue = ""
         composeTimelineView.setSearchQuery("")
         skillsSearchField.stringValue = ""
         detailSearchField.stringValue = ""
         detailTimelineView.setSearchQuery("")
-        dismissMentionList()
-        setUpperMode(.journal)
+        let wasFiles = composerState.upperMode == .files
+        composerState.resetForPresent()
+        if wasFiles {
+            mentionTableView.reloadData()
+        }
+        syncUpperModeVisibility()
+        updateScrollableHeights()
         syncSessionsSubviewVisibility()
     }
 
@@ -776,14 +769,11 @@ final class AgentPromptOverlayView: NSView, PhasmThemeRefreshable, NSTextViewDel
     }
 
     func selectTab(_ tab: AgentPanelTab, notify: Bool = true) {
-        let changed = activeTab != tab
-        activeTab = tab
+        let wasFiles = composerState.upperMode == .files
+        let changed = composerState.selectTab(tab)
         tabsBar.select(tab, notify: false)
-        if tab != .compose {
-            dismissMentionList()
-            if upperMode == .skills {
-                setUpperMode(.journal)
-            }
+        if tab != .compose && wasFiles {
+            mentionTableView.reloadData()
         }
         syncActiveTabVisibility()
         updateScrollableHeights()
@@ -831,20 +821,20 @@ final class AgentPromptOverlayView: NSView, PhasmThemeRefreshable, NSTextViewDel
     }
 
     func setSessionsLoading(_ loading: Bool) {
-        isSessionsLoading = loading
+        composerState.isSessionsLoading = loading
         rebuildSessionRows()
     }
 
     func setSessions(_ sessions: [AgentDiscoveredSession]) {
-        isSessionsLoading = false
-        allSessions = sessions
+        composerState.isSessionsLoading = false
+        composerState.allSessions = sessions
         tabsBar.setSessionsCount(sessions.isEmpty ? nil : sessions.count)
         rebuildSessionRows()
         updateComposeSessionSubbar()
     }
 
     func setDetailThreadLoading(_ loading: Bool, session: AgentDiscoveredSession) {
-        selectedDetailSession = session
+        composerState.selectedDetailSession = session
         isDetailThreadLoading = loading
         syncDetailHeader(for: session)
         syncSessionsSubviewVisibility()
@@ -852,7 +842,7 @@ final class AgentPromptOverlayView: NSView, PhasmThemeRefreshable, NSTextViewDel
     }
 
     func setDetailThreadMessages(_ messages: [AgentThreadMessage], session: AgentDiscoveredSession) {
-        selectedDetailSession = session
+        composerState.selectedDetailSession = session
         isDetailThreadLoading = false
         detailThreadMessages = messages
         syncDetailHeader(for: session)
@@ -874,14 +864,14 @@ final class AgentPromptOverlayView: NSView, PhasmThemeRefreshable, NSTextViewDel
     }
 
     func setCapabilitiesLoading(_ loading: Bool) {
-        isCapabilitiesLoading = loading
+        composerState.isCapabilitiesLoading = loading
         rebuildSkillsRows()
     }
 
     func setCapabilities(_ snapshot: AgentCapabilitiesSnapshot) {
-        isCapabilitiesLoading = false
-        hasLoadedCapabilities = true
-        capabilitiesSnapshot = snapshot
+        composerState.isCapabilitiesLoading = false
+        composerState.hasLoadedCapabilities = true
+        composerState.capabilitiesSnapshot = snapshot
         rebuildSkillsRows()
     }
 
@@ -924,11 +914,10 @@ final class AgentPromptOverlayView: NSView, PhasmThemeRefreshable, NSTextViewDel
     }
 
     func setAttachments(_ newAttachments: [PromptImageAttachment]) {
-        guard attachments != newAttachments else {
+        guard composerState.setAttachments(newAttachments) else {
             syncComposerState()
             return
         }
-        attachments = newAttachments
         rebuildAttachmentChips()
         syncComposerState()
         updateScrollableHeights()
@@ -1791,7 +1780,7 @@ final class AgentPromptOverlayView: NSView, PhasmThemeRefreshable, NSTextViewDel
     }
 
     private func setUpperMode(_ mode: ComposeUpperMode) {
-        upperMode = mode
+        composerState.upperMode = mode
         syncUpperModeVisibility()
         updateScrollableHeights()
     }
@@ -1803,8 +1792,8 @@ final class AgentPromptOverlayView: NSView, PhasmThemeRefreshable, NSTextViewDel
         skillsChipButton.isActive = (upperMode == .skills)
         filesChipButton.isActive = (upperMode == .files)
         if upperMode == .files {
-            mentionEmptyLabel.stringValue = isMentionLoading ? "Indexing project files…" : "No matching files"
-            mentionEmptyLabel.isHidden = !mentionEntries.isEmpty
+            mentionEmptyLabel.stringValue = composerState.isMentionLoading ? "Indexing project files…" : "No matching files"
+            mentionEmptyLabel.isHidden = !composerState.mentionEntries.isEmpty
         }
     }
 
@@ -1821,19 +1810,25 @@ final class AgentPromptOverlayView: NSView, PhasmThemeRefreshable, NSTextViewDel
     }
 
     private func toggleSkillsMode() {
-        if upperMode == .skills {
-            setUpperMode(.journal)
+        let wasFiles = composerState.upperMode == .files
+        switch composerState.toggleSkillsMode() {
+        case .returnedToJournal:
+            syncUpperModeVisibility()
+            updateScrollableHeights()
             focusEditor()
-            return
+        case .enteredSkills(let needsLoad):
+            if wasFiles {
+                mentionTableView.reloadData()
+            }
+            syncUpperModeVisibility()
+            updateScrollableHeights()
+            if needsLoad {
+                onRequestCapabilities?()
+            } else {
+                rebuildSkillsRows()
+            }
+            skillsSearchField.focus()
         }
-        dismissMentionList(restoreJournal: false)
-        setUpperMode(.skills)
-        if !hasLoadedCapabilities && !isCapabilitiesLoading {
-            onRequestCapabilities?()
-        } else {
-            rebuildSkillsRows()
-        }
-        skillsSearchField.focus()
     }
 
     @objc private func refreshSkillsTapped() {
@@ -1841,9 +1836,9 @@ final class AgentPromptOverlayView: NSView, PhasmThemeRefreshable, NSTextViewDel
     }
 
     private func toggleAllProjects() {
-        includeAllProjects.toggle()
-        allProjectsButton.isActive = includeAllProjects
-        onRequestSessions?(includeAllProjects)
+        let includeAll = composerState.toggleAllProjects()
+        allProjectsButton.isActive = includeAll
+        onRequestSessions?(includeAll)
     }
 
     @objc private func refreshSessionsTapped() {
@@ -1851,7 +1846,7 @@ final class AgentPromptOverlayView: NSView, PhasmThemeRefreshable, NSTextViewDel
     }
 
     private func enableAllProjectsFromEmptyState() {
-        includeAllProjects = true
+        composerState.enableAllProjects()
         allProjectsButton.isActive = true
         onRequestSessions?(true)
     }
@@ -1861,7 +1856,7 @@ final class AgentPromptOverlayView: NSView, PhasmThemeRefreshable, NSTextViewDel
     }
 
     private func exitSessionDetail() {
-        selectedDetailSession = nil
+        composerState.exitSessionDetail()
         detailSearchField.stringValue = ""
         detailTimelineView.setSearchQuery("")
         syncSessionsSubviewVisibility()
@@ -1905,7 +1900,7 @@ final class AgentPromptOverlayView: NSView, PhasmThemeRefreshable, NSTextViewDel
 
     private func updateComposeSessionSubbar() {
         let externalID = currentContext?.externalSessionID
-        let matchedSession = externalID.flatMap { id in allSessions.first { $0.id == id } }
+        let matchedSession = externalID.flatMap { id in composerState.allSessions.first { $0.id == id } }
         var trailingParts: [String] = []
         if !activeThreadMessages.isEmpty {
             let count = activeThreadMessages.count
@@ -1931,7 +1926,7 @@ final class AgentPromptOverlayView: NSView, PhasmThemeRefreshable, NSTextViewDel
             view.removeFromSuperview()
         }
 
-        if isCapabilitiesLoading {
+        if composerState.isCapabilitiesLoading {
             skillsScrollView.isHidden = true
             skillsStateLabel.stringValue = "Loading skills & MCP…"
             skillsStateLabel.isHidden = false
@@ -1940,22 +1935,9 @@ final class AgentPromptOverlayView: NSView, PhasmThemeRefreshable, NSTextViewDel
 
         let query = skillsSearchField.stringValue
             .trimmingCharacters(in: .whitespacesAndNewlines)
-            .lowercased()
-
-        let skills =
-            query.isEmpty
-            ? capabilitiesSnapshot.skills
-            : capabilitiesSnapshot.skills.filter {
-                $0.name.lowercased().contains(query)
-                    || ($0.description?.lowercased().contains(query) ?? false)
-            }
-        let mcps =
-            query.isEmpty
-            ? capabilitiesSnapshot.mcpServers
-            : capabilitiesSnapshot.mcpServers.filter {
-                $0.name.lowercased().contains(query)
-                    || ($0.detail?.lowercased().contains(query) ?? false)
-            }
+        let filtered = composerState.filteredCapabilities(query: query)
+        let skills = filtered.skills
+        let mcps = filtered.mcpServers
 
         if skills.isEmpty && mcps.isEmpty {
             skillsScrollView.isHidden = true
@@ -2017,16 +1999,7 @@ final class AgentPromptOverlayView: NSView, PhasmThemeRefreshable, NSTextViewDel
     }
 
     private func insertSkillIntoCompose(_ skill: AgentSkillItem) {
-        let token = "/\(skill.name) "
-        let existing = textView.string
-        let updated: String
-        if existing.isEmpty {
-            updated = token
-        } else if existing.last?.isWhitespace == true || existing.last?.isNewline == true {
-            updated = existing + token
-        } else {
-            updated = existing + " " + token
-        }
+        let updated = AgentPromptComposerState.insertSkillText(skill, into: textView.string)
         setDraftText(updated)
         onDraftChanged?(updated)
         setUpperMode(.journal)
@@ -2036,7 +2009,7 @@ final class AgentPromptOverlayView: NSView, PhasmThemeRefreshable, NSTextViewDel
     // MARK: - Sessions Tab
 
     private func filteredSessions() -> [AgentDiscoveredSession] {
-        AgentTimelineHelpers.filterSessions(allSessions, query: sessionsSearchField.stringValue)
+        composerState.filteredSessions(query: sessionsSearchField.stringValue)
     }
 
     private func rebuildSessionRows() {
@@ -2045,7 +2018,7 @@ final class AgentPromptOverlayView: NSView, PhasmThemeRefreshable, NSTextViewDel
             view.removeFromSuperview()
         }
 
-        if isSessionsLoading {
+        if composerState.isSessionsLoading {
             sessionsScrollView.isHidden = true
             sessionsStateLabel.stringValue = "Loading sessions…"
             showAllProjectsButton.isHidden = true
@@ -2120,17 +2093,20 @@ final class AgentPromptOverlayView: NSView, PhasmThemeRefreshable, NSTextViewDel
     }
 
     private func handleSessionRowSelected(_ session: AgentDiscoveredSession) {
-        if let currentID = currentContext?.externalSessionID, session.id == currentID {
-            selectedDetailSession = nil
-            selectTab(.compose)
-            return
+        switch composerState.selectSession(session, currentExternalSessionID: currentContext?.externalSessionID) {
+        case .switchToCompose:
+            tabsBar.select(.compose, notify: false)
+            syncActiveTabVisibility()
+            updateScrollableHeights()
+            focusEditor()
+            onTabSelected?(.compose)
+        case .openDetail(let detailSession):
+            detailSearchField.stringValue = ""
+            detailTimelineView.setSearchQuery("")
+            syncDetailHeader(for: detailSession)
+            syncSessionsSubviewVisibility()
+            onRequestSessionDetail?(detailSession)
         }
-        selectedDetailSession = session
-        detailSearchField.stringValue = ""
-        detailTimelineView.setSearchQuery("")
-        syncDetailHeader(for: session)
-        syncSessionsSubviewVisibility()
-        onRequestSessionDetail?(session)
     }
 
     private func syncDetailHeader(for session: AgentDiscoveredSession) {
@@ -2184,12 +2160,12 @@ final class AgentPromptOverlayView: NSView, PhasmThemeRefreshable, NSTextViewDel
             view.removeFromSuperview()
         }
 
-        let isEmpty = attachments.isEmpty
+        let isEmpty = composerState.attachments.isEmpty
         attachmentsScrollView.isHidden = isEmpty
         attachmentsHeightConstraint.constant = isEmpty ? 0 : Self.attachmentsRowHeight
         editorTopConstraint.constant = isEmpty ? 0 : Self.attachmentsBottomGap
 
-        for attachment in attachments {
+        for attachment in composerState.attachments {
             let chip = PromptImageAttachmentChipView(attachment: attachment)
             chip.onRemove = { [weak self] id in
                 self?.removeAttachment(id: id)
@@ -2201,20 +2177,19 @@ final class AgentPromptOverlayView: NSView, PhasmThemeRefreshable, NSTextViewDel
     }
 
     private func appendAttachments(_ newAttachments: [PromptImageAttachment]) {
-        guard !newAttachments.isEmpty else { return }
-        attachments.append(contentsOf: newAttachments)
+        guard composerState.appendAttachments(newAttachments) else { return }
         rebuildAttachmentChips()
         syncComposerState()
         updateScrollableHeights()
-        onAttachmentsChanged?(attachments)
+        onAttachmentsChanged?(composerState.attachments)
     }
 
     private func removeAttachment(id: UUID) {
-        attachments.removeAll { $0.id == id }
+        composerState.removeAttachment(id: id)
         rebuildAttachmentChips()
         syncComposerState()
         updateScrollableHeights()
-        onAttachmentsChanged?(attachments)
+        onAttachmentsChanged?(composerState.attachments)
     }
 
     // MARK: - Height Layout
@@ -2252,7 +2227,7 @@ final class AgentPromptOverlayView: NSView, PhasmThemeRefreshable, NSTextViewDel
             return
         }
 
-        let attachmentsExtra: CGFloat = attachments.isEmpty ? 0 : (Self.attachmentsRowHeight + Self.attachmentsBottomGap)
+        let attachmentsExtra: CGFloat = composerState.attachments.isEmpty ? 0 : (Self.attachmentsRowHeight + Self.attachmentsBottomGap)
         let composerFixedChrome =
             1  // upperDivider
             + Self.composerBoxPadding * 2
@@ -2326,19 +2301,19 @@ final class AgentPromptOverlayView: NSView, PhasmThemeRefreshable, NSTextViewDel
     private func syncComposerState() {
         let raw = textView.string
         placeholderLabel.isHidden = !raw.isEmpty
-        let canSend = PromptComposer.compose(text: raw, attachments: attachments) != nil
+        let canSend = PromptComposer.compose(text: raw, attachments: composerState.attachments) != nil
         pasteButton.isEnabled = canSend
         sendButton.isEnabled = canSend
     }
 
     private func triggerSubmit() {
-        guard let composed = PromptComposer.compose(text: textView.string, attachments: attachments) else { return }
+        guard let composed = PromptComposer.compose(text: textView.string, attachments: composerState.attachments) else { return }
         dismissMentionList()
         onSubmit?(composed)
     }
 
     private func triggerPasteWithoutSending() {
-        guard let composed = PromptComposer.compose(text: textView.string, attachments: attachments) else { return }
+        guard let composed = PromptComposer.compose(text: textView.string, attachments: composerState.attachments) else { return }
         dismissMentionList()
         onPasteWithoutSending?(composed)
     }
@@ -2393,14 +2368,10 @@ final class AgentPromptOverlayView: NSView, PhasmThemeRefreshable, NSTextViewDel
             return
         }
         let selected = textView.selectedRange()
-        let nsText = textView.string as NSString
-        var prefix = "@"
-        if selected.location > 0 && selected.location <= nsText.length {
-            let prevChar = nsText.substring(with: NSRange(location: selected.location - 1, length: 1))
-            if prevChar.rangeOfCharacter(from: .whitespacesAndNewlines) == nil {
-                prefix = " @"
-            }
-        }
+        let prefix = AgentPromptComposerState.mentionButtonPrefix(
+            in: textView.string,
+            cursorLocation: selected.location
+        )
         insertSnippetAtSelection(prefix)
     }
 
@@ -2415,59 +2386,69 @@ final class AgentPromptOverlayView: NSView, PhasmThemeRefreshable, NSTextViewDel
     }
 
     private func showMentionList(for token: (range: NSRange, query: String)) {
-        activeMentionRange = token.range
         preloadProjectFilesIfNeeded()
-        mentionEntries = FuzzyMatcher.filterAndRank(query: token.query, entries: cachedFiles, limit: 30)
-        isMentionLoading = cachedFilesRoot == nil && repositoryRoot != nil
+        composerState.showMentionList(
+            range: token.range,
+            query: token.query,
+            cachedFiles: cachedFiles,
+            isLoading: cachedFilesRoot == nil && repositoryRoot != nil
+        )
         mentionTableView.reloadData()
-        if !mentionEntries.isEmpty {
+        if !composerState.mentionEntries.isEmpty {
             mentionTableView.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
             mentionTableView.scrollRowToVisible(0)
         }
-        setUpperMode(.files)
+        syncUpperModeVisibility()
+        updateScrollableHeights()
     }
 
     private func dismissMentionList(restoreJournal: Bool = true) {
-        let wasFiles = upperMode == .files
-        activeMentionRange = nil
-        isMentionLoading = false
-        mentionEntries = []
+        let wasFiles = composerState.dismissMentionList(restoreJournal: restoreJournal)
         guard wasFiles else { return }
         mentionTableView.reloadData()
         if restoreJournal {
-            setUpperMode(.journal)
+            syncUpperModeVisibility()
+            updateScrollableHeights()
         }
     }
 
     private func moveMentionSelection(delta: Int) {
-        guard !mentionEntries.isEmpty else { return }
-        let current = mentionTableView.selectedRow
-        let next = current < 0 ? 0 : max(0, min(mentionEntries.count - 1, current + delta))
+        guard let next = composerState.nextMentionSelectionIndex(
+            current: mentionTableView.selectedRow,
+            delta: delta
+        ) else { return }
         mentionTableView.selectRowIndexes(IndexSet(integer: next), byExtendingSelection: false)
         mentionTableView.scrollRowToVisible(next)
     }
 
     @discardableResult
     private func confirmMentionSelection() -> Bool {
-        guard !mentionEntries.isEmpty else { return false }
+        guard !composerState.mentionEntries.isEmpty else { return false }
         let row = mentionTableView.selectedRow >= 0 ? mentionTableView.selectedRow : 0
-        guard mentionEntries.indices.contains(row) else { return false }
-        applyMentionSelection(mentionEntries[row])
+        guard composerState.mentionEntries.indices.contains(row) else { return false }
+        applyMentionSelection(composerState.mentionEntries[row])
         return true
     }
 
     @objc private func mentionRowClicked() {
         let row = mentionTableView.clickedRow
-        guard mentionEntries.indices.contains(row) else { return }
-        applyMentionSelection(mentionEntries[row])
+        guard composerState.mentionEntries.indices.contains(row) else { return }
+        applyMentionSelection(composerState.mentionEntries[row])
     }
 
     private func applyMentionSelection(_ entry: ProjectFileEntry) {
-        let replacement = "@\(entry.relativePath) "
-        let targetRange = activeMentionRange ?? textView.selectedRange()
-        dismissMentionList()
-        if textView.shouldChangeText(in: targetRange, replacementString: replacement) {
-            textView.replaceCharacters(in: targetRange, with: replacement)
+        let wasFiles = composerState.upperMode == .files
+        let replacement = composerState.mentionReplacement(
+            for: entry,
+            fallbackSelection: textView.selectedRange()
+        )
+        if wasFiles {
+            mentionTableView.reloadData()
+            syncUpperModeVisibility()
+            updateScrollableHeights()
+        }
+        if textView.shouldChangeText(in: replacement.range, replacementString: replacement.text) {
+            textView.replaceCharacters(in: replacement.range, with: replacement.text)
             textView.didChangeText()
         }
         window?.makeFirstResponder(textView)
@@ -2499,10 +2480,14 @@ final class AgentPromptOverlayView: NSView, PhasmThemeRefreshable, NSTextViewDel
             self.cachedFilesRoot = root
             self.cachedFiles = entries
             if self.upperMode == .files, let token = self.currentMentionToken() {
-                self.mentionEntries = FuzzyMatcher.filterAndRank(query: token.query, entries: entries, limit: 30)
-                self.isMentionLoading = false
+                self.composerState.showMentionList(
+                    range: token.range,
+                    query: token.query,
+                    cachedFiles: entries,
+                    isLoading: false
+                )
                 self.mentionTableView.reloadData()
-                if !self.mentionEntries.isEmpty {
+                if !self.composerState.mentionEntries.isEmpty {
                     self.mentionTableView.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
                     self.mentionTableView.scrollRowToVisible(0)
                 }
@@ -2515,7 +2500,7 @@ final class AgentPromptOverlayView: NSView, PhasmThemeRefreshable, NSTextViewDel
     // MARK: - NSTableViewDataSource & NSTableViewDelegate (Inline Mentions)
 
     func numberOfRows(in tableView: NSTableView) -> Int {
-        mentionEntries.count
+        composerState.mentionEntries.count
     }
 
     func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
@@ -2523,8 +2508,8 @@ final class AgentPromptOverlayView: NSView, PhasmThemeRefreshable, NSTextViewDel
     }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
-        guard mentionEntries.indices.contains(row) else { return nil }
-        let entry = mentionEntries[row]
+        guard composerState.mentionEntries.indices.contains(row) else { return nil }
+        let entry = composerState.mentionEntries[row]
         let id = NSUserInterfaceItemIdentifier("PromptMentionCell")
         let cell =
             (tableView.makeView(withIdentifier: id, owner: self) as? PromptMentionCellView)
@@ -2553,7 +2538,7 @@ final class AgentPromptOverlayView: NSView, PhasmThemeRefreshable, NSTextViewDel
         composeTimelineView.refreshTheme()
 
         mentionEmptyLabel.textColor = PhasmColors.textSecondary
-        if upperMode == .files, !mentionEntries.isEmpty {
+        if upperMode == .files, !composerState.mentionEntries.isEmpty {
             let sel = mentionTableView.selectedRowIndexes
             mentionTableView.reloadData()
             if !sel.isEmpty {

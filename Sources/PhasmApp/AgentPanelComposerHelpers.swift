@@ -631,10 +631,7 @@ final class PromptMentionCellView: NSTableCellView {
 
 @MainActor
 final class PromptBadgePillView: NSView, PhasmThemeRefreshable {
-    enum Tone {
-        case neutral
-        case accent
-    }
+    typealias Tone = AgentBadgeTone
 
     private let label = NSTextField(labelWithString: "")
     private let tone: Tone
@@ -701,30 +698,6 @@ final class PromptBadgePillView: NSView, PhasmThemeRefreshable {
 }
 
 // MARK: - Tools / Capabilities Tab Views
-
-extension AgentCapabilityScope {
-    var displayLabel: String {
-        switch self {
-        case .project:
-            return "Project"
-        case .global:
-            return "Global"
-        case .plugin:
-            return "Plugin"
-        case .session:
-            return "Session"
-        }
-    }
-
-    var badgeTone: PromptBadgePillView.Tone {
-        switch self {
-        case .project, .session:
-            return .accent
-        case .global, .plugin:
-            return .neutral
-        }
-    }
-}
 
 @MainActor
 final class CapabilitiesSectionHeaderView: NSView, PhasmThemeRefreshable {

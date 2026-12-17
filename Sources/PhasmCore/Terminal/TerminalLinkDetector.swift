@@ -52,7 +52,78 @@ public struct TerminalFileLink: Sendable, Equatable {
     }
 }
 
+public enum TerminalOpenURLTarget: Sendable, Equatable {
+    case file(url: URL, line: Int?, column: Int?)
+    case external(URL)
+}
+
 public enum TerminalLinkDetector {
+    public static func parseWorkingDirectoryPath(_ path: String) -> URL {
+        if path.hasPrefix("file://"), let parsed = URL(string: path), parsed.isFileURL {
+            return parsed.standardizedFileURL
+        }
+        return URL(fileURLWithPath: path).standardizedFileURL
+    }
+
+    public static func resolveExistingFile(
+        for link: TerminalFileLink,
+        workingDirectory: URL,
+        repositoryRoot: URL? = nil,
+        isRegularFile: (URL) -> Bool = { url in
+            var isDir: ObjCBool = false
+            return FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir) && !isDir.boolValue
+        }
+    ) -> URL? {
+        let candidates = link.resolvedCandidates(
+            workingDirectory: workingDirectory,
+            repositoryRoot: repositoryRoot
+        )
+        return candidates.first(where: isRegularFile)
+    }
+
+    public static func resolveOpenURLTarget(
+        _ rawURL: String,
+        workingDirectory: URL,
+        repositoryRoot: URL? = nil,
+        fileExists: (URL) -> Bool = { FileManager.default.fileExists(atPath: $0.path) },
+        isRegularFile: (URL) -> Bool = { url in
+            var isDir: ObjCBool = false
+            return FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir) && !isDir.boolValue
+        }
+    ) -> TerminalOpenURLTarget? {
+        if let parsed = parseFileURL(rawURL) {
+            let fileURL = URL(fileURLWithPath: parsed.path).standardizedFileURL
+            if fileExists(fileURL) {
+                return .file(url: fileURL, line: parsed.line, column: parsed.column)
+            }
+        }
+
+        if let externalURL = parseExternalURL(rawURL) {
+            return .external(externalURL)
+        }
+
+        if let link = detectLinks(in: rawURL).first,
+           let resolved = resolveExistingFile(
+               for: link,
+               workingDirectory: workingDirectory,
+               repositoryRoot: repositoryRoot,
+               isRegularFile: isRegularFile
+           ) {
+            return .file(url: resolved, line: link.line, column: link.column)
+        }
+
+        let bareLink = TerminalFileLink(path: rawURL, range: rawURL.startIndex..<rawURL.endIndex)
+        if let resolved = resolveExistingFile(
+            for: bareLink,
+            workingDirectory: workingDirectory,
+            repositoryRoot: repositoryRoot,
+            isRegularFile: isRegularFile
+        ) {
+            return .file(url: resolved, line: nil, column: nil)
+        }
+
+        return nil
+    }
     private static let rejectedExternalSchemes: Set<String> = [
         "file", "javascript", "data", "blob", "about",
     ]

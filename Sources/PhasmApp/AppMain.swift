@@ -543,75 +543,20 @@ final class PhasmAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidat
     }
 
     private func handleControlRequest(_ request: ControlRequest) -> ControlResponse {
-        switch request {
-        case .event(let event):
-            if let sessionID = event.sessionID {
-                if let owner = windowControllers.first(where: { $0.containsTerminalSession(id: sessionID) }),
-                   owner.handleControlEvent(event) {
-                    return .success
-                }
-                return .failure("unknown session_id")
+        ControlRequestRouter.handleRequest(
+            request,
+            windows: windowControllers,
+            activeWindow: activeWindowController,
+            ensureActiveWindow: { self.ensureActiveWindowController() },
+            postNotification: { title, body, workspaceID, tabID in
+                self.notificationManager.post(
+                    title: title,
+                    body: body,
+                    workspaceID: workspaceID,
+                    tabID: tabID
+                )
             }
-            if event.cwd != nil {
-                var ordered: [MainWindowController] = []
-                if let active = activeWindowController {
-                    ordered.append(active)
-                }
-                for controller in windowControllers where !ordered.contains(where: { $0 === controller }) {
-                    ordered.append(controller)
-                }
-                for controller in ordered where controller.handleControlEvent(event) {
-                    return .success
-                }
-            }
-            return .failure("unknown session_id")
-
-        case .open(let path, let line, let column, let sessionID):
-            let fileURL = URL(fileURLWithPath: path).standardizedFileURL
-            let target = resolveControlTargetWindow(sessionID: sessionID, fileURL: fileURL)
-                ?? ensureActiveWindowController()
-            return target.handleControlOpen(path: path, line: line, column: column, sessionID: sessionID)
-
-        case .diff(let path, let sessionID):
-            let fileURL = URL(fileURLWithPath: path).standardizedFileURL
-            let target = resolveControlTargetWindow(sessionID: sessionID, fileURL: fileURL)
-                ?? ensureActiveWindowController()
-            return target.handleControlDiff(path: path, sessionID: sessionID)
-
-        case .notify(let sessionID, let title, let body):
-            var workspaceID: UUID?
-            var tabID: UUID?
-            if let sessionID {
-                for controller in windowControllers {
-                    if let match = controller.terminalLocation(forSessionID: sessionID) {
-                        workspaceID = match.workspaceID
-                        tabID = match.tabID
-                        break
-                    }
-                }
-            }
-            notificationManager.post(
-                title: title,
-                body: body,
-                workspaceID: workspaceID,
-                tabID: tabID
-            )
-            return .success
-        }
-    }
-
-    private func resolveControlTargetWindow(sessionID: UUID?, fileURL: URL) -> MainWindowController? {
-        if let sessionID,
-           let owner = windowControllers.first(where: { $0.containsTerminalSession(id: sessionID) }) {
-            return owner
-        }
-        if let active = activeWindowController, active.containsWorkspace(containingFileURL: fileURL) {
-            return active
-        }
-        if let owner = windowControllers.first(where: { $0.containsWorkspace(containingFileURL: fileURL) }) {
-            return owner
-        }
-        return activeWindowController
+        )
     }
 
     // MARK: - App-level Settings, Keymaps, Onboarding, Themes & Hooks
@@ -2121,7 +2066,7 @@ final class PhasmAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidat
 }
 
 @MainActor
-final class MainWindowController: NSWindowController, NSWindowDelegate {
+final class MainWindowController: NSWindowController, NSWindowDelegate, ControlRequestWindowTarget {
     let windowID: UUID
     var isTerminating = false
 
@@ -2300,7 +2245,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     private var configs: [UUID: PhasmConfig] = [:]
     private var formattingTabIDs: Set<UUID> = []
     private var pendingSaveTabIDs: Set<UUID> = []
-    private var temporaryHookSettingsURLs: [URL] = []
+    private let agentSessionLauncher = AgentSessionLauncher()
 
     private var rootController: RootContainerViewController?
     private let toolRail = ToolRailView()
@@ -2652,58 +2597,16 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         }
         notificationBus.invalidate()
         focusHistory.reset()
-        cleanupTemporaryHookSettings()
-    }
-
-    private func cleanupTemporaryHookSettings() {
-        let fm = FileManager.default
-        for url in temporaryHookSettingsURLs {
-            try? fm.removeItem(at: url)
-        }
-        temporaryHookSettingsURLs.removeAll()
+        agentSessionLauncher.cleanupTemporaryHookSettings()
     }
 
     private func prepareRestoredTerminals() {
-        let phasmPath = isAgentControlEnabled ? PhasmAppDelegate.resolvePhasmCLIPath() : nil
-        let needsPerSessionClaudeHooks: Bool = {
-            guard let phasmPath else { return false }
-            return !ClaudeHooksInstaller.isInstalled(expectedExecutablePath: phasmPath)
-        }()
-
-        for wsIndex in appState.workspaces.indices {
-            let terminalTabIDs = appState.workspaces[wsIndex].terminalTabs().map(\.id)
-            for tabID in terminalTabIDs {
-                _ = appState.workspaces[wsIndex].updateTerminalSession(tabID: tabID) { session in
-                    guard let rawBase = session.persistedInitialCommand?.trimmingCharacters(in: .whitespacesAndNewlines),
-                          !rawBase.isEmpty else {
-                        return
-                    }
-
-                    var launchCommand = rawBase
-                    if let extID = session.externalSessionID?.trimmingCharacters(in: .whitespacesAndNewlines),
-                       !extID.isEmpty {
-                        launchCommand = AgentSessionResume.resumeCommand(
-                            for: launchCommand,
-                            externalSessionID: extID,
-                            agentKind: session.externalAgentKind
-                        )
-                    }
-
-                    if needsPerSessionClaudeHooks,
-                       let phasmPath,
-                       ClaudeHooksConfig.isClaudeCommand(rawBase) || session.externalAgentKind == .claude,
-                       let settingsURL = self.writeClaudeHookSettings(sessionID: session.id, phasmPath: phasmPath) {
-                        launchCommand = ClaudeHooksConfig.commandWithSettings(
-                            launchCommand,
-                            settingsFilePath: settingsURL.path
-                        )
-                    }
-
-                    session.persistedInitialCommand = rawBase
-                    session.initialCommand = launchCommand
-                }
-            }
-        }
+        agentSessionLauncher.prepareRestoredTerminals(
+            in: &appState,
+            isAgentControlEnabled: isAgentControlEnabled,
+            phasmPath: PhasmAppDelegate.resolvePhasmCLIPath(),
+            socketPath: activeControlSocketPath()
+        )
     }
 
     var isAgentControlEnabled: Bool {
@@ -2756,35 +2659,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         )
     }
 
-    private func writeClaudeHookSettings(sessionID: UUID, phasmPath: String) -> URL? {
-        guard let url = TerminalControlEnvironment.writeClaudeHookSettings(
-            sessionID: sessionID,
-            phasmExecutablePath: phasmPath,
-            socketPath: activeControlSocketPath()
-        ) else {
-            return nil
-        }
-        temporaryHookSettingsURLs.append(url)
-        return url
-    }
-
     func handleControlEvent(_ event: ControlAgentEvent) -> Bool {
-        guard !isTerminating else {
-            return false
-        }
-        let transition: (workspaceID: UUID, tabID: UUID, previousStatus: AgentSessionStatus, newStatus: AgentSessionStatus)?
-        if let sessionID = event.sessionID {
-            transition = appState.applyAgentEvent(event, matchingSessionID: sessionID)
-        } else if let cwd = event.cwd {
-            transition = appState.applyAgentEvent(
-                event,
-                matchingCWD: cwd,
-                preferredAgentHint: event.externalAgentKind?.rawValue ?? "codex"
-            )
-        } else {
-            transition = nil
-        }
-        guard let transition else {
+        guard let transition = ControlRequestRouter.applyControlEvent(
+            event,
+            to: &appState,
+            isTerminating: isTerminating
+        ) else {
             return false
         }
 
@@ -2799,10 +2679,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     }
 
     func handleProgramStatus(_ report: ProgramStatusReport, tabID: UUID) {
-        guard !isTerminating else {
-            return
-        }
-        guard let transition = appState.applyProgramStatus(report, matchingSessionID: tabID) else {
+        guard let transition = ControlRequestRouter.applyProgramStatus(
+            report,
+            tabID: tabID,
+            to: &appState,
+            isTerminating: isTerminating
+        ) else {
             return
         }
         postAgentStatusNotificationIfNeeded(transition: transition)
@@ -2831,80 +2713,61 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         )
     }
 
-    private func postAgentStatusNotificationIfNeeded(
-        transition: (workspaceID: UUID, tabID: UUID, previousStatus: AgentSessionStatus, newStatus: AgentSessionStatus)
-    ) {
-        let isFocused = NSApp.isActive
-            && (window?.isKeyWindow == true)
-            && appState.activeWorkspaceID == transition.workspaceID
-            && appState.activeWorkspace?.activeTab?.id == transition.tabID
-
-        guard !isFocused,
-              transition.previousStatus != transition.newStatus else {
-            return
-        }
-
-        let work = appState.allTerminalWorks().first { $0.tabID == transition.tabID }
-        let terminalTitle = work?.session.title ?? "Agent"
-        guard let content = work?.session.agentState.notificationContent(terminalTitle: terminalTitle) else {
+    private func postAgentStatusNotificationIfNeeded(transition: AgentStatusTransition) {
+        guard let notification = ControlRequestRouter.agentStatusNotificationIfNeeded(
+            transition: transition,
+            in: appState,
+            isAppActive: NSApp.isActive,
+            isWindowKey: window?.isKeyWindow == true
+        ) else {
             return
         }
         onPostNotification?(
-            content.title,
-            content.body,
-            transition.workspaceID,
-            transition.tabID
+            notification.title,
+            notification.body,
+            notification.workspaceID,
+            notification.tabID
         )
     }
 
     func handleControlOpen(path: String, line: Int?, column: Int?, sessionID: UUID?) -> ControlResponse {
-        let fileURL = URL(fileURLWithPath: path).standardizedFileURL
-        guard let workspaceID = resolveWorkspaceID(forFileURL: fileURL, sessionID: sessionID) else {
-            return .failure("no workspace available")
-        }
-        appState.selectWorkspace(id: workspaceID)
-        appState.updateWorkspace(id: workspaceID) { context in
-            _ = context.openFile(fileURL, line: line, column: column)
-        }
+        let response = ControlRequestRouter.applyControlOpen(
+            path: path,
+            line: line,
+            column: column,
+            sessionID: sessionID,
+            to: &appState
+        )
+        guard response.ok else { return response }
         applyTheme(activeConfig.theme)
         syncUI()
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
-        return .success
+        return response
     }
 
     func handleControlDiff(path: String, sessionID: UUID?) -> ControlResponse {
-        let fileURL = URL(fileURLWithPath: path).standardizedFileURL
-        guard let workspaceID = resolveWorkspaceID(forFileURL: fileURL, sessionID: sessionID) else {
-            return .failure("no workspace available")
-        }
-        appState.selectWorkspace(id: workspaceID)
-        var createdTab: MainTabItem?
-        appState.updateWorkspace(id: workspaceID) { context in
-            createdTab = context.openDiff(fileURL, staged: false)
+        let result = ControlRequestRouter.applyControlDiff(
+            path: path,
+            sessionID: sessionID,
+            to: &appState
+        )
+        guard result.response.ok, let workspaceID = result.workspaceID else {
+            return result.response
         }
         applyTheme(activeConfig.theme)
         syncUI()
-        if let createdTab {
+        if let createdTab = result.createdTab {
             loadDiff(for: createdTab, in: workspaceID)
         }
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
-        return .success
-    }
-
-    private func resolveWorkspaceID(forFileURL fileURL: URL, sessionID: UUID?) -> UUID? {
-        TerminalControlEnvironment.resolveWorkspaceID(
-            forFileURL: fileURL,
-            sessionID: sessionID,
-            in: appState
-        )
+        return result.response
     }
 
     func jumpToNextAttentionTerminal() {
-        let currentTabID = appState.activeWorkspace?.activeTab?.id
-        guard let next = appState.nextAttentionTerminal(
-            after: currentTabID,
+        guard let next = ControlRequestRouter.nextAttentionTarget(
+            in: appState,
             includeHookStatuses: isAgentControlEnabled
         ) else {
             return
@@ -4924,7 +4787,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         notificationOverlay.collapse(animated: false)
         notificationBus.clearAll()
         focusHistory.reset()
-        cleanupTemporaryHookSettings()
+        agentSessionLauncher.cleanupTemporaryHookSettings()
 
         let restored = project.restoreAppState(restoreTerminals: globalConfig.restoreTerminals)
         currentProject = project
@@ -6780,18 +6643,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             _ = openOrSelectWorkspace(FileManager.default.homeDirectoryForCurrentUser, openDefaultTreeIfEmpty: false)
         }
         guard let workspace = appState.activeWorkspace else { return }
-        let terminalCount = workspace.mainPaneRoot.allTabGroups
-            .flatMap(\.tabs)
-            .filter {
-                if case .terminal = $0.kind { return true }
-                return false
-            }
-            .count
-        let session = TerminalSession(
-            title: "zsh \(terminalCount + 1)",
-            workingDirectory: workingDirectory ?? workspace.rootURL,
-            foregroundProcess: "zsh",
-            activity: .idle
+        let session = AgentSessionLauncher.makeTerminalSession(
+            in: workspace,
+            workingDirectory: workingDirectory
         )
         var createdTabID: UUID?
         appState.updateActiveWorkspace { context in
@@ -6809,26 +6663,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             _ = openOrSelectWorkspace(FileManager.default.homeDirectoryForCurrentUser, openDefaultTreeIfEmpty: false)
         }
         guard let workspace = appState.activeWorkspace else { return }
-        let sessionID = UUID()
-        let cleanCommand = PluginActionService.agentLaunchCommand(for: preset)
-        var launchCommand = cleanCommand
-        if isAgentControlEnabled,
-           ClaudeHooksConfig.isClaudePreset(id: preset.id, command: preset.command),
-           let phasmPath = PhasmAppDelegate.resolvePhasmCLIPath(),
-           !ClaudeHooksInstaller.isInstalled(expectedExecutablePath: phasmPath),
-           let settingsURL = writeClaudeHookSettings(sessionID: sessionID, phasmPath: phasmPath) {
-            var envPreset = preset
-            envPreset.command = ClaudeHooksConfig.commandWithSettings(preset.command, settingsFilePath: settingsURL.path)
-            launchCommand = PluginActionService.agentLaunchCommand(for: envPreset)
-        }
-        let session = TerminalSession(
-            id: sessionID,
-            title: preset.name,
+        let session = agentSessionLauncher.makeAgentSession(
+            preset: preset,
             workingDirectory: workspace.rootURL,
-            foregroundProcess: preset.name,
-            activity: .running,
-            initialCommand: launchCommand,
-            persistedInitialCommand: cleanCommand
+            isAgentControlEnabled: isAgentControlEnabled,
+            phasmPath: PhasmAppDelegate.resolvePhasmCLIPath(),
+            socketPath: activeControlSocketPath()
         )
         var createdTabID: UUID?
         appState.updateActiveWorkspace { context in
@@ -6846,67 +6686,13 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             _ = openOrSelectWorkspace(FileManager.default.homeDirectoryForCurrentUser, openDefaultTreeIfEmpty: false)
         }
         guard let workspace = appState.activeWorkspace else { return }
-
-        let matchedPreset = activeConfig.agentPreset(for: discovered.agentKind)
-        let fallbackExecutable: String = {
-            switch discovered.agentKind {
-            case .claude: return "claude"
-            case .codex: return "codex"
-            case .agy: return "agy"
-            case .opencode: return "opencode"
-            }
-        }()
-        let displayName = matchedPreset?.name ?? {
-            switch discovered.agentKind {
-            case .claude: return "Claude Code"
-            case .codex: return "Codex"
-            case .agy: return "Antigravity"
-            case .opencode: return "OpenCode"
-            }
-        }()
-
-        let sessionID = UUID()
-        let basePreset = matchedPreset ?? AgentPreset(name: displayName, command: fallbackExecutable)
-        let cleanBaseCommand = PluginActionService.agentLaunchCommand(for: basePreset)
-        var launchCommand = AgentSessionResume.resumeCommand(
-            for: cleanBaseCommand,
-            externalSessionID: discovered.id,
-            agentKind: discovered.agentKind
-        )
-
-        if isAgentControlEnabled,
-           discovered.agentKind == .claude,
-           let phasmPath = PhasmAppDelegate.resolvePhasmCLIPath(),
-           !ClaudeHooksInstaller.isInstalled(expectedExecutablePath: phasmPath),
-           let settingsURL = writeClaudeHookSettings(sessionID: sessionID, phasmPath: phasmPath) {
-            launchCommand = ClaudeHooksConfig.commandWithSettings(
-                launchCommand,
-                settingsFilePath: settingsURL.path
-            )
-        }
-
-        let targetDirectory: URL = {
-            if let rawDir = discovered.workingDirectory?.trimmingCharacters(in: .whitespacesAndNewlines),
-               !rawDir.isEmpty {
-                var isDir: ObjCBool = false
-                let candidate = URL(fileURLWithPath: rawDir).standardizedFileURL
-                if FileManager.default.fileExists(atPath: candidate.path, isDirectory: &isDir), isDir.boolValue {
-                    return candidate
-                }
-            }
-            return workspace.rootURL
-        }()
-
-        let session = TerminalSession(
-            id: sessionID,
-            title: displayName,
-            workingDirectory: targetDirectory,
-            foregroundProcess: displayName,
-            activity: .running,
-            initialCommand: launchCommand,
-            persistedInitialCommand: cleanBaseCommand,
-            externalSessionID: discovered.id,
-            externalAgentKind: discovered.agentKind
+        let session = agentSessionLauncher.makeResumedAgentSession(
+            discovered: discovered,
+            config: activeConfig,
+            fallbackWorkingDirectory: workspace.rootURL,
+            isAgentControlEnabled: isAgentControlEnabled,
+            phasmPath: PhasmAppDelegate.resolvePhasmCLIPath(),
+            socketPath: activeControlSocketPath()
         )
         var createdTabID: UUID?
         appState.updateActiveWorkspace { context in
@@ -7044,92 +6830,42 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     }
 
     private func updateTerminalTitle(tabID: UUID, title: String) {
-        var didChange = false
-        updateTabAcrossWorkspaces(tabID: tabID) { context in
-            didChange = context.updateTerminalSession(tabID: tabID) { session in
-                if session.title != title {
-                    session.title = title
-                }
-            }
-        }
-        if didChange {
+        if TerminalSessionEventReducer.updateTitle(tabID: tabID, title: title, in: &appState) {
             syncUI()
         }
     }
 
     private func updateTerminalDirectory(tabID: UUID, url: URL) {
-        let normalized = url.standardizedFileURL
-        var didChange = false
-        updateTabAcrossWorkspaces(tabID: tabID) { context in
-            didChange = context.updateTerminalSession(tabID: tabID) { session in
-                if session.workingDirectory != normalized {
-                    session.workingDirectory = normalized
-                }
-            }
-        }
-        if didChange {
+        if TerminalSessionEventReducer.updateDirectory(tabID: tabID, url: url, in: &appState) {
             syncUI()
         }
     }
 
     private func markTerminalBell(tabID: UUID) {
-        var didChange = false
-        updateTabAcrossWorkspaces(tabID: tabID) { context in
-            didChange = context.updateTerminalSession(tabID: tabID) { session in
-                if session.activity != .bell {
-                    session.activity = .bell
-                }
-            }
-        }
-        if didChange {
+        if TerminalSessionEventReducer.markBell(tabID: tabID, in: &appState) {
             syncUI()
         }
     }
 
     private func clearTerminalBell(tabID: UUID, syncAfter: Bool = true) {
-        var didChange = false
-        updateTabAcrossWorkspaces(tabID: tabID) { context in
-            didChange = context.updateTerminalSession(tabID: tabID) { session in
-                if session.activity == .bell {
-                    session.activity = .idle
-                }
-            }
-        }
-        if didChange && syncAfter {
+        if TerminalSessionEventReducer.clearBell(tabID: tabID, in: &appState), syncAfter {
             syncUI()
         }
     }
 
     private func updateTerminalActivity(tabID: UUID, activity: TerminalActivityState) {
-        var didChange = false
-        updateTabAcrossWorkspaces(tabID: tabID) { context in
-            _ = context.updateTerminalSession(tabID: tabID) { session in
-                if session.activity != .bell, session.activity != activity {
-                    session.activity = activity
-                    didChange = true
-                }
-            }
-        }
-        if didChange {
+        if TerminalSessionEventReducer.updateActivity(tabID: tabID, activity: activity, in: &appState) {
             syncUI()
         }
     }
 
     private func updateTerminalCommandFinished(tabID: UUID, exitCode: Int?, durationNanos: UInt64) {
-        updateTabAcrossWorkspaces(tabID: tabID) { context in
-            _ = context.updateTerminalSession(tabID: tabID) { session in
-                session.lastExitCode = exitCode
-                session.lastCommandDurationNanos = durationNanos
-                if session.activity != .bell {
-                    session.activity = .idle
-                }
-                if session.persistedInitialCommand == nil {
-                    session.agentState = AgentSessionState()
-                    session.externalSessionID = nil
-                    session.externalAgentKind = nil
-                }
-            }
-        }
+        _ = TerminalSessionEventReducer.updateCommandFinished(
+            tabID: tabID,
+            exitCode: exitCode,
+            durationNanos: durationNanos,
+            in: &appState
+        )
         syncUI()
     }
 
