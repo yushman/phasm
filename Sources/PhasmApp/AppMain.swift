@@ -576,22 +576,14 @@ final class PhasmAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidat
     }
 
     private func applyGlobalSettingsUpdate(_ editable: PhasmConfigWriter.EditableSettings) {
-        let clampedTabLimit = max(0, min(editable.tabLimit, 100))
-        globalConfig.theme = editable.theme
-        globalConfig.editorFontName = editable.editorFontName
-        globalConfig.editorFontSize = editable.editorFontSize
-        globalConfig.terminalFontName = editable.terminalFontName
-        globalConfig.terminalFontSize = editable.terminalFontSize
-        globalConfig.tabWidth = editable.tabWidth
-        globalConfig.tabLimit = clampedTabLimit
-        globalConfig.formatOnSave = editable.formatOnSave
-        globalConfig.enableAgentControl = editable.enableAgentControl
-        globalConfig.pinImportantNotifications = editable.pinImportantNotifications
-        globalConfig.showPromptButton = editable.showPromptButton
-        globalConfig.restoreTerminals = editable.restoreTerminals
-        globalConfig.checkForUpdatesAutomatically = editable.checkForUpdatesAutomatically
-        globalConfig.gitStagingMode = editable.gitStagingMode
-        globalConfig.favoriteAgent = editable.favoriteAgent
+        SettingsDraftCoordinator.applyGlobalSettingsUpdate(
+            editable,
+            to: &globalConfig,
+            writeQueue: configWriteQueue,
+            onError: { [weak self] error in
+                self?.showAppErrorAlert(error)
+            }
+        )
 
         for controller in windowControllers {
             controller.applyBroadcastSettingsUpdate(editable)
@@ -600,16 +592,6 @@ final class PhasmAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidat
         syncAgentControlServer()
         applyAppTheme(editable.theme)
         refreshSettingsWindow()
-
-        configWriteQueue.async { [weak self] in
-            do {
-                try PhasmConfigWriter.updateGlobalSettings(editable)
-            } catch {
-                Task { @MainActor [weak self] in
-                    self?.showAppErrorAlert(error)
-                }
-            }
-        }
     }
 
     private func setPinImportantNotifications(_ pinned: Bool) {
@@ -620,93 +602,76 @@ final class PhasmAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidat
     }
 
     private func applyGlobalAgentsUpdate(_ agents: [AgentPreset]) {
-        globalConfig.agents = agents
-        refreshSettingsWindow()
-
-        configWriteQueue.async { [weak self] in
-            do {
-                try PhasmConfigWriter.updateGlobalAgents(agents)
-                Task { @MainActor [weak self] in
-                    guard let self else { return }
-                    for controller in self.windowControllers {
-                        controller.applyBroadcastAgentsUpdate(agents)
-                    }
-                    self.refreshSettingsWindow()
+        SettingsDraftCoordinator.applyGlobalAgentsUpdate(
+            agents,
+            to: &globalConfig,
+            writeQueue: configWriteQueue,
+            onSuccess: { [weak self] savedAgents in
+                guard let self else { return }
+                for controller in self.windowControllers {
+                    controller.applyBroadcastAgentsUpdate(savedAgents)
                 }
-            } catch {
-                Task { @MainActor [weak self] in
-                    self?.showAppErrorAlert(error)
-                }
+                self.refreshSettingsWindow()
+            },
+            onError: { [weak self] error in
+                self?.showAppErrorAlert(error)
             }
-        }
+        )
+        refreshSettingsWindow()
     }
 
     private func applyGlobalFavoriteAgentUpdate(_ favoriteAgent: String?) {
-        let normalized = favoriteAgent
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .flatMap { $0.isEmpty ? nil : $0 }
-        globalConfig.favoriteAgent = normalized
+        let normalized = SettingsDraftCoordinator.applyGlobalFavoriteAgentUpdate(
+            favoriteAgent,
+            to: &globalConfig,
+            writeQueue: configWriteQueue,
+            onError: { [weak self] error in
+                self?.showAppErrorAlert(error)
+            }
+        )
         for controller in windowControllers {
             controller.applyBroadcastFavoriteAgentUpdate(normalized)
         }
         refreshSettingsWindow()
-
-        configWriteQueue.async { [weak self] in
-            do {
-                try PhasmConfigWriter.updateGlobalFavoriteAgent(normalized)
-            } catch {
-                Task { @MainActor [weak self] in
-                    self?.showAppErrorAlert(error)
-                }
-            }
-        }
     }
 
     private func selectTheme(_ theme: PhasmTheme) {
         var editable = PhasmConfigWriter.EditableSettings(config: globalConfig)
         editable.theme = theme
-        let updatedEditable = editable
 
-        globalConfig.theme = theme
+        SettingsDraftCoordinator.applyGlobalSettingsUpdate(
+            editable,
+            to: &globalConfig,
+            writeQueue: configWriteQueue,
+            onError: { [weak self] error in
+                self?.showAppErrorAlert(error)
+            }
+        )
         for controller in windowControllers {
             controller.applyBroadcastTheme(theme)
         }
         applyAppTheme(theme)
         refreshSettingsWindow()
-
-        configWriteQueue.async { [weak self] in
-            do {
-                try PhasmConfigWriter.updateGlobalSettings(updatedEditable)
-            } catch {
-                Task { @MainActor [weak self] in
-                    self?.showAppErrorAlert(error)
-                }
-            }
-        }
     }
 
     @discardableResult
     private func saveAndApplyCustomTheme(_ palette: PhasmColorPalette) -> Bool {
-        configWriteQueue.async { [weak self] in
-            do {
-                try PhasmConfigWriter.saveCustomTheme(palette, selectAsActive: true)
-                let reloadedGlobal = PhasmConfigLoader.load()
-                Task { @MainActor [weak self] in
-                    guard let self else { return }
-                    self.globalConfig = reloadedGlobal
-                    let theme = PhasmTheme(rawValue: palette.id) ?? .preset(palette.id.lowercased())
-                    for controller in self.windowControllers {
-                        controller.applyBroadcastCustomTheme(palette, globalThemes: self.globalConfig.themes)
-                    }
-                    self.applyAppTheme(theme)
-                    self.refreshSettingsWindow()
+        SettingsDraftCoordinator.saveAndApplyCustomTheme(
+            palette,
+            writeQueue: configWriteQueue,
+            onSuccess: { [weak self] reloadedGlobal, theme in
+                guard let self else { return }
+                self.globalConfig = reloadedGlobal
+                for controller in self.windowControllers {
+                    controller.applyBroadcastCustomTheme(palette, globalThemes: self.globalConfig.themes)
                 }
-            } catch {
-                Task { @MainActor [weak self] in
-                    self?.showAppErrorAlert(error)
-                }
+                self.applyAppTheme(theme)
+                self.refreshSettingsWindow()
+            },
+            onError: { [weak self] error in
+                self?.showAppErrorAlert(error)
             }
-        }
+        )
         return true
     }
 
@@ -831,38 +796,25 @@ final class PhasmAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidat
 
     private func runPluginAgentHooks(agent: AgentPreset, install: Bool) {
         guard isAgentControlEnabled else { return }
-        guard let command = install ? agent.installHooksCommand : agent.uninstallHooksCommand else { return }
         let workspaceRoot = activeWindowController?.activeWorkspaceRootURL
         let socketPath = controlServer?.socketURL.path
         let cliPath = Self.resolvePhasmCLIPath()
 
-        Task {
-            do {
-                let result = try await PluginActionService.runHookCommand(
-                    command,
-                    agent: agent,
-                    workspaceRoot: workspaceRoot,
-                    socketPath: socketPath,
-                    cliPath: cliPath
-                )
-                await MainActor.run {
-                    let actionWord = install ? "Installed" : "Uninstalled"
-                    let output = result.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
-                    let message = output.isEmpty
-                        ? "\(agent.name) hooks \(actionWord.lowercased()) successfully."
-                        : output
-                    self.showAppAlert(title: "\(agent.name) Hooks \(actionWord)", message: message)
-                }
-            } catch {
-                await MainActor.run {
-                    let actionWord = install ? "Install" : "Uninstall"
-                    self.showAppAlert(
-                        title: "Failed to \(actionWord) \(agent.name) Hooks",
-                        message: error.localizedDescription,
-                        style: .warning
-                    )
-                }
+        Task { @MainActor [weak self] in
+            guard let outcome = await SettingsDraftCoordinator.runPluginAgentHooks(
+                agent: agent,
+                install: install,
+                workspaceRoot: workspaceRoot,
+                socketPath: socketPath,
+                cliPath: cliPath
+            ) else {
+                return
             }
+            self?.showAppAlert(
+                title: outcome.alertTitle,
+                message: outcome.alertMessage,
+                style: outcome.isError ? .warning : .informational
+            )
         }
     }
 

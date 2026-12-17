@@ -3,30 +3,13 @@ import PhasmCore
 
 @MainActor
 final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTextFieldDelegate, NSComboBoxDelegate, PhasmThemeRefreshable {
-    struct State {
-        var editableSettings: PhasmConfigWriter.EditableSettings
-        var availablePalettes: [PhasmColorPalette]
-        var agents: [AgentPreset]
-        var favoriteAgentID: String?
-        var pluginHookAgents: [AgentPreset]
-        var isAgentControlEffective: Bool
-        var activeProjectConfigURL: URL?
-    }
+    typealias State = SettingsState
 
     private enum Tab: Int {
         case general = 0
         case agentsAndHooks = 1
         case fileTypes = 2
     }
-
-    private static let commonMonospaceFonts: [String] = [
-        "SFMono-Regular",
-        "Menlo-Regular",
-        "Monaco",
-        "JetBrainsMono-Regular",
-        "FiraCode-Regular",
-        "MesloLGS-NF-Regular",
-    ]
 
     var onUpdateSettings: ((PhasmConfigWriter.EditableSettings) -> Void)?
     var onUpdateAgents: (([AgentPreset]) -> Void)?
@@ -169,8 +152,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         verticalPadding: 5
     )
 
-    private var themeItems: [PhasmTheme] = []
-    private var customThemePopupIndex: Int?
+    private var themeOptions: [SettingsThemeOption] = []
 
     init(state: State) {
         self.state = state
@@ -942,32 +924,25 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
             rebuildThemePopup(selectedTheme: settings.theme)
 
             // Font combo box
-            var fontOptions = Self.commonMonospaceFonts
-            let currentFont = settings.editorFontName.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !currentFont.isEmpty && !fontOptions.contains(currentFont) {
-                fontOptions.insert(currentFont, at: 0)
-            }
+            let currentFont = SettingsDraftCoordinator.normalizeEditorFontName(settings.editorFontName)
+            let fontOptions = SettingsDraftCoordinator.fontOptions(currentFont: currentFont)
             fontComboBox.removeAllItems()
             fontComboBox.addItems(withObjectValues: fontOptions)
-            fontComboBox.stringValue = currentFont.isEmpty ? "SFMono-Regular" : currentFont
+            fontComboBox.stringValue = currentFont ?? "SFMono-Regular"
 
             // Font size
-            let clampedSize = max(9, min(32, Int(settings.editorFontSize.rounded())))
+            let clampedSize = SettingsDraftCoordinator.clampFontSize(settings.editorFontSize)
             fontSizeField.stringValue = String(clampedSize)
             fontSizeStepper.integerValue = clampedSize
 
             // Tab width
-            switch settings.tabWidth {
-            case 2: tabWidthSegment.selectedSegment = 0
-            case 8: tabWidthSegment.selectedSegment = 2
-            default: tabWidthSegment.selectedSegment = 1
-            }
+            tabWidthSegment.selectedSegment = SettingsDraftCoordinator.tabWidthSegmentIndex(for: settings.tabWidth)
 
             // Tab limit
-            let clampedLimit = max(0, min(100, settings.tabLimit))
+            let clampedLimit = SettingsDraftCoordinator.clampTabLimit(settings.tabLimit)
             tabLimitField.stringValue = String(clampedLimit)
             tabLimitStepper.integerValue = clampedLimit
-            tabLimitUnitLabel.stringValue = clampedLimit == 0 ? "Unlimited" : (clampedLimit == 1 ? "tab" : "tabs")
+            tabLimitUnitLabel.stringValue = SettingsDraftCoordinator.tabLimitUnitLabel(for: clampedLimit)
 
             // Format on save
             formatOnSaveCheckbox.state = settings.formatOnSave ? .on : .off
@@ -985,23 +960,20 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
             gitStagingModePopup.selectItem(at: settings.gitStagingMode == .singleFile ? 1 : 0)
 
             // Terminal font combo box
-            var terminalFontOptions = Self.commonMonospaceFonts
-            let currentTerminalFont = settings.terminalFontName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            if !currentTerminalFont.isEmpty && !terminalFontOptions.contains(currentTerminalFont) {
-                terminalFontOptions.insert(currentTerminalFont, at: 0)
-            }
+            let currentTerminalFont = SettingsDraftCoordinator.normalizeTerminalFontName(settings.terminalFontName ?? "") ?? ""
+            let terminalFontOptions = SettingsDraftCoordinator.fontOptions(currentFont: currentTerminalFont)
             terminalFontComboBox.removeAllItems()
             terminalFontComboBox.addItems(withObjectValues: terminalFontOptions)
             terminalFontComboBox.stringValue = currentTerminalFont
 
             // Terminal font size
             if let terminalSize = settings.terminalFontSize, terminalSize > 0 {
-                let clampedTerminalSize = max(9, min(32, Int(terminalSize.rounded())))
+                let clampedTerminalSize = SettingsDraftCoordinator.clampFontSize(terminalSize)
                 terminalFontSizeField.stringValue = String(clampedTerminalSize)
                 terminalFontSizeStepper.integerValue = clampedTerminalSize
             } else {
                 terminalFontSizeField.stringValue = ""
-                terminalFontSizeStepper.integerValue = 13
+                terminalFontSizeStepper.integerValue = SettingsDraftCoordinator.defaultTerminalFontSizeStepperValue
             }
 
         case .agentsAndHooks:
@@ -1020,46 +992,24 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
 
     private func rebuildThemePopup(selectedTheme: PhasmTheme) {
         themePopup.removeAllItems()
-        themeItems.removeAll()
+        themeOptions = SettingsDraftCoordinator.buildThemeOptions(availablePalettes: state.availablePalettes)
 
-        let modes: [(title: String, theme: PhasmTheme)] = [
-            ("System", .system),
-            ("Dark", .dark),
-            ("Light", .light),
-            ("Ghostty (Auto)", .ghostty),
-        ]
-        for mode in modes {
-            themePopup.addItem(withTitle: mode.title)
-            themeItems.append(mode.theme)
-        }
-
-        let palettes = state.availablePalettes.filter {
-            $0.id.caseInsensitiveCompare("ghostty") != .orderedSame
-        }
-        if !palettes.isEmpty {
-            themePopup.menu?.addItem(.separator())
-            themeItems.append(.system) // placeholder matching separator index
-            for palette in palettes {
-                themePopup.addItem(withTitle: palette.name)
-                themeItems.append(PhasmTheme(rawValue: palette.id) ?? .preset(palette.id.lowercased()))
+        for option in themeOptions {
+            switch option {
+            case .theme(let title, _):
+                themePopup.addItem(withTitle: title)
+            case .separator:
+                themePopup.menu?.addItem(.separator())
+            case .customAction(let title):
+                themePopup.addItem(withTitle: title)
             }
         }
 
-        themePopup.menu?.addItem(.separator())
-        themeItems.append(.system) // placeholder matching separator index
-        customThemePopupIndex = themeItems.count
-        themePopup.addItem(withTitle: "Custom...")
-        themeItems.append(.system) // placeholder for Custom... action item
-
-        if let index = themeItems.enumerated().first(where: { idx, theme in
-            idx != customThemePopupIndex
-                && !(themePopup.item(at: idx)?.isSeparatorItem ?? true)
-                && theme == selectedTheme
-        })?.offset {
-            themePopup.selectItem(at: index)
-        } else {
-            themePopup.selectItem(at: 0)
-        }
+        let selectedIndex = SettingsDraftCoordinator.selectedThemeOptionIndex(
+            in: themeOptions,
+            selectedTheme: selectedTheme
+        )
+        themePopup.selectItem(at: selectedIndex)
     }
 
     private func rebuildHooksList() {
@@ -1071,54 +1021,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         let controlEnabled = state.isAgentControlEffective
         let disabledTip = "Enable Agent Control above to manage terminal hooks"
 
-        struct BuiltInHookSpec {
-            let name: String
-            let path: String
-            let isInstalled: Bool
-            let action: () -> Void
-        }
-
-        let codexURL = CodexHooksInstaller.hooksURL()
-        let openCodeURL = OpenCodeHooksInstaller.pluginURL()
-        let builtIns: [BuiltInHookSpec] = [
-            BuiltInHookSpec(
-                name: "Claude Code",
-                path: Self.abbreviateHomePath(ClaudeHooksInstaller.defaultSettingsURL.path),
-                isInstalled: PhasmAppDelegate.areClaudeHooksInstalled(),
-                action: { [weak self] in
-                    self?.onToggleClaudeHooks?()
-                    self?.rebuildHooksList()
-                }
-            ),
-            BuiltInHookSpec(
-                name: "Antigravity",
-                path: Self.abbreviateHomePath(AgyHooksInstaller.defaultHooksURL.path),
-                isInstalled: PhasmAppDelegate.areAntigravityHooksInstalled(),
-                action: { [weak self] in
-                    self?.onToggleAntigravityHooks?()
-                    self?.rebuildHooksList()
-                }
-            ),
-            BuiltInHookSpec(
-                name: "Codex",
-                path: Self.abbreviateHomePath(codexURL.path),
-                isInstalled: PhasmAppDelegate.areCodexHooksInstalled(hooksURL: codexURL),
-                action: { [weak self] in
-                    self?.onToggleCodexHooks?()
-                    self?.rebuildHooksList()
-                }
-            ),
-            BuiltInHookSpec(
-                name: "OpenCode",
-                path: Self.abbreviateHomePath(openCodeURL.path),
-                isInstalled: PhasmAppDelegate.areOpenCodeHooksInstalled(pluginURL: openCodeURL),
-                action: { [weak self] in
-                    self?.onToggleOpenCodeHooks?()
-                    self?.rebuildHooksList()
-                }
-            ),
-        ]
-
+        let builtIns = SettingsDraftCoordinator.builtInHookSpecs()
         var addedCount = 0
         for spec in builtIns {
             if addedCount > 0 {
@@ -1135,7 +1038,19 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
                 secondaryTitle: nil,
                 isEnabled: controlEnabled,
                 disabledToolTip: disabledTip,
-                onPrimary: spec.action,
+                onPrimary: { [weak self] in
+                    switch spec.provider {
+                    case .claudeCode:
+                        self?.onToggleClaudeHooks?()
+                    case .antigravity:
+                        self?.onToggleAntigravityHooks?()
+                    case .codex:
+                        self?.onToggleCodexHooks?()
+                    case .openCode:
+                        self?.onToggleOpenCodeHooks?()
+                    }
+                    self?.rebuildHooksList()
+                },
                 onSecondary: nil
             )
             hooksListStack.addArrangedSubview(row)
@@ -1149,7 +1064,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
                 hooksListStack.addArrangedSubview(divider)
                 divider.widthAnchor.constraint(equalTo: hooksListStack.widthAnchor).isActive = true
             }
-            let subtitle = agent.pluginDirectory.map { Self.abbreviateHomePath($0.path) } ?? "Plugin hook"
+            let subtitle = agent.pluginDirectory.map { SettingsDraftCoordinator.abbreviateHomePath($0.path) } ?? "Plugin hook"
             let hasInstall = agent.installHooksCommand != nil
             let hasUninstall = agent.uninstallHooksCommand != nil
             let primaryTitle = hasInstall ? "Install" : "Uninstall"
@@ -1318,18 +1233,20 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     @objc private func themeChanged() {
         guard !isSyncingControls else { return }
         let idx = themePopup.indexOfSelectedItem
-        if idx == customThemePopupIndex {
+        guard themeOptions.indices.contains(idx) else { return }
+        switch themeOptions[idx] {
+        case .customAction:
             isSyncingControls = true
             rebuildThemePopup(selectedTheme: state.editableSettings.theme)
             isSyncingControls = false
             onRequestCustomizeTheme?()
+        case .separator:
             return
+        case .theme(_, let selectedTheme):
+            guard state.editableSettings.theme != selectedTheme else { return }
+            state.editableSettings.theme = selectedTheme
+            emitSettingsUpdate()
         }
-        guard themeItems.indices.contains(idx), !(themePopup.item(at: idx)?.isSeparatorItem ?? true) else { return }
-        let selectedTheme = themeItems[idx]
-        guard state.editableSettings.theme != selectedTheme else { return }
-        state.editableSettings.theme = selectedTheme
-        emitSettingsUpdate()
     }
 
     @objc private func fontComboBoxSubmitted() {
@@ -1338,8 +1255,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     }
 
     private func commitFontNameChange() {
-        let trimmed = fontComboBox.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else {
+        guard let trimmed = SettingsDraftCoordinator.normalizeEditorFontName(fontComboBox.stringValue) else {
             fontComboBox.stringValue = state.editableSettings.editorFontName
             return
         }
@@ -1350,7 +1266,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
 
     @objc private func fontSizeStepperChanged() {
         guard !isSyncingControls else { return }
-        let value = max(9, min(32, fontSizeStepper.integerValue))
+        let value = SettingsDraftCoordinator.clampFontSize(fontSizeStepper.integerValue)
         fontSizeField.stringValue = String(value)
         if state.editableSettings.editorFontSize != Double(value) {
             state.editableSettings.editorFontSize = Double(value)
@@ -1364,9 +1280,10 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     }
 
     private func commitFontSizeText() {
-        let parsed = Int(fontSizeField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines))
-            ?? Int(state.editableSettings.editorFontSize.rounded())
-        let clamped = max(9, min(32, parsed))
+        let clamped = SettingsDraftCoordinator.parseFontSize(
+            fontSizeField.stringValue,
+            fallback: state.editableSettings.editorFontSize
+        )
         fontSizeField.stringValue = String(clamped)
         fontSizeStepper.integerValue = clamped
         if state.editableSettings.editorFontSize != Double(clamped) {
@@ -1377,10 +1294,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
 
     @objc private func tabWidthChanged() {
         guard !isSyncingControls else { return }
-        let widths = [2, 4, 8]
-        let idx = tabWidthSegment.selectedSegment
-        guard widths.indices.contains(idx) else { return }
-        let width = widths[idx]
+        guard let width = SettingsDraftCoordinator.tabWidth(forSegmentIndex: tabWidthSegment.selectedSegment) else {
+            return
+        }
         guard state.editableSettings.tabWidth != width else { return }
         state.editableSettings.tabWidth = width
         emitSettingsUpdate()
@@ -1388,9 +1304,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
 
     @objc private func tabLimitStepperChanged() {
         guard !isSyncingControls else { return }
-        let value = max(0, min(100, tabLimitStepper.integerValue))
+        let value = SettingsDraftCoordinator.clampTabLimit(tabLimitStepper.integerValue)
         tabLimitField.stringValue = String(value)
-        tabLimitUnitLabel.stringValue = value == 0 ? "Unlimited" : (value == 1 ? "tab" : "tabs")
+        tabLimitUnitLabel.stringValue = SettingsDraftCoordinator.tabLimitUnitLabel(for: value)
         if state.editableSettings.tabLimit != value {
             state.editableSettings.tabLimit = value
             emitSettingsUpdate()
@@ -1403,12 +1319,13 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     }
 
     private func commitTabLimitText() {
-        let parsed = Int(tabLimitField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines))
-            ?? state.editableSettings.tabLimit
-        let clamped = max(0, min(100, parsed))
+        let clamped = SettingsDraftCoordinator.parseTabLimit(
+            tabLimitField.stringValue,
+            fallback: state.editableSettings.tabLimit
+        )
         tabLimitField.stringValue = String(clamped)
         tabLimitStepper.integerValue = clamped
-        tabLimitUnitLabel.stringValue = clamped == 0 ? "Unlimited" : (clamped == 1 ? "tab" : "tabs")
+        tabLimitUnitLabel.stringValue = SettingsDraftCoordinator.tabLimitUnitLabel(for: clamped)
         if state.editableSettings.tabLimit != clamped {
             state.editableSettings.tabLimit = clamped
             emitSettingsUpdate()
@@ -1457,8 +1374,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     }
 
     private func commitTerminalFontNameChange() {
-        let trimmed = terminalFontComboBox.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        let nextValue: String? = trimmed.isEmpty ? nil : trimmed
+        let nextValue = SettingsDraftCoordinator.normalizeTerminalFontName(terminalFontComboBox.stringValue)
         terminalFontComboBox.stringValue = nextValue ?? ""
         guard state.editableSettings.terminalFontName != nextValue else { return }
         state.editableSettings.terminalFontName = nextValue
@@ -1467,7 +1383,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
 
     @objc private func terminalFontSizeStepperChanged() {
         guard !isSyncingControls else { return }
-        let value = max(9, min(32, terminalFontSizeStepper.integerValue))
+        let value = SettingsDraftCoordinator.clampFontSize(terminalFontSizeStepper.integerValue)
         terminalFontSizeField.stringValue = String(value)
         if state.editableSettings.terminalFontSize != Double(value) {
             state.editableSettings.terminalFontSize = Double(value)
@@ -1481,41 +1397,14 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     }
 
     private func commitTerminalFontSizeText() {
-        let trimmed = terminalFontSizeField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty {
-            terminalFontSizeField.stringValue = ""
-            terminalFontSizeStepper.integerValue = 13
-            if state.editableSettings.terminalFontSize != nil {
-                state.editableSettings.terminalFontSize = nil
-                emitSettingsUpdate()
-            }
-            return
-        }
-        guard let parsed = Double(trimmed), parsed.isFinite else {
-            if let current = state.editableSettings.terminalFontSize, current > 0 {
-                let clamped = max(9, min(32, Int(current.rounded())))
-                terminalFontSizeField.stringValue = String(clamped)
-                terminalFontSizeStepper.integerValue = clamped
-            } else {
-                terminalFontSizeField.stringValue = ""
-                terminalFontSizeStepper.integerValue = 13
-            }
-            return
-        }
-        if parsed <= 0 {
-            terminalFontSizeField.stringValue = ""
-            terminalFontSizeStepper.integerValue = 13
-            if state.editableSettings.terminalFontSize != nil {
-                state.editableSettings.terminalFontSize = nil
-                emitSettingsUpdate()
-            }
-            return
-        }
-        let clamped = max(9, min(32, Int(parsed.rounded())))
-        terminalFontSizeField.stringValue = String(clamped)
-        terminalFontSizeStepper.integerValue = clamped
-        if state.editableSettings.terminalFontSize != Double(clamped) {
-            state.editableSettings.terminalFontSize = Double(clamped)
+        let parsed = SettingsDraftCoordinator.parseTerminalFontSize(
+            terminalFontSizeField.stringValue,
+            current: state.editableSettings.terminalFontSize
+        )
+        terminalFontSizeField.stringValue = parsed.displayText
+        terminalFontSizeStepper.integerValue = parsed.stepperValue
+        if parsed.shouldEmitUpdate {
+            state.editableSettings.terminalFontSize = parsed.size
             emitSettingsUpdate()
         }
     }
@@ -1540,17 +1429,10 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     }
 
     @objc private func resetAgentsTapped() {
-        state.agents = PhasmConfig.defaultAgents
-        let clearedFavorite = state.favoriteAgentID.map { id in
-            !state.agents.contains(where: { $0.id == id })
-        } ?? false
-        if clearedFavorite {
-            state.favoriteAgentID = nil
-            state.editableSettings.favoriteAgent = nil
-        }
+        let result = SettingsDraftCoordinator.resetDefaultAgents(in: &state)
         rebuildCLIAgentsList()
-        onUpdateAgents?(state.agents)
-        if clearedFavorite {
+        onUpdateAgents?(result.agents)
+        if result.clearedFavorite {
             onUpdateFavoriteAgent?(nil)
         }
     }
@@ -1635,24 +1517,16 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     }
 
     private func toggleFavoriteAgent(id: String) {
-        let next: String? = (state.favoriteAgentID == id) ? nil : id
-        state.favoriteAgentID = next
-        state.editableSettings.favoriteAgent = next
+        let next = SettingsDraftCoordinator.toggleFavoriteAgent(id: id, in: &state)
         rebuildCLIAgentsList()
         onUpdateFavoriteAgent?(next)
     }
 
     private func deleteAgent(at index: Int) {
-        guard state.agents.indices.contains(index) else { return }
-        let removed = state.agents.remove(at: index)
-        let clearedFavorite = (state.favoriteAgentID == removed.id)
-        if clearedFavorite {
-            state.favoriteAgentID = nil
-            state.editableSettings.favoriteAgent = nil
-        }
+        guard let result = SettingsDraftCoordinator.deleteAgent(at: index, in: &state) else { return }
         rebuildCLIAgentsList()
-        onUpdateAgents?(state.agents)
-        if clearedFavorite {
+        onUpdateAgents?(result.agents)
+        if result.clearedFavorite {
             onUpdateFavoriteAgent?(nil)
         }
     }
@@ -1671,24 +1545,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
             return
         }
 
-        if let editingIndex, state.agents.indices.contains(editingIndex) {
-            var updated = state.agents[editingIndex]
-            updated.name = result.name
-            updated.command = result.command
-            updated.configPath = result.configPath
-            updated.sessionsPath = result.sessionsPath
-            state.agents[editingIndex] = updated
-        } else {
-            state.agents.append(AgentPreset(
-                name: result.name,
-                command: result.command,
-                configPath: result.configPath,
-                sessionsPath: result.sessionsPath
-            ))
-        }
-
+        let updatedAgents = SettingsDraftCoordinator.upsertAgent(result, editingIndex: editingIndex, in: &state)
         rebuildCLIAgentsList()
-        onUpdateAgents?(state.agents)
+        onUpdateAgents?(updatedAgents)
     }
 
     // MARK: - Helpers
@@ -1732,14 +1591,6 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         ])
 
         return container
-    }
-
-    private static func abbreviateHomePath(_ path: String) -> String {
-        let home = FileManager.default.homeDirectoryForCurrentUser.path
-        if path.hasPrefix(home) {
-            return "~" + path.dropFirst(home.count)
-        }
-        return path
     }
 }
 
@@ -2335,13 +2186,6 @@ private final class SettingsAgentRowView: NSView {
 
 @MainActor
 private enum SettingsAgentPrompt {
-    struct Result {
-        let name: String
-        let command: String
-        let configPath: String?
-        let sessionsPath: String?
-    }
-
     static func run(
         title: String,
         confirmTitle: String,
@@ -2350,7 +2194,7 @@ private enum SettingsAgentPrompt {
         initialConfigPath: String,
         initialSessionsPath: String,
         relativeTo parentWindow: NSWindow?
-    ) -> Result? {
+    ) -> AgentPresetFormInput? {
         let controller = AgentPromptController(
             title: title,
             confirmTitle: confirmTitle,
@@ -2511,7 +2355,7 @@ private final class AgentPromptController: NSObject, NSWindowDelegate, NSTextFie
         updateConfirmEnabled()
     }
 
-    func runModal(relativeTo parentWindow: NSWindow?) -> SettingsAgentPrompt.Result? {
+    func runModal(relativeTo parentWindow: NSWindow?) -> AgentPresetFormInput? {
         PhasmFloatingPanelPositioner.position(panel, relativeTo: parentWindow)
 
         panel.initialFirstResponder = nameField
@@ -2524,16 +2368,11 @@ private final class AgentPromptController: NSObject, NSWindowDelegate, NSTextFie
         panel.orderOut(nil)
 
         guard response == .OK else { return nil }
-        let name = nameField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        let command = commandField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty, !command.isEmpty else { return nil }
-        let rawConfigPath = configPathField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        let rawSessionsPath = sessionsPathField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        return SettingsAgentPrompt.Result(
-            name: name,
-            command: command,
-            configPath: rawConfigPath.isEmpty ? nil : rawConfigPath,
-            sessionsPath: rawSessionsPath.isEmpty ? nil : rawSessionsPath
+        return AgentPresetFormValidator.validate(
+            name: nameField.stringValue,
+            command: commandField.stringValue,
+            configPath: configPathField.stringValue,
+            sessionsPath: sessionsPathField.stringValue
         )
     }
 
@@ -2565,21 +2404,19 @@ private final class AgentPromptController: NSObject, NSWindowDelegate, NSTextFie
     }
 
     private func updatePathPlaceholders() {
-        let kind = AgentSessionResume.detectKind(inCommand: commandField.stringValue)
-            ?? AgentSessionResume.detectKind(fromName: nameField.stringValue, allowAliases: true)
-        if let kind {
-            configPathField.placeholderString = AgentSessionDiscovery.defaultConfigPath(for: kind)
-            sessionsPathField.placeholderString = AgentSessionDiscovery.defaultSessionsPath(for: kind)
-        } else {
-            configPathField.placeholderString = "Default agent config directory"
-            sessionsPathField.placeholderString = "Default agent sessions directory"
-        }
+        let placeholders = AgentPresetFormValidator.placeholders(
+            name: nameField.stringValue,
+            command: commandField.stringValue
+        )
+        configPathField.placeholderString = placeholders.configPath
+        sessionsPathField.placeholderString = placeholders.sessionsPath
     }
 
     private func updateConfirmEnabled() {
-        let nameOK = !nameField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        let cmdOK = !commandField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        confirmButton.isEnabled = nameOK && cmdOK
+        confirmButton.isEnabled = AgentPresetFormValidator.canSubmit(
+            name: nameField.stringValue,
+            command: commandField.stringValue
+        )
     }
 
     @objc private func cancelTapped() {

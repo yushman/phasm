@@ -1,68 +1,15 @@
 import AppKit
+import PhasmCore
 import UniformTypeIdentifiers
 
-struct FileTypeGroup: Identifiable, Sendable {
-    let id: String
-    let title: String
-    let extensions: [String]
-}
-
-struct FileTypeGroupStatus: Sendable {
-    let matched: Int
-    let total: Int
-    let otherAppName: String?
-}
-
-enum FileAssociationError: LocalizedError {
-    case notAppBundle
-    case invalidExtension(String)
-
-    var errorDescription: String? {
-        switch self {
-        case .notAppBundle:
-            return "File associations require running the bundled Phasm.app."
-        case .invalidExtension(let ext):
-            return "Unable to resolve a file type for .\(ext)."
-        }
-    }
-}
-
 @MainActor
-enum FileAssociationService {
-    static let groups: [FileTypeGroup] = [
-        FileTypeGroup(
-            id: "markdown-text",
-            title: "Markdown & Text",
-            extensions: ["md", "txt", "log"]
-        ),
-        FileTypeGroup(
-            id: "config-data",
-            title: "Config & Data",
-            extensions: ["json", "yaml", "yml", "toml", "xml"]
-        ),
-        FileTypeGroup(
-            id: "web",
-            title: "Web",
-            extensions: ["html", "css", "js", "ts", "tsx", "jsx"]
-        ),
-        FileTypeGroup(
-            id: "systems-mobile",
-            title: "Systems & Mobile",
-            extensions: ["swift", "c", "h", "cpp", "rs", "go"]
-        ),
-        FileTypeGroup(
-            id: "scripting-shell",
-            title: "Scripting & Shell",
-            extensions: ["py", "rb", "sh", "zsh"]
-        ),
-    ]
+enum FileAssociationService: PlatformFileAssociationService {
+    static var groups: [FileTypeGroup] {
+        FileTypeCatalog.groups
+    }
 
     static func normalizeExtension(_ raw: String) -> String {
-        var value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        while value.hasPrefix(".") {
-            value.removeFirst()
-        }
-        return value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        FileTypeCatalog.normalizeExtension(raw)
     }
 
     static func resolveContentTypes(for extensions: [String]) -> [(ext: String, type: UTType)] {
@@ -70,7 +17,7 @@ enum FileAssociationService {
         var result: [(ext: String, type: UTType)] = []
 
         for raw in extensions {
-            let ext = normalizeExtension(raw)
+            let ext = FileTypeCatalog.normalizeExtension(raw)
             guard !ext.isEmpty, let type = UTType(filenameExtension: ext) else { continue }
             if seen.insert(type).inserted {
                 result.append((ext: ext, type: type))
@@ -79,12 +26,16 @@ enum FileAssociationService {
         return result
     }
 
+    static func isSupportedBundle() -> Bool {
+        isPhasmAppBundle()
+    }
+
     static func isPhasmAppBundle() -> Bool {
         Bundle.main.bundleURL.pathExtension.lowercased() == "app"
             && Bundle.main.bundleIdentifier != nil
     }
 
-    static func groupStatuses(for groups: [FileTypeGroup] = groups) -> [String: FileTypeGroupStatus] {
+    static func groupStatuses(for groups: [FileTypeGroup] = FileTypeCatalog.groups) -> [String: FileTypeGroupStatus] {
         let phasmBundleID = Bundle.main.bundleIdentifier
         var typeToAppURL: [UTType: URL?] = [:]
         var appURLToInfo: [URL: (bundleID: String?, displayName: String)] = [:]
@@ -92,7 +43,7 @@ enum FileAssociationService {
         result.reserveCapacity(groups.count)
 
         for group in groups {
-            let normalized = group.extensions.map(normalizeExtension).filter { !$0.isEmpty }
+            let normalized = group.extensions.map(FileTypeCatalog.normalizeExtension).filter { !$0.isEmpty }
             var matched = 0
             var otherAppNames = Set<String>()
 
@@ -137,24 +88,12 @@ enum FileAssociationService {
         return result
     }
 
-    private static func resolvedAppName(for appURL: URL, bundle: Bundle?) -> String {
-        if let bundle {
-            if let displayName = bundle.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String,
-               !displayName.isEmpty
-            {
-                return stripAppSuffix(displayName)
-            }
-            if let name = bundle.object(forInfoDictionaryKey: "CFBundleName") as? String,
-               !name.isEmpty
-            {
-                return stripAppSuffix(name)
-            }
-        }
-        return appURL.deletingPathExtension().lastPathComponent
+    static func setAsDefault(for extensions: [String]) async -> (succeeded: [String], failed: [(String, Error)]) {
+        await setPhasmAsDefault(for: extensions)
     }
 
     static func setPhasmAsDefault(for extensions: [String]) async -> (succeeded: [String], failed: [(String, Error)]) {
-        let normalized = extensions.map(normalizeExtension).filter { !$0.isEmpty }
+        let normalized = extensions.map(FileTypeCatalog.normalizeExtension).filter { !$0.isEmpty }
         guard isPhasmAppBundle() else {
             return ([], normalized.map { ($0, FileAssociationError.notAppBundle) })
         }
@@ -180,10 +119,19 @@ enum FileAssociationService {
         return (succeeded, failed)
     }
 
-    private static func stripAppSuffix(_ name: String) -> String {
-        if name.lowercased().hasSuffix(".app") {
-            return String(name.dropLast(4))
+    private static func resolvedAppName(for appURL: URL, bundle: Bundle?) -> String {
+        if let bundle {
+            if let displayName = bundle.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String,
+               !displayName.isEmpty
+            {
+                return FileTypeCatalog.stripAppSuffix(displayName)
+            }
+            if let name = bundle.object(forInfoDictionaryKey: "CFBundleName") as? String,
+               !name.isEmpty
+            {
+                return FileTypeCatalog.stripAppSuffix(name)
+            }
         }
-        return name
+        return appURL.deletingPathExtension().lastPathComponent
     }
 }

@@ -16,8 +16,15 @@ final class NotificationCenterOverlayView: NSView, PhasmThemeRefreshable {
     var onClearAll: (() -> Void)?
     var onExpandedChanged: ((Bool) -> Void)?
 
-    private(set) var isExpanded = false
-    private(set) var notifications: [AppNotification] = []
+    private var overlayState = NotificationOverlayState()
+
+    var isExpanded: Bool {
+        overlayState.isExpanded
+    }
+
+    var notifications: [AppNotification] {
+        overlayState.notifications
+    }
 
     private let floatingContainer = NSView()
     private let expandedContainer = NSView()
@@ -90,30 +97,20 @@ final class NotificationCenterOverlayView: NSView, PhasmThemeRefreshable {
     }
 
     func update(notifications newNotifications: [AppNotification]) {
-        let changed = notifications != newNotifications
-        notifications = newNotifications
-
-        let shouldCollapse = notifications.count <= 1
-        var expandedDidChange = false
-        if shouldCollapse, isExpanded {
-            isExpanded = false
-            expandedDidChange = true
-        }
-
-        if changed || expandedDidChange {
+        let transition = overlayState.update(notifications: newNotifications)
+        if transition.shouldRebuild {
             rebuildPresentation()
         }
-        if expandedDidChange {
-            onExpandedChanged?(false)
+        if transition.expandedChanged {
+            onExpandedChanged?(transition.isExpanded)
         }
     }
 
     func setExpanded(_ expanded: Bool, animated: Bool = true) {
-        let targetExpanded = expanded && notifications.count > 1
-        guard isExpanded != targetExpanded else { return }
-        isExpanded = targetExpanded
+        let transition = overlayState.setExpanded(expanded)
+        guard transition.expandedChanged else { return }
         rebuildPresentation(animated: animated)
-        onExpandedChanged?(isExpanded)
+        onExpandedChanged?(transition.isExpanded)
     }
 
     func collapse(animated: Bool = true) {
@@ -234,7 +231,8 @@ final class NotificationCenterOverlayView: NSView, PhasmThemeRefreshable {
         expandedBottomConstraint.isActive = false
         collapsedHeightConstraint.isActive = false
 
-        guard !notifications.isEmpty else {
+        switch overlayState.presentation {
+        case .hidden:
             floatingContainer.isHidden = true
             expandedContainer.isHidden = true
             scrollHeightConstraint.constant = 0
@@ -242,9 +240,8 @@ final class NotificationCenterOverlayView: NSView, PhasmThemeRefreshable {
             needsLayout = true
             layoutSubtreeIfNeeded()
             return
-        }
 
-        if isExpanded, notifications.count > 1 {
+        case .expanded:
             floatingContainer.isHidden = true
             expandedContainer.isHidden = false
             expandedBottomConstraint.isActive = true
@@ -252,7 +249,8 @@ final class NotificationCenterOverlayView: NSView, PhasmThemeRefreshable {
             if animated {
                 animateFadeIn(expandedContainer)
             }
-        } else {
+
+        case .single, .deck:
             expandedContainer.isHidden = true
             scrollHeightConstraint.constant = 0
             floatingContainer.isHidden = false
