@@ -267,4 +267,37 @@ public enum GitChangesRowBuilder {
             rows.append(contentsOf: entries.map { .classicEntry($0, staged: staged, displayName: $0.path, depth: 0) })
         }
     }
+
+    public static func resolveBatchStagingToggle(
+        rows: [GitChangesRow],
+        selectedRowIndexes: IndexSet
+    ) -> GitChangesBatchStagingAction? {
+        var selectedUnified: [GitUnifiedChangeEntry] = []
+        var selectedClassic: [(entry: GitStatusEntry, staged: Bool)] = []
+        for row in selectedRowIndexes where rows.indices.contains(row) {
+            switch rows[row] {
+            case .entry(let entry, _, _):
+                selectedUnified.append(entry)
+            case .classicEntry(let entry, let staged, _, _):
+                selectedClassic.append((entry, staged))
+            case .header, .changesHeader, .lastTurnHeader, .stashesHeader, .directory, .lastTurnFile, .stash:
+                break
+            }
+        }
+
+        if !selectedUnified.isEmpty {
+            let paths = selectedUnified.map(\.path)
+            let state = GitFileTreeBuilder.aggregatedCheckState(for: selectedUnified)
+            return state == .checked ? .unstage(paths) : .stage(paths)
+        }
+        if let first = selectedClassic.first {
+            return first.staged ? .unstage([first.entry.path]) : .stage([first.entry.path])
+        }
+        return nil
+    }
+}
+
+public enum GitChangesBatchStagingAction: Equatable, Sendable {
+    case stage([String])
+    case unstage([String])
 }

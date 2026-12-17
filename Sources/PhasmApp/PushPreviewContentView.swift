@@ -170,11 +170,7 @@ final class PushPreviewContentView: NSView, PhasmThemeRefreshable {
         updateBodyVisibility()
 
         if let preview = state.preview, !preview.commits.isEmpty {
-            var nextCommitRows: [CommitRowItem] = [
-                .allCommits(commitCount: preview.commits.count, fileCount: preview.aggregateFiles.count)
-            ]
-            nextCommitRows.append(contentsOf: preview.commits.map { .commit($0) })
-            commitRowItems = nextCommitRows
+            commitRowItems = state.commitRowItems
             commitsCountLabel.stringValue = "\(preview.commits.count)"
 
             let nextFiles = state.activeFiles
@@ -671,19 +667,7 @@ final class PushPreviewContentView: NSView, PhasmThemeRefreshable {
         isSyncingSelection = true
         defer { isSyncingSelection = false }
 
-        // Select commit row
-        let targetCommitRow: Int?
-        switch state.selection {
-        case .allCommits:
-            targetCommitRow = commitRowItems.isEmpty ? nil : 0
-        case .commit(let hash):
-            targetCommitRow = commitRowItems.firstIndex { item in
-                if case .commit(let summary) = item {
-                    return summary.hash == hash
-                }
-                return false
-            }
-        }
+        let targetCommitRow = state.selectedCommitRowIndex(in: commitRowItems)
 
         if let targetCommitRow, commitsTableView.selectedRow != targetCommitRow {
             commitsTableView.selectRowIndexes(IndexSet(integer: targetCommitRow), byExtendingSelection: false)
@@ -758,12 +742,8 @@ final class PushPreviewContentView: NSView, PhasmThemeRefreshable {
     }
 
     private func selectAdjacentFile(offset: Int) {
-        guard let selectedPath = state.selectedFilePath,
-              let currentIndex = fileRowItems.firstIndex(where: { $0.path == selectedPath })
-        else { return }
-        let nextIndex = currentIndex + offset
-        guard fileRowItems.indices.contains(nextIndex) else { return }
-        onSelectFile?(fileRowItems[nextIndex].path)
+        guard let nextPath = state.adjacentFilePath(offset: offset, in: fileRowItems) else { return }
+        onSelectFile?(nextPath)
     }
 
     @objc private func refreshTapped() {

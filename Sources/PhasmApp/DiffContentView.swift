@@ -998,13 +998,8 @@ private final class DiffModeSegmentedControl: NSView, PhasmThemeRefreshable {
 
 @MainActor
 private final class DiffHunkCardView: NSView, PhasmThemeRefreshable {
-    struct ActiveComposerDraft {
-        let hunkHeader: String
-        let target: CommentTarget
-        let text: String
-        let selectedRange: NSRange
-        let wasFocused: Bool
-    }
+    typealias ActiveComposerDraft = DiffActiveComposerDraft
+    typealias CommentTarget = DiffCommentTarget
 
     struct SyntaxThemeSignature: Equatable {
         let isDark: Bool
@@ -1435,18 +1430,6 @@ private final class DiffHunkCardView: NSView, PhasmThemeRefreshable {
         return container
     }
 
-    struct CommentTarget {
-        let startLine: Int
-        let endLine: Int
-        let side: InlineReviewSide
-        let snippet: String?
-
-        var rangeLabel: String {
-            let base = startLine == endLine ? "L\(startLine)" : "L\(startLine)-L\(endLine)"
-            return side == .old ? "\(base) (old)" : base
-        }
-    }
-
     func captureActiveComposerDraft() -> ActiveComposerDraft? {
         guard let composer = activeComposer, let target = activeComposerTarget else { return nil }
         return ActiveComposerDraft(
@@ -1559,66 +1542,24 @@ private final class DiffHunkCardView: NSView, PhasmThemeRefreshable {
     }
 
     private func targetFromUnifiedSelection(in codeView: DiffCodeTextView) -> CommentTarget? {
-        let range = codeView.selectedRange()
-        guard range.location != NSNotFound, range.length > 0 else { return nil }
-        let lineRange = InlineReviewFormatter.lineRange(for: range, in: codeView.string)
-        let startIndex = max(0, lineRange.lowerBound - 1)
-        let endIndex = min(hunk.lines.count - 1, lineRange.upperBound - 1)
-        guard startIndex <= endIndex, !hunk.lines.isEmpty else { return nil }
-
-        let selectedLines = Array(hunk.lines[startIndex...endIndex])
-        let newNumbers = selectedLines.compactMap(\.newLineNumber)
-        let oldNumbers = selectedLines.compactMap(\.oldLineNumber)
-        let snippet = GitDiffHelpers.formatSnippet(from: selectedLines)
-
-        if let minNew = newNumbers.min(), let maxNew = newNumbers.max() {
-            return CommentTarget(startLine: minNew, endLine: maxNew, side: .new, snippet: snippet)
-        }
-        if let minOld = oldNumbers.min(), let maxOld = oldNumbers.max() {
-            return CommentTarget(startLine: minOld, endLine: maxOld, side: .old, snippet: snippet)
-        }
-        return nil
+        DiffInlineReviewTargeting.targetFromUnifiedSelection(
+            selectedRange: codeView.selectedRange(),
+            text: codeView.string,
+            lines: hunk.lines
+        )
     }
 
     private func targetFromSideSelection(in codeView: DiffCodeTextView, isLeft: Bool) -> CommentTarget? {
-        let range = codeView.selectedRange()
-        guard range.location != NSNotFound, range.length > 0 else { return nil }
-        let lineRange = InlineReviewFormatter.lineRange(for: range, in: codeView.string)
-        let startIndex = max(0, lineRange.lowerBound - 1)
-        let endIndex = min(sideBySideRows.count - 1, lineRange.upperBound - 1)
-        guard startIndex <= endIndex, !sideBySideRows.isEmpty else { return nil }
-
-        let selectedLines = sideBySideRows[startIndex...endIndex].compactMap { isLeft ? $0.left : $0.right }
-        guard !selectedLines.isEmpty else { return nil }
-
-        let snippet = GitDiffHelpers.formatSnippet(from: selectedLines)
-        if isLeft {
-            let oldNumbers = selectedLines.compactMap(\.oldLineNumber)
-            if let minOld = oldNumbers.min(), let maxOld = oldNumbers.max() {
-                return CommentTarget(startLine: minOld, endLine: maxOld, side: .old, snippet: snippet)
-            }
-        } else {
-            let newNumbers = selectedLines.compactMap(\.newLineNumber)
-            if let minNew = newNumbers.min(), let maxNew = newNumbers.max() {
-                return CommentTarget(startLine: minNew, endLine: maxNew, side: .new, snippet: snippet)
-            }
-        }
-        return nil
+        DiffInlineReviewTargeting.targetFromSideSelection(
+            selectedRange: codeView.selectedRange(),
+            text: codeView.string,
+            sideBySideRows: sideBySideRows,
+            isLeft: isLeft
+        )
     }
 
     private func fallbackHunkTarget() -> CommentTarget {
-        let changedLines = hunk.lines.filter { $0.kind != .context }
-        let snippetLines = changedLines.isEmpty ? hunk.lines : changedLines
-        let snippet = GitDiffHelpers.formatSnippet(from: Array(snippetLines.prefix(8)))
-
-        if hunk.newCount > 0 {
-            let start = max(1, hunk.newStart)
-            let end = max(start, hunk.newStart + hunk.newCount - 1)
-            return CommentTarget(startLine: start, endLine: end, side: .new, snippet: snippet)
-        }
-        let start = max(1, hunk.oldStart)
-        let end = max(start, hunk.oldStart + max(1, hunk.oldCount) - 1)
-        return CommentTarget(startLine: start, endLine: end, side: .old, snippet: snippet)
+        DiffInlineReviewTargeting.fallbackHunkTarget(for: hunk)
     }
 
     @objc private func commentTapped() {
@@ -1975,10 +1916,10 @@ private final class DiffHunkCardView: NSView, PhasmThemeRefreshable {
 
     private func formattedReference(for codeView: DiffCodeTextView?) -> String {
         let target = resolveCommentTarget(preferredCodeView: codeView)
-        return InlineReviewFormatter.formatEditorReference(
+        return DiffInlineReviewTargeting.formattedReference(
+            target: target,
             fileURL: targetFileURL(for: codeView),
-            workspaceRoot: workspaceRootURL,
-            lineRange: target.startLine...target.endLine
+            workspaceRoot: workspaceRootURL
         )
     }
 
@@ -2131,12 +2072,7 @@ private final class DiffCodeTextView: NSTextView {
 
 @MainActor
 private final class DiffReviewCommentRowView: NSView, PhasmThemeRefreshable {
-    struct ActiveEditDraft {
-        let commentID: UUID
-        let text: String
-        let selectedRange: NSRange
-        let wasFocused: Bool
-    }
+    typealias ActiveEditDraft = DiffActiveEditDraft
 
     private let comment: InlineReviewComment
     private let onSaveEdit: (String) -> Void

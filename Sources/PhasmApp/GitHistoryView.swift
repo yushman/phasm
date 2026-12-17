@@ -308,12 +308,7 @@ final class GitHistoryView: NSView, PhasmThemeRefreshable {
     }
 
     private func commitRowIndex(for hash: String) -> Int? {
-        rows.firstIndex { row in
-            if case .commit(let commit, _) = row {
-                return commit.hash == hash
-            }
-            return false
-        }
+        HistoryRow.commitRowIndex(for: hash, in: rows)
     }
 
     private func selectAndScrollToRow(_ row: Int) {

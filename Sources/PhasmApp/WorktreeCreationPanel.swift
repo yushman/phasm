@@ -3,12 +3,7 @@ import PhasmCore
 
 @MainActor
 enum WorktreeCreationPanel {
-    struct Result: Sendable, Equatable {
-        let branchName: String
-        let worktreeURL: URL
-        let baseBranch: String?
-        let agent: AgentPreset?
-    }
+    typealias Result = WorktreeCreationRequest
 
     static func run(
         repoURL: URL,
@@ -54,7 +49,7 @@ private final class WorktreeCreationPanelController: NSObject, NSWindowDelegate,
     ) {
         self.repoURL = repoURL.standardizedFileURL
         self.defaultBranchName = GitWorktreeNaming.generatedBranchName()
-        self.baseBranches = Self.normalizedBaseBranches(
+        self.baseBranches = WorktreeCreationValidator.normalizedBaseBranches(
             currentBranch: currentBranch,
             availableBranches: availableBranches
         )
@@ -152,12 +147,14 @@ private final class WorktreeCreationPanelController: NSObject, NSWindowDelegate,
     }
 
     private var effectiveBranchName: String {
-        let trimmed = branchField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? defaultBranchName : trimmed
+        WorktreeCreationValidator.effectiveBranchName(
+            input: branchField.stringValue,
+            defaultBranchName: defaultBranchName
+        )
     }
 
     private func isValidBranchName(_ branch: String) -> Bool {
-        !branch.isEmpty && !branch.hasPrefix("-") && branch.rangeOfCharacter(from: .whitespacesAndNewlines) == nil
+        WorktreeCreationValidator.isValidBranchName(branch)
     }
 
     private var selectedBaseBranch: String? {
@@ -175,12 +172,10 @@ private final class WorktreeCreationPanelController: NSObject, NSWindowDelegate,
 
     private func updatePreviewAndValidation() {
         let branch = effectiveBranchName
-        let repoName = repoURL.lastPathComponent
-        let sanitized = GitWorktreeNaming.sanitizeDirectoryName(branch)
-        let resolvedURL = GitWorktreeNaming.defaultWorktreeURL(for: repoURL, branchName: branch)
+        let preview = WorktreeCreationValidator.targetPathPreview(for: repoURL, branchName: branch)
 
-        pathPreviewLabel.stringValue = "../\(repoName)-worktrees/\(sanitized)"
-        pathPreviewLabel.toolTip = resolvedURL.path
+        pathPreviewLabel.stringValue = preview.relativePreview
+        pathPreviewLabel.toolTip = preview.resolvedURL.path
         createButton.isEnabled = isValidBranchName(branch)
     }
 
@@ -371,32 +366,6 @@ private final class WorktreeCreationPanelController: NSObject, NSWindowDelegate,
             agentPopup.menu?.addItem(item)
         }
         agentPopup.selectItem(at: 0)
-    }
-
-    private static func isSelectableBaseBranch(_ branch: String) -> Bool {
-        !branch.isEmpty && branch != "(detached)" && branch != "HEAD"
-    }
-
-    private static func normalizedBaseBranches(
-        currentBranch: String?,
-        availableBranches: [String]
-    ) -> [String] {
-        var result: [String] = []
-        var seen: Set<String> = []
-
-        if let trimmedCurrent = currentBranch?.trimmingCharacters(in: .whitespacesAndNewlines),
-           isSelectableBaseBranch(trimmedCurrent),
-           seen.insert(trimmedCurrent).inserted {
-            result.append(trimmedCurrent)
-        }
-
-        for branch in availableBranches {
-            let trimmed = branch.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard isSelectableBaseBranch(trimmed), seen.insert(trimmed).inserted else { continue }
-            result.append(trimmed)
-        }
-
-        return result
     }
 }
 

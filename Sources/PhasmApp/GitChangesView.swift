@@ -510,33 +510,17 @@ final class GitChangesView: NSView, PhasmThemeRefreshable {
 
     private func toggleStagingForSelectedRows() {
         callbacks.onFocusGitSection?()
-        var selectedUnified: [GitUnifiedChangeEntry] = []
-        var selectedClassic: [(entry: GitStatusEntry, staged: Bool)] = []
-        for row in tableView.selectedRowIndexes where rows.indices.contains(row) {
-            switch rows[row] {
-            case .entry(let entry, _, _):
-                selectedUnified.append(entry)
-            case .classicEntry(let entry, let staged, _, _):
-                selectedClassic.append((entry, staged))
-            case .header, .changesHeader, .lastTurnHeader, .stashesHeader, .directory, .lastTurnFile, .stash:
-                break
-            }
+        guard let action = GitChangesRowBuilder.resolveBatchStagingToggle(
+            rows: rows,
+            selectedRowIndexes: tableView.selectedRowIndexes
+        ) else {
+            return
         }
-
-        if !selectedUnified.isEmpty {
-            let paths = selectedUnified.map(\.path)
-            let state = GitFileTreeBuilder.aggregatedCheckState(for: selectedUnified)
-            if state == .checked {
-                callbacks.onUnstagePaths?(paths)
-            } else {
-                callbacks.onStagePaths?(paths)
-            }
-        } else if let first = selectedClassic.first {
-            if first.staged {
-                callbacks.onUnstagePaths?([first.entry.path])
-            } else {
-                callbacks.onStagePaths?([first.entry.path])
-            }
+        switch action {
+        case .stage(let paths):
+            callbacks.onStagePaths?(paths)
+        case .unstage(let paths):
+            callbacks.onUnstagePaths?(paths)
         }
     }
 

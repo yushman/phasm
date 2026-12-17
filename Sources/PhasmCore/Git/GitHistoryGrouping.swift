@@ -233,6 +233,15 @@ public enum HistoryRow: Equatable, Sendable {
     case commitFile(GitCommitSummary, GitCommitFileChange)
     case commitActions(GitCommitSummary)
     case loadMore(isLoading: Bool)
+
+    public static func commitRowIndex(for hash: String, in rows: [HistoryRow]) -> Int? {
+        rows.firstIndex { row in
+            if case .commit(let commit, _) = row {
+                return commit.hash == hash
+            }
+            return false
+        }
+    }
 }
 
 public enum GitPanelFormatting {

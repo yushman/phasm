@@ -73,6 +73,39 @@ public struct PushPreviewViewState: Equatable, Sendable {
         !isLoading && !isPushing && preview != nil
     }
 
+    public var commitRowItems: [CommitRowItem] {
+        guard let preview, !preview.commits.isEmpty else { return [] }
+        var items: [CommitRowItem] = [
+            .allCommits(commitCount: preview.commits.count, fileCount: preview.aggregateFiles.count)
+        ]
+        items.append(contentsOf: preview.commits.map { .commit($0) })
+        return items
+    }
+
+    public func selectedCommitRowIndex(in items: [CommitRowItem]) -> Int? {
+        switch selection {
+        case .allCommits:
+            return items.isEmpty ? nil : 0
+        case .commit(let hash):
+            return items.firstIndex { item in
+                if case .commit(let summary) = item {
+                    return summary.hash == hash
+                }
+                return false
+            }
+        }
+    }
+
+    public func adjacentFilePath(offset: Int, in files: [GitCommitFileChange]? = nil) -> String? {
+        let items = files ?? activeFiles
+        guard let selectedFilePath,
+              let currentIndex = items.firstIndex(where: { $0.path == selectedFilePath })
+        else { return nil }
+        let nextIndex = currentIndex + offset
+        guard items.indices.contains(nextIndex) else { return nil }
+        return items[nextIndex].path
+    }
+
     public static func == (lhs: PushPreviewViewState, rhs: PushPreviewViewState) -> Bool {
         lhs.isLoading == rhs.isLoading
             && lhs.isPushing == rhs.isPushing
