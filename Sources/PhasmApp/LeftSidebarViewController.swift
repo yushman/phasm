@@ -122,6 +122,7 @@ final class LeftSidebarViewController: NSViewController {
     private var worktreesByWorkspace: [UUID: [WorkspaceWorktreeSummary]] = [:]
     private var workspaceGitStatuses: [UUID: GitRepositoryStatus] = [:]
     private var availableAgents: [AgentPreset] = []
+    private var favoriteAgentID: String?
     private static let collapsedWorkspaceIDsDefaultsKey = "phasm.ui.collapsedWorkspaceIDs"
     private static let showNonAgentTerminalsDefaultsKey = "phasm.ui.showNonAgentTerminals"
 
@@ -240,7 +241,8 @@ final class LeftSidebarViewController: NSViewController {
         gitStagingMode: GitStagingMode? = nil,
         worktreesByWorkspace: [UUID: [WorkspaceWorktreeSummary]] = [:],
         workspaceGitStatuses: [UUID: GitRepositoryStatus] = [:],
-        agents: [AgentPreset] = []
+        agents: [AgentPreset] = [],
+        favoriteAgentID: String? = nil
     ) {
         loadViewIfNeeded()
 
@@ -263,7 +265,8 @@ final class LeftSidebarViewController: NSViewController {
         self.terminalWorks = appState.allTerminalWorks()
         self.worktreesByWorkspace = worktreesByWorkspace
         self.workspaceGitStatuses = workspaceGitStatuses
-        self.availableAgents = agents
+        self.favoriteAgentID = favoriteAgentID
+        self.availableAgents = PhasmConfig.orderedAgents(agents, favoriteID: favoriteAgentID)
         self.showAgentStatus = showAgentStatus
         rebuildSidebarRows()
 
@@ -1217,8 +1220,9 @@ final class LeftSidebarViewController: NSViewController {
             agentSubmenu.addItem(emptyItem)
         } else {
             for agent in availableAgents {
+                let prefix = (agent.id == favoriteAgentID) ? "★ " : ""
                 let item = NSMenuItem(
-                    title: agent.name,
+                    title: "\(prefix)\(agent.name)",
                     action: #selector(contextMenuLaunchWorkspaceAgent(_:)),
                     keyEquivalent: ""
                 )
@@ -1294,8 +1298,9 @@ final class LeftSidebarViewController: NSViewController {
             agentSubmenu.addItem(emptyItem)
         } else {
             for agent in availableAgents {
+                let prefix = (agent.id == favoriteAgentID) ? "★ " : ""
                 let item = NSMenuItem(
-                    title: agent.name,
+                    title: "\(prefix)\(agent.name)",
                     action: #selector(contextMenuLaunchWorktreeAgent(_:)),
                     keyEquivalent: ""
                 )

@@ -187,6 +187,7 @@ final class TerminalTabContentView: NSView, PhasmThemeRefreshable {
     private var pendingEnterTask: Task<Void, Never>?
     private var sessionsLoadTask: Task<Void, Never>?
     private var activeThreadLoadTask: Task<Void, Never>?
+    private var loadedActiveThreadSessionID: String?
     private var detailThreadLoadTask: Task<Void, Never>?
     private var capabilitiesLoadTask: Task<Void, Never>?
 
@@ -426,6 +427,7 @@ final class TerminalTabContentView: NSView, PhasmThemeRefreshable {
     func tearDown() {
         pendingEnterTask?.cancel()
         pendingEnterTask = nil
+        loadedActiveThreadSessionID = nil
         cancelPromptOverlayTasks()
         dismissPromptOverlay(restoreFocus: false)
         for host in leafHosts.values {
@@ -655,26 +657,70 @@ final class TerminalTabContentView: NSView, PhasmThemeRefreshable {
               let sessionID = currentPromptContext?.externalSessionID?.trimmingCharacters(in: .whitespacesAndNewlines),
               !sessionID.isEmpty
         else {
-            promptOverlayView.setActiveThreadMessages([])
+            loadedActiveThreadSessionID = nil
+            promptOverlayView.setActiveThreadMessages([], sessionID: nil)
             return
         }
 
         let preset = currentAgentPreset
         let cwdURL = activeWorkingDirectoryPath().map { URL(fileURLWithPath: $0, isDirectory: true) }
-        promptOverlayView.setActiveThreadLoading(true)
+        let existingLoadedSessionID = loadedActiveThreadSessionID
+        let hasExistingMessages = promptOverlayView.hasActiveThreadMessages
+        let shouldShowLoading = !hasExistingMessages
+            || (agentKind != .agy && sessionID != existingLoadedSessionID)
+        if shouldShowLoading {
+            promptOverlayView.setActiveThreadLoading(true)
+        }
 
         activeThreadLoadTask = Task { [weak self] in
-            let messages = await Task.detached(priority: .userInitiated) {
-                AgentSessionThreadLoader.loadThread(
+            let result = await Task.detached(priority: .userInitiated) { () -> (resolvedSessionID: String, messages: [AgentThreadMessage], isSubagentOnly: Bool) in
+                if agentKind == .agy,
+                   AgentSessionThreadLoader.isAgySubagentSession(
+                       sessionID: sessionID,
+                       preset: preset
+                   )
+                {
+                    if let fallbackSessionID = existingLoadedSessionID,
+                       fallbackSessionID != sessionID,
+                       !AgentSessionThreadLoader.isAgySubagentSession(
+                           sessionID: fallbackSessionID,
+                           preset: preset
+                       )
+                    {
+                        let fallbackMessages = AgentSessionThreadLoader.loadThread(
+                            agentKind: agentKind,
+                            sessionID: fallbackSessionID,
+                            sourcePath: nil,
+                            preset: preset,
+                            currentWorkingDirectory: cwdURL
+                        )
+                        return (fallbackSessionID, fallbackMessages, false)
+                    }
+                    return (sessionID, [], true)
+                }
+                let messages = AgentSessionThreadLoader.loadThread(
                     agentKind: agentKind,
                     sessionID: sessionID,
                     sourcePath: nil,
                     preset: preset,
                     currentWorkingDirectory: cwdURL
                 )
+                return (sessionID, messages, false)
             }.value
             guard !Task.isCancelled, let self else { return }
-            self.promptOverlayView.setActiveThreadMessages(messages)
+            if result.isSubagentOnly {
+                self.promptOverlayView.setActiveThreadLoading(false)
+                return
+            }
+            if result.messages.isEmpty,
+               result.resolvedSessionID == self.loadedActiveThreadSessionID,
+               self.promptOverlayView.hasActiveThreadMessages
+            {
+                self.promptOverlayView.setActiveThreadLoading(false)
+                return
+            }
+            self.loadedActiveThreadSessionID = result.resolvedSessionID
+            self.promptOverlayView.setActiveThreadMessages(result.messages, sessionID: result.resolvedSessionID)
         }
     }
 

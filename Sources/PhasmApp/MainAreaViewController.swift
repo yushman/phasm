@@ -307,6 +307,7 @@ final class MainAreaViewController: NSViewController {
         appState: AppWorkspaceState,
         configs: [UUID: PhasmConfig],
         agents: [AgentPreset],
+        favoriteAgentID: String? = nil,
         gitStatuses: [UUID: GitRepositoryStatus],
         diffCache: [UUID: CachedDiffEntry],
         pushPreviewStates: [UUID: PushPreviewViewState] = [:],
@@ -607,6 +608,7 @@ final class MainAreaViewController: NSViewController {
                 showAgentStatus: config.enableAgentControl,
                 groupTabs: groupTabs,
                 agents: agents,
+                favoriteAgentID: favoriteAgentID,
                 otherWorkspaces: otherWorkspaces,
                 contentViewsByTabID: contentViewsByTabID
             )
@@ -1537,6 +1539,7 @@ final class MainTabGroupViewController: NSViewController {
     private var workspaceRootURL: URL?
     private var resolvedFilePathCache: [URL: String] = [:]
     private var agents: [AgentPreset] = PhasmConfig.defaultAgents
+    private var favoriteAgentID: String?
     private var otherWorkspaces: [(id: UUID, name: String)] = []
     private var isActiveGroupState = false
     private var showActiveGroupBorderState = false
@@ -1639,6 +1642,7 @@ final class MainTabGroupViewController: NSViewController {
         showAgentStatus: Bool,
         groupTabs: Bool = false,
         agents: [AgentPreset],
+        favoriteAgentID: String? = nil,
         otherWorkspaces: [(id: UUID, name: String)],
         contentViewsByTabID: [UUID: NSView]
     ) {
@@ -1648,7 +1652,11 @@ final class MainTabGroupViewController: NSViewController {
         self.groupTabsEnabled = groupTabs
         self.currentShowAgentStatus = showAgentStatus
         self.workspaceRootURL = workspaceRootURL
-        self.agents = agents.isEmpty ? PhasmConfig.defaultAgents : agents
+        self.favoriteAgentID = favoriteAgentID
+        self.agents = PhasmConfig.orderedAgents(
+            agents.isEmpty ? PhasmConfig.defaultAgents : agents,
+            favoriteID: favoriteAgentID
+        )
         self.otherWorkspaces = otherWorkspaces
         isActiveGroupState = isActiveGroup
         showActiveGroupBorderState = showActiveGroupBorder
@@ -2287,8 +2295,9 @@ final class MainTabGroupViewController: NSViewController {
         let agentRootItem = NSMenuItem(title: "Launch Agent", action: nil, keyEquivalent: "")
         let agentSubmenu = NSMenu(title: "Launch Agent")
         for (index, preset) in agents.enumerated() {
+            let prefix = (preset.id == favoriteAgentID) ? "★ " : ""
             let item = NSMenuItem(
-                title: "\(preset.name)  (\(preset.command))",
+                title: "\(prefix)\(preset.name)  (\(preset.command))",
                 action: #selector(launchAgentMenuTapped(_:)),
                 keyEquivalent: ""
             )

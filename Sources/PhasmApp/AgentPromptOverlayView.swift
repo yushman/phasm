@@ -672,6 +672,7 @@ final class AgentPromptOverlayView: NSView, PhasmThemeRefreshable, NSTextViewDel
     private(set) var selectedDetailSession: AgentDiscoveredSession?
 
     private var activeThreadMessages: [AgentThreadMessage] = []
+    private var activeThreadSessionID: String?
     private var isActiveThreadLoading = false
     private var detailThreadMessages: [AgentThreadMessage] = []
     private var isDetailThreadLoading = false
@@ -808,6 +809,10 @@ final class AgentPromptOverlayView: NSView, PhasmThemeRefreshable, NSTextViewDel
 
     // MARK: - Data Setters
 
+    var hasActiveThreadMessages: Bool {
+        !activeThreadMessages.isEmpty
+    }
+
     func setActiveThreadLoading(_ loading: Bool) {
         isActiveThreadLoading = loading
         if loading {
@@ -818,8 +823,18 @@ final class AgentPromptOverlayView: NSView, PhasmThemeRefreshable, NSTextViewDel
         }
     }
 
-    func setActiveThreadMessages(_ messages: [AgentThreadMessage]) {
+    func setActiveThreadMessages(_ messages: [AgentThreadMessage], sessionID: String? = nil) {
+        if let sessionID,
+           sessionID == activeThreadSessionID,
+           messages.isEmpty,
+           !activeThreadMessages.isEmpty
+        {
+            isActiveThreadLoading = false
+            refreshComposeTimeline(scrollToBottom: false)
+            return
+        }
         isActiveThreadLoading = false
+        activeThreadSessionID = sessionID
         activeThreadMessages = messages
         let hasQuery = !composeJournalSearchField.stringValue
             .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -888,6 +903,9 @@ final class AgentPromptOverlayView: NSView, PhasmThemeRefreshable, NSTextViewDel
     ) {
         let externalIDChanged = currentContext?.externalSessionID != context.externalSessionID
         currentContext = context
+        if context.externalSessionID == nil {
+            activeThreadSessionID = nil
+        }
         applyContext(context)
 
         let cappedHistory = Array(history.suffix(PromptHistoryBuffer.defaultCapacity))
@@ -1877,9 +1895,10 @@ final class AgentPromptOverlayView: NSView, PhasmThemeRefreshable, NSTextViewDel
                     agentKind: currentContext?.agentKind,
                     assistantName: Self.assistantDisplayName(for: currentContext?.agentKind)
                 )
+                let effectiveSessionID = activeThreadSessionID ?? externalID ?? ""
                 composeTimelineView.setEntries(
                     entries,
-                    sessionKey: "active-\(externalID ?? "")",
+                    sessionKey: "active-\(effectiveSessionID)",
                     emptyHint: "No messages in this session yet",
                     scrollToBottom: scrollToBottom
                 )

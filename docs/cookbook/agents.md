@@ -99,7 +99,7 @@ Phasm watches workspace files and distinguishes your own editor saves from exter
 
 ## Custom CLI Agents
 
-Add or override agent presets in `~/.config/phasm/config.toml` or a project's `.phasm.toml` using `[[agents]]` tables (or via **Settings → Agents → CLI Agents**):
+Add or override agent presets in `~/.config/phasm/config.toml` or a project's `.phasm.toml` using `[[agents]]` tables (or via **Settings → Agents → CLI Agents**). Click the star icon next to any agent in **Settings → Agents → CLI Agents** (or set `favorite_agent = "<id>"` in `config.toml`) to pin it first with a `★ ` prefix in **Launch Agent** menus and **New Worktree**:
 
 ```toml
 [[agents]]

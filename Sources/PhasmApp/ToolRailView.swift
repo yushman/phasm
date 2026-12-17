@@ -16,6 +16,7 @@ final class ToolRailView: NSView {
     var onOpenSettings: (() -> Void)?
 
     private var agents: [AgentPreset] = PhasmConfig.defaultAgents
+    private var favoriteAgentID: String?
     private var isSidebarVisible = false
 
     private let frostedBackground = PhasmFrostedView(frame: .zero)
@@ -244,9 +245,14 @@ final class ToolRailView: NSView {
         isProjectTreeActive: Bool,
         activeGitTab: GitPanelTab,
         gitChangesCount: Int,
-        agents: [AgentPreset] = PhasmConfig.defaultAgents
+        agents: [AgentPreset] = PhasmConfig.defaultAgents,
+        favoriteAgentID: String? = nil
     ) {
-        self.agents = agents.isEmpty ? PhasmConfig.defaultAgents : agents
+        self.favoriteAgentID = favoriteAgentID
+        self.agents = PhasmConfig.orderedAgents(
+            agents.isEmpty ? PhasmConfig.defaultAgents : agents,
+            favoriteID: favoriteAgentID
+        )
         self.isSidebarVisible = isSidebarVisible
 
         if isSidebarVisible {
@@ -290,8 +296,9 @@ final class ToolRailView: NSView {
         let agentRootItem = NSMenuItem(title: "Launch Agent", action: nil, keyEquivalent: "")
         let agentSubmenu = NSMenu(title: "Launch Agent")
         for (index, preset) in agents.enumerated() {
+            let prefix = (preset.id == favoriteAgentID) ? "★ " : ""
             let item = NSMenuItem(
-                title: "\(preset.name)  (\(preset.command))",
+                title: "\(prefix)\(preset.name)  (\(preset.command))",
                 action: #selector(launchAgentMenuTapped(_:)),
                 keyEquivalent: ""
             )

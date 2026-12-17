@@ -159,6 +159,7 @@ public struct PhasmConfig: Sendable, Equatable {
     public var ignoredDirectories: [String]
     public var largeFileThresholdBytes: Int
     public var agents: [AgentPreset]
+    public var favoriteAgent: String?
     public var enableAgentControl: Bool
     public var formatOnSave: Bool
     public var restoreTerminals: Bool
@@ -184,6 +185,7 @@ public struct PhasmConfig: Sendable, Equatable {
         ignoredDirectories: [String] = [".DS_Store", ".build", ".git", ".swiftpm", "node_modules"],
         largeFileThresholdBytes: Int = 1_048_576,
         agents: [AgentPreset] = PhasmConfig.defaultAgents,
+        favoriteAgent: String? = nil,
         enableAgentControl: Bool = false,
         formatOnSave: Bool = true,
         restoreTerminals: Bool = false,
@@ -208,6 +210,7 @@ public struct PhasmConfig: Sendable, Equatable {
         self.ignoredDirectories = ignoredDirectories
         self.largeFileThresholdBytes = largeFileThresholdBytes
         self.agents = agents
+        self.favoriteAgent = favoriteAgent
         self.enableAgentControl = enableAgentControl
         self.formatOnSave = formatOnSave
         self.restoreTerminals = restoreTerminals
@@ -275,6 +278,18 @@ public struct PhasmConfig: Sendable, Equatable {
             }
             return nil
         }
+    }
+
+    public static func orderedAgents(_ agents: [AgentPreset], favoriteID: String?) -> [AgentPreset] {
+        guard let favoriteID = favoriteID?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !favoriteID.isEmpty,
+              let index = agents.firstIndex(where: { $0.id == favoriteID }) else {
+            return agents
+        }
+        var ordered = agents
+        let favorite = ordered.remove(at: index)
+        ordered.insert(favorite, at: 0)
+        return ordered
     }
 
     public func agentPreset(for kind: AgentResumeKind) -> AgentPreset? {
@@ -883,6 +898,11 @@ public enum PhasmConfigLoader {
             if let str = parseString(rawValue),
                let mode = GitStagingMode.parse(str) {
                 config.gitStagingMode = mode
+            }
+        case "favoriteagent":
+            if let str = parseString(rawValue) {
+                let trimmed = str.trimmingCharacters(in: .whitespacesAndNewlines)
+                config.favoriteAgent = trimmed.isEmpty ? nil : trimmed
             }
         default:
             break

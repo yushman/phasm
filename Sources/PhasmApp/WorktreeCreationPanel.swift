@@ -15,13 +15,15 @@ enum WorktreeCreationPanel {
         currentBranch: String?,
         availableBranches: [String],
         agents: [AgentPreset],
+        favoriteAgentID: String? = nil,
         relativeTo parentWindow: NSWindow?
     ) -> Result? {
         let controller = WorktreeCreationPanelController(
             repoURL: repoURL,
             currentBranch: currentBranch,
             availableBranches: availableBranches,
-            agents: agents
+            agents: agents,
+            favoriteAgentID: favoriteAgentID
         )
         return controller.runModal(relativeTo: parentWindow)
     }
@@ -33,6 +35,7 @@ private final class WorktreeCreationPanelController: NSObject, NSWindowDelegate,
     private let defaultBranchName: String
     private let baseBranches: [String]
     private let agents: [AgentPreset]
+    private let favoriteAgentID: String?
 
     private let panel: PhasmCancelablePanel
     private let branchField = NSTextField()
@@ -46,7 +49,8 @@ private final class WorktreeCreationPanelController: NSObject, NSWindowDelegate,
         repoURL: URL,
         currentBranch: String?,
         availableBranches: [String],
-        agents: [AgentPreset]
+        agents: [AgentPreset],
+        favoriteAgentID: String? = nil
     ) {
         self.repoURL = repoURL.standardizedFileURL
         self.defaultBranchName = GitWorktreeNaming.generatedBranchName()
@@ -54,7 +58,8 @@ private final class WorktreeCreationPanelController: NSObject, NSWindowDelegate,
             currentBranch: currentBranch,
             availableBranches: availableBranches
         )
-        self.agents = agents
+        self.favoriteAgentID = favoriteAgentID
+        self.agents = PhasmConfig.orderedAgents(agents, favoriteID: favoriteAgentID)
 
         self.panel = PhasmCancelablePanel(
             contentRect: NSRect(x: 0, y: 0, width: 420, height: 274),
@@ -361,7 +366,8 @@ private final class WorktreeCreationPanelController: NSObject, NSWindowDelegate,
         agentPopup.removeAllItems()
         agentPopup.addItem(withTitle: "Shell only")
         for agent in agents {
-            let item = NSMenuItem(title: agent.name, action: nil, keyEquivalent: "")
+            let prefix = (agent.id == favoriteAgentID) ? "★ " : ""
+            let item = NSMenuItem(title: "\(prefix)\(agent.name)", action: nil, keyEquivalent: "")
             agentPopup.menu?.addItem(item)
         }
         agentPopup.selectItem(at: 0)

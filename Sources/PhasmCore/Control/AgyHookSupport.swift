@@ -10,7 +10,9 @@ public enum AgyHookMapper {
 
         let toolCall = json["toolCall"] as? [String: Any]
         let toolName = stringValue(toolCall?["name"]) ?? stringValue(json["toolName"])
-        let externalSessionID = extractExternalSessionID(from: json)
+        let externalSessionID = isSubagentPayload(json)
+            ? extractParentSessionID(from: json)
+            : extractExternalSessionID(from: json)
 
         switch eventName {
         case "PreInvocation":
@@ -103,6 +105,28 @@ public enum AgyHookMapper {
             from: json,
             keys: ["conversationId", "conversation_id", "sessionId", "session_id", "thread_id"]
         )
+    }
+
+    private static func extractParentSessionID(from json: [String: Any]) -> String? {
+        HookSupportHelpers.extractExternalSessionID(
+            from: json,
+            keys: ["parentConversationId", "parent_conversation_id", "parentSessionId", "parent_session_id"]
+        )
+    }
+
+    private static func isSubagentPayload(_ json: [String: Any]) -> Bool {
+        if (json["isSubagent"] as? Bool) == true || (json["is_subagent"] as? Bool) == true {
+            return true
+        }
+        if extractParentSessionID(from: json) != nil {
+            return true
+        }
+        for key in ["agentType", "agent_type", "source"] {
+            if let value = stringValue(json[key]), value.lowercased().contains("subagent") {
+                return true
+            }
+        }
+        return false
     }
 
     public static func stdoutResponse(for data: Data) -> String {

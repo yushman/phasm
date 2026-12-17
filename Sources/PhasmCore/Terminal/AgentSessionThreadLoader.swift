@@ -558,6 +558,49 @@ public enum AgentSessionThreadLoader: Sendable {
         return builder.messages
     }
 
+    public static func isAgySubagentTranscript(at url: URL) -> Bool {
+        let lines = readLines(at: url)
+        var sawFirstJSONLine = false
+        for line in lines {
+            guard let obj = parseJSONObject(line) else { continue }
+            let type = obj["type"] as? String
+            let source = obj["source"] as? String
+            if !sawFirstJSONLine {
+                sawFirstJSONLine = true
+                guard type == "SYSTEM_MESSAGE", source == "SYSTEM" else {
+                    return false
+                }
+            }
+            if type == "USER_INPUT", source == "USER_EXPLICIT" {
+                return false
+            }
+        }
+        return sawFirstJSONLine
+    }
+
+    public static func isAgySubagentSession(
+        sessionID: String,
+        sourcePath: URL? = nil,
+        preset: AgentPreset? = nil,
+        homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser
+    ) -> Bool {
+        let trimmedID = sessionID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedID.isEmpty else { return false }
+        let sessionsURL = AgentSessionDiscovery.resolvedSessionsURL(
+            for: .agy,
+            preset: preset,
+            homeDirectory: homeDirectory
+        )
+        guard let fileURL = locateAgyFile(
+            sessionID: trimmedID,
+            sourcePath: sourcePath,
+            sessionsURL: sessionsURL
+        ) else {
+            return false
+        }
+        return isAgySubagentTranscript(at: fileURL)
+    }
+
     private static func locateAgyFile(
         sessionID: String,
         sourcePath: URL?,
@@ -565,19 +608,27 @@ public enum AgentSessionThreadLoader: Sendable {
     ) -> URL? {
         let fm = FileManager.default
         if let sourcePath, regularFileExists(at: sourcePath, fileManager: fm) {
+            if sourcePath.lastPathComponent == "transcript.jsonl" {
+                let siblingFull = sourcePath
+                    .deletingLastPathComponent()
+                    .appendingPathComponent("transcript_full.jsonl")
+                if regularFileExists(at: siblingFull, fileManager: fm) {
+                    return siblingFull
+                }
+            }
             return sourcePath
         }
         let logsDir = sessionsURL
             .appendingPathComponent(sessionID, isDirectory: true)
             .appendingPathComponent(".system_generated", isDirectory: true)
             .appendingPathComponent("logs", isDirectory: true)
-        let compact = logsDir.appendingPathComponent("transcript.jsonl")
-        if regularFileExists(at: compact, fileManager: fm) {
-            return compact
-        }
         let full = logsDir.appendingPathComponent("transcript_full.jsonl")
         if regularFileExists(at: full, fileManager: fm) {
             return full
+        }
+        let compact = logsDir.appendingPathComponent("transcript.jsonl")
+        if regularFileExists(at: compact, fileManager: fm) {
+            return compact
         }
         return nil
     }

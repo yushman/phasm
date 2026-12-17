@@ -127,8 +127,12 @@ public struct TerminalSession: Identifiable, Sendable, Equatable {
             return
         }
         agentState.applyAgentEvent(event)
+        let isSubagentEvent = event.event == .subagentStart
+            || event.event == .subagentEnd
+            || (event.parentAgentID?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
         if let rawExternalID = event.externalSessionID?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !rawExternalID.isEmpty {
+           !rawExternalID.isEmpty,
+           !isSubagentEvent || (externalSessionID?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true) {
             externalSessionID = rawExternalID
         }
         if let kind = event.externalAgentKind {

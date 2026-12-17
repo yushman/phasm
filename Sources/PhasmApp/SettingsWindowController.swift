@@ -7,6 +7,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         var editableSettings: PhasmConfigWriter.EditableSettings
         var availablePalettes: [PhasmColorPalette]
         var agents: [AgentPreset]
+        var favoriteAgentID: String?
         var pluginHookAgents: [AgentPreset]
         var isAgentControlEffective: Bool
         var activeProjectConfigURL: URL?
@@ -29,6 +30,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
 
     var onUpdateSettings: ((PhasmConfigWriter.EditableSettings) -> Void)?
     var onUpdateAgents: (([AgentPreset]) -> Void)?
+    var onUpdateFavoriteAgent: ((String?) -> Void)?
     var onToggleClaudeHooks: (() -> Void)?
     var onToggleAntigravityHooks: (() -> Void)?
     var onToggleCodexHooks: (() -> Void)?
@@ -1210,6 +1212,10 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
             }
             let row = SettingsAgentRowView(
                 agent: agent,
+                isFavorite: state.favoriteAgentID == agent.id,
+                onToggleFavorite: { [weak self] in
+                    self?.toggleFavoriteAgent(id: agent.id)
+                },
                 onEdit: { [weak self] in
                     self?.presentAgentEditor(editingIndex: index)
                 },
@@ -1535,8 +1541,18 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
 
     @objc private func resetAgentsTapped() {
         state.agents = PhasmConfig.defaultAgents
+        let clearedFavorite = state.favoriteAgentID.map { id in
+            !state.agents.contains(where: { $0.id == id })
+        } ?? false
+        if clearedFavorite {
+            state.favoriteAgentID = nil
+            state.editableSettings.favoriteAgent = nil
+        }
         rebuildCLIAgentsList()
         onUpdateAgents?(state.agents)
+        if clearedFavorite {
+            onUpdateFavoriteAgent?(nil)
+        }
     }
 
     @objc private func openGlobalConfigTapped() {
@@ -1618,11 +1634,27 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         onUpdateSettings?(state.editableSettings)
     }
 
+    private func toggleFavoriteAgent(id: String) {
+        let next: String? = (state.favoriteAgentID == id) ? nil : id
+        state.favoriteAgentID = next
+        state.editableSettings.favoriteAgent = next
+        rebuildCLIAgentsList()
+        onUpdateFavoriteAgent?(next)
+    }
+
     private func deleteAgent(at index: Int) {
         guard state.agents.indices.contains(index) else { return }
-        state.agents.remove(at: index)
+        let removed = state.agents.remove(at: index)
+        let clearedFavorite = (state.favoriteAgentID == removed.id)
+        if clearedFavorite {
+            state.favoriteAgentID = nil
+            state.editableSettings.favoriteAgent = nil
+        }
         rebuildCLIAgentsList()
         onUpdateAgents?(state.agents)
+        if clearedFavorite {
+            onUpdateFavoriteAgent?(nil)
+        }
     }
 
     private func presentAgentEditor(editingIndex: Int?) {
@@ -2187,14 +2219,18 @@ private final class SettingsHookRowView: NSView {
 
 @MainActor
 private final class SettingsAgentRowView: NSView {
+    private let onToggleFavorite: () -> Void
     private let onEdit: () -> Void
     private let onDelete: () -> Void
 
     init(
         agent: AgentPreset,
+        isFavorite: Bool,
+        onToggleFavorite: @escaping () -> Void,
         onEdit: @escaping () -> Void,
         onDelete: @escaping () -> Void
     ) {
+        self.onToggleFavorite = onToggleFavorite
         self.onEdit = onEdit
         self.onDelete = onDelete
         super.init(frame: .zero)
@@ -2216,6 +2252,20 @@ private final class SettingsAgentRowView: NSView {
         infoStack.spacing = 2
         infoStack.translatesAutoresizingMaskIntoConstraints = false
 
+        let favoriteButton = PhasmHoverButton(
+            symbolName: isFavorite ? "star.fill" : "star",
+            pointSize: 12.5,
+            weight: .regular,
+            cornerRadius: PhasmRadius.s,
+            toolTip: isFavorite ? "Unset Favorite Agent" : "Set as Favorite Agent"
+        )
+        if isFavorite {
+            favoriteButton.normalTintColor = .systemYellow
+            favoriteButton.activeTintColor = .systemYellow
+        }
+        favoriteButton.target = self
+        favoriteButton.action = #selector(favoriteTapped)
+
         let editButton = PhasmHoverButton(
             symbolName: "pencil",
             lucideName: "pencil",
@@ -2236,7 +2286,7 @@ private final class SettingsAgentRowView: NSView {
         deleteButton.target = self
         deleteButton.action = #selector(deleteTapped)
 
-        let actionsStack = NSStackView(views: [editButton, deleteButton])
+        let actionsStack = NSStackView(views: [favoriteButton, editButton, deleteButton])
         actionsStack.orientation = .horizontal
         actionsStack.alignment = .centerY
         actionsStack.spacing = 4
@@ -2251,6 +2301,8 @@ private final class SettingsAgentRowView: NSView {
             infoStack.leadingAnchor.constraint(equalTo: leadingAnchor),
             infoStack.trailingAnchor.constraint(lessThanOrEqualTo: actionsStack.leadingAnchor, constant: -12),
 
+            favoriteButton.widthAnchor.constraint(equalToConstant: 26),
+            favoriteButton.heightAnchor.constraint(equalToConstant: 26),
             editButton.widthAnchor.constraint(equalToConstant: 26),
             editButton.heightAnchor.constraint(equalToConstant: 26),
             deleteButton.widthAnchor.constraint(equalToConstant: 26),
@@ -2264,6 +2316,10 @@ private final class SettingsAgentRowView: NSView {
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
+    }
+
+    @objc private func favoriteTapped() {
+        onToggleFavorite()
     }
 
     @objc private func editTapped() {

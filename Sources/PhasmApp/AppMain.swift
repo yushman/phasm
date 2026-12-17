@@ -629,6 +629,7 @@ final class PhasmAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidat
             editableSettings: PhasmConfigWriter.EditableSettings(config: globalConfig),
             availablePalettes: availableThemePalettes,
             agents: globalConfig.agents,
+            favoriteAgentID: globalConfig.favoriteAgent,
             pluginHookAgents: activeWindowController?.pluginAgentsWithHooks()
                 ?? globalConfig.agents.filter { $0.installHooksCommand != nil || $0.uninstallHooksCommand != nil },
             isAgentControlEffective: isAgentControlEnabled,
@@ -656,6 +657,7 @@ final class PhasmAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidat
         globalConfig.restoreTerminals = editable.restoreTerminals
         globalConfig.checkForUpdatesAutomatically = editable.checkForUpdatesAutomatically
         globalConfig.gitStagingMode = editable.gitStagingMode
+        globalConfig.favoriteAgent = editable.favoriteAgent
 
         for controller in windowControllers {
             controller.applyBroadcastSettingsUpdate(editable)
@@ -697,6 +699,27 @@ final class PhasmAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidat
                     }
                     self.refreshSettingsWindow()
                 }
+            } catch {
+                Task { @MainActor [weak self] in
+                    self?.showAppErrorAlert(error)
+                }
+            }
+        }
+    }
+
+    private func applyGlobalFavoriteAgentUpdate(_ favoriteAgent: String?) {
+        let normalized = favoriteAgent
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .flatMap { $0.isEmpty ? nil : $0 }
+        globalConfig.favoriteAgent = normalized
+        for controller in windowControllers {
+            controller.applyBroadcastFavoriteAgentUpdate(normalized)
+        }
+        refreshSettingsWindow()
+
+        configWriteQueue.async { [weak self] in
+            do {
+                try PhasmConfigWriter.updateGlobalFavoriteAgent(normalized)
             } catch {
                 Task { @MainActor [weak self] in
                     self?.showAppErrorAlert(error)
@@ -1418,6 +1441,9 @@ final class PhasmAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidat
         }
         controller.onUpdateAgents = { [weak self] agents in
             self?.applyGlobalAgentsUpdate(agents)
+        }
+        controller.onUpdateFavoriteAgent = { [weak self] favoriteID in
+            self?.applyGlobalFavoriteAgentUpdate(favoriteID)
         }
         controller.onToggleClaudeHooks = { [weak self] in
             self?.toggleClaudeCodeHooks()
@@ -4707,13 +4733,15 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         let parentBranchInfo = gitStatuses[parentWorkspaceID]?.branch
         let currentBranch = parentBranchInfo?.isDetached == true ? nil : parentBranchInfo?.head
         let availableBranches = gitBranches[parentWorkspaceID] ?? []
-        let agents = (configs[parentWorkspaceID] ?? activeConfig).agents
+        let parentConfig = configs[parentWorkspaceID] ?? activeConfig
+        let agents = parentConfig.agents
 
         guard let result = WorktreeCreationPanel.run(
             repoURL: parent.rootURL,
             currentBranch: currentBranch,
             availableBranches: availableBranches,
             agents: agents,
+            favoriteAgentID: parentConfig.favoriteAgent,
             relativeTo: window
         ) else {
             return
@@ -4991,6 +5019,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         globalConfig.restoreTerminals = editable.restoreTerminals
         globalConfig.checkForUpdatesAutomatically = editable.checkForUpdatesAutomatically
         globalConfig.gitStagingMode = editable.gitStagingMode
+        globalConfig.favoriteAgent = editable.favoriteAgent
 
         for index in appState.workspaces.indices {
             let wsID = appState.workspaces[index].id
@@ -5008,6 +5037,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             wsConfig.showPromptButton = editable.showPromptButton
             wsConfig.restoreTerminals = editable.restoreTerminals
             wsConfig.gitStagingMode = editable.gitStagingMode
+            wsConfig.favoriteAgent = editable.favoriteAgent
             configs[wsID] = wsConfig
             appState.workspaces[index].tabLimit = clampedTabLimit
             mainAreaController.applyConfig(wsConfig, to: appState.workspaces[index])
@@ -5032,6 +5062,14 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         }
         syncUI()
         reloadWorkspaceAgentsAsync(for: appState.workspaces.map { ($0.id, $0.rootURL) })
+    }
+
+    func applyBroadcastFavoriteAgentUpdate(_ favoriteAgent: String?) {
+        globalConfig.favoriteAgent = favoriteAgent
+        for workspaceID in Array(configs.keys) {
+            configs[workspaceID]?.favoriteAgent = favoriteAgent
+        }
+        syncUI()
     }
 
     func applyBroadcastTheme(_ theme: PhasmTheme) {
@@ -8458,7 +8496,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             isProjectTreeActive: isProjectTreeActive,
             activeGitTab: activeGitTab,
             gitChangesCount: gitChangesCount,
-            agents: activeConfig.agents
+            agents: activeConfig.agents,
+            favoriteAgentID: activeConfig.favoriteAgent
         )
 
         let agentControlEnabled = isAgentControlEnabled
@@ -8480,7 +8519,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             gitStagingMode: activeConfig.gitStagingMode,
             worktreesByWorkspace: gitWorktrees,
             workspaceGitStatuses: gitStatuses,
-            agents: activeConfig.agents
+            agents: activeConfig.agents,
+            favoriteAgentID: activeConfig.favoriteAgent
         )
 
         let agentSourceLabels = AppNotificationStore.workspaceSourceLabels(
@@ -8497,6 +8537,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             appState: appState,
             configs: configs,
             agents: activeConfig.agents,
+            favoriteAgentID: activeConfig.favoriteAgent,
             gitStatuses: gitStatuses,
             diffCache: diffCache,
             pushPreviewStates: pushPreviewStates,

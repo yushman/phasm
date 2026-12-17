@@ -974,4 +974,69 @@ struct PhasmConfigWriterTests {
         )
         #expect(loadedFromSections.showPromptButton == true)
     }
+
+    @Test("favorite_agent parses with trimming and empty-to-nil handling")
+    func parsesFavoriteAgent() {
+        #expect(PhasmConfig().favoriteAgent == nil)
+        #expect(PhasmConfigLoader.parse("").favoriteAgent == nil)
+        #expect(PhasmConfigLoader.parse("favorite_agent = \"codex\"").favoriteAgent == "codex")
+        #expect(PhasmConfigLoader.parse("favorite_agent = \"  claude-code  \"").favoriteAgent == "claude-code")
+        #expect(PhasmConfigLoader.parse("favorite_agent = \"   \"").favoriteAgent == nil)
+        #expect(PhasmConfigLoader.parse("favorite_agent = \"\"").favoriteAgent == nil)
+    }
+
+    @Test("favorite_agent persists and clears via updateGlobalSettings and updateGlobalFavoriteAgent")
+    func writesAndClearsFavoriteAgent() throws {
+        let dir = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let configURL = dir.appendingPathComponent("config.toml")
+        let initial = """
+        theme = "dark"
+
+        [[agents]]
+        name = "Codex"
+        command = "codex"
+        """
+        try initial.write(to: configURL, atomically: true, encoding: .utf8)
+
+        try PhasmConfigWriter.updateGlobalFavoriteAgent("codex", at: configURL)
+        let rawAfterSet = try String(contentsOf: configURL, encoding: .utf8)
+        #expect(rawAfterSet.contains("favorite_agent = \"codex\""))
+        #expect(rawAfterSet.contains("command = \"codex\""))
+        let loadedSet = PhasmConfigLoader.load(globalURL: configURL, globalPluginsDirectory: nil, projectRoot: nil)
+        #expect(loadedSet.favoriteAgent == "codex")
+
+        var settings = PhasmConfigWriter.EditableSettings(config: loadedSet)
+        #expect(settings.favoriteAgent == "codex")
+        settings.favoriteAgent = "antigravity"
+        try PhasmConfigWriter.updateGlobalSettings(settings, at: configURL)
+        let loadedUpdated = PhasmConfigLoader.load(globalURL: configURL, globalPluginsDirectory: nil, projectRoot: nil)
+        #expect(loadedUpdated.favoriteAgent == "antigravity")
+
+        try PhasmConfigWriter.updateGlobalFavoriteAgent(nil, at: configURL)
+        let rawAfterClear = try String(contentsOf: configURL, encoding: .utf8)
+        #expect(!rawAfterClear.contains("favorite_agent"))
+        let loadedCleared = PhasmConfigLoader.load(globalURL: configURL, globalPluginsDirectory: nil, projectRoot: nil)
+        #expect(loadedCleared.favoriteAgent == nil)
+    }
+
+    @Test("PhasmConfig.orderedAgents places favorite first while preserving relative order")
+    func orderedAgentsPlacesFavoriteFirst() {
+        let agents = PhasmConfig.defaultAgents
+        let reordered = PhasmConfig.orderedAgents(agents, favoriteID: "antigravity")
+        #expect(reordered.map(\.id) == ["antigravity", "claude-code", "codex", "opencode"])
+
+        let unchangedNil = PhasmConfig.orderedAgents(agents, favoriteID: nil)
+        #expect(unchangedNil.map(\.id) == agents.map(\.id))
+
+        let unchangedEmpty = PhasmConfig.orderedAgents(agents, favoriteID: "   ")
+        #expect(unchangedEmpty.map(\.id) == agents.map(\.id))
+
+        let unchangedUnknown = PhasmConfig.orderedAgents(agents, favoriteID: "non-existent")
+        #expect(unchangedUnknown.map(\.id) == agents.map(\.id))
+
+        let alreadyFirst = PhasmConfig.orderedAgents(agents, favoriteID: "claude-code")
+        #expect(alreadyFirst.map(\.id) == agents.map(\.id))
+    }
 }

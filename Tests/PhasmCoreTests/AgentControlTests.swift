@@ -2570,6 +2570,76 @@ struct AgentControlTests {
         #expect(afterClear?.session.agentState.blockKind == nil)
         #expect(afterClear?.session.agentState.progress == nil)
     }
+
+    @Test("AgyHookMapper and TerminalSession preserve parent externalSessionID on subagent events")
+    func agySubagentDoesNotOverwriteExternalSessionID() {
+        let sessionID = UUID()
+
+        let subagentWithFlag = Data(
+            #"{"hookEventName":"PreInvocation","conversationId":"sub-conv-1","isSubagent":true,"lastUserInput":"subtask"}"#.utf8
+        )
+        let flaggedEvent = AgyHookMapper.mapHookPayload(subagentWithFlag, sessionID: sessionID)
+        #expect(flaggedEvent?.event == .taskStart)
+        #expect(flaggedEvent?.externalSessionID == nil)
+
+        let subagentWithParent = Data(
+            #"{"hookEventName":"PreInvocation","conversationId":"sub-conv-2","parentConversationId":"parent-conv-1","lastUserInput":"subtask"}"#.utf8
+        )
+        let parentLinkedEvent = AgyHookMapper.mapHookPayload(subagentWithParent, sessionID: sessionID)
+        #expect(parentLinkedEvent?.event == .taskStart)
+        #expect(parentLinkedEvent?.externalSessionID == "parent-conv-1")
+
+        let subagentByType = Data(
+            #"{"hookEventName":"Stop","conversationId":"sub-conv-3","agentType":"subagent","fullyIdle":true}"#.utf8
+        )
+        let typeEvent = AgyHookMapper.mapHookPayload(subagentByType, sessionID: sessionID)
+        #expect(typeEvent?.event == .taskEnd)
+        #expect(typeEvent?.externalSessionID == nil)
+
+        var session = TerminalSession(
+            title: "Agy",
+            workingDirectory: URL(fileURLWithPath: "/tmp/ws"),
+            externalSessionID: "parent-conv-1",
+            externalAgentKind: .agy
+        )
+
+        session.applyAgentEvent(ControlAgentEvent(
+            sessionID: session.id,
+            event: .subagentStart,
+            title: "Worker",
+            agentID: "sub-1",
+            externalSessionID: "sub-conv-99",
+            externalAgentKind: .agy
+        ))
+        #expect(session.externalSessionID == "parent-conv-1")
+
+        session.applyAgentEvent(ControlAgentEvent(
+            sessionID: session.id,
+            event: .subagentEnd,
+            agentID: "sub-1",
+            externalSessionID: "sub-conv-99",
+            externalAgentKind: .agy
+        ))
+        #expect(session.externalSessionID == "parent-conv-1")
+
+        session.applyAgentEvent(ControlAgentEvent(
+            sessionID: session.id,
+            event: .taskStart,
+            parentAgentID: "parent-agent",
+            externalSessionID: "sub-conv-99",
+            externalAgentKind: .agy
+        ))
+        #expect(session.externalSessionID == "parent-conv-1")
+
+        // Legitimate switch to a new top-level conversation updates externalSessionID
+        session.applyAgentEvent(ControlAgentEvent(
+            sessionID: session.id,
+            event: .taskStart,
+            externalSessionID: "new-conv-2",
+            externalAgentKind: .agy
+        ))
+        #expect(session.externalSessionID == "new-conv-2")
+    }
 }
 
 private final class LockedBox<T>: @unchecked Sendable {

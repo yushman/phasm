@@ -185,6 +185,135 @@ struct AgentSessionThreadLoaderTests {
         ])
     }
 
+    @Test("Agy loader prefers transcript_full.jsonl over compact transcript.jsonl and falls back when full is absent")
+    func agyPrefersFullTranscript() throws {
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let logsDir = root
+            .appendingPathComponent("conv-full", isDirectory: true)
+            .appendingPathComponent(".system_generated", isDirectory: true)
+            .appendingPathComponent("logs", isDirectory: true)
+        try FileManager.default.createDirectory(at: logsDir, withIntermediateDirectories: true)
+
+        let compactURL = logsDir.appendingPathComponent("transcript.jsonl")
+        let fullURL = logsDir.appendingPathComponent("transcript_full.jsonl")
+
+        let compactContent = """
+        {"type":"USER_INPUT","source":"USER_EXPLICIT","content":"Show snippet"}
+        {"type":"PLANNER_RESPONSE","response":"```swift\\nline1\\nline2... (truncated)","truncated_fields":["response"]}
+        """
+        let fullCode = (1...20).map { "let line\($0) = \($0)" }.joined(separator: "\n")
+        let escapedFullCode = fullCode.replacingOccurrences(of: "\n", with: "\\n")
+        let fullContent = """
+        {"type":"USER_INPUT","source":"USER_EXPLICIT","content":"Show snippet"}
+        {"type":"PLANNER_RESPONSE","response":"```swift\\n\(escapedFullCode)\\n```"}
+        """
+        try compactContent.write(to: compactURL, atomically: true, encoding: .utf8)
+        try fullContent.write(to: fullURL, atomically: true, encoding: .utf8)
+
+        let preset = AgentPreset(name: "Agy", command: "agy", sessionsPath: root.path)
+        let loaded = AgentSessionThreadLoader.loadThread(
+            agentKind: .agy,
+            sessionID: "conv-full",
+            preset: preset
+        )
+        #expect(loaded.count == 2)
+        #expect(loaded[1].text == "```swift\n\(fullCode)\n```")
+
+        // Even when sourcePath points to compact transcript.jsonl, prefer sibling transcript_full.jsonl
+        let loadedFromCompactSourcePath = AgentSessionThreadLoader.loadThread(
+            agentKind: .agy,
+            sessionID: "conv-full",
+            sourcePath: compactURL,
+            preset: preset
+        )
+        #expect(loadedFromCompactSourcePath.count == 2)
+        #expect(loadedFromCompactSourcePath[1].text == "```swift\n\(fullCode)\n```")
+
+        // Removing transcript_full.jsonl falls back to transcript.jsonl
+        try FileManager.default.removeItem(at: fullURL)
+        let fallback = AgentSessionThreadLoader.loadThread(
+            agentKind: .agy,
+            sessionID: "conv-full",
+            preset: preset
+        )
+        #expect(fallback.count == 2)
+        #expect(fallback[1].text.contains("truncated"))
+    }
+
+    @Test("detects Agy subagent transcripts without misclassifying user sessions")
+    func agySubagentTranscriptDetection() throws {
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        func writeTranscript(sessionID: String, content: String) throws -> URL {
+            let logsDir = root
+                .appendingPathComponent(sessionID, isDirectory: true)
+                .appendingPathComponent(".system_generated", isDirectory: true)
+                .appendingPathComponent("logs", isDirectory: true)
+            try FileManager.default.createDirectory(at: logsDir, withIntermediateDirectories: true)
+            let url = logsDir.appendingPathComponent("transcript_full.jsonl")
+            try content.write(to: url, atomically: true, encoding: .utf8)
+            return url
+        }
+
+        let subagentURL = try writeTranscript(
+            sessionID: "sub-1",
+            content: """
+            {"type":"SYSTEM_MESSAGE","source":"SYSTEM","content":"[Message] sender=parent content=Run task"}
+            {"type":"PLANNER_RESPONSE","response":"","tool_calls":[{"name":"read_file","arguments":{"path":"Package.swift"}}]}
+            """
+        )
+        let userURL = try writeTranscript(
+            sessionID: "user-1",
+            content: """
+            {"type":"USER_INPUT","source":"USER_EXPLICIT","content":"Hello"}
+            {"type":"PLANNER_RESPONSE","response":"Hi!"}
+            """
+        )
+        let systemThenUserURL = try writeTranscript(
+            sessionID: "user-2",
+            content: """
+            {"type":"SYSTEM_MESSAGE","source":"SYSTEM","content":"System init"}
+            {"type":"USER_INPUT","source":"USER_EXPLICIT","content":"Actual user prompt"}
+            """
+        )
+
+        let preset = AgentPreset(name: "Agy", command: "agy", sessionsPath: root.path)
+        #expect(AgentSessionThreadLoader.isAgySubagentTranscript(at: subagentURL))
+        #expect(AgentSessionThreadLoader.isAgySubagentSession(sessionID: "sub-1", preset: preset))
+
+        #expect(!AgentSessionThreadLoader.isAgySubagentTranscript(at: userURL))
+        #expect(!AgentSessionThreadLoader.isAgySubagentSession(sessionID: "user-1", preset: preset))
+
+        #expect(!AgentSessionThreadLoader.isAgySubagentTranscript(at: systemThenUserURL))
+        #expect(!AgentSessionThreadLoader.isAgySubagentSession(sessionID: "user-2", preset: preset))
+
+        #expect(!AgentSessionThreadLoader.isAgySubagentSession(sessionID: "missing-id", preset: preset))
+    }
+
+    @Test("markdown splitter preserves full multi-line code blocks and nested backtick fences")
+    func markdownSplitterPreservesFullBlocks() {
+        let longCode = (1...25).map { "line \($0)" }.joined(separator: "\n")
+        let markdown = """
+        Intro text
+        ````markdown
+        # Example
+        ```swift
+        \(longCode)
+        ```
+        ````
+        Outro text
+        """
+        let segments = AgentThreadMarkdownSplitter.split(markdown)
+        #expect(segments == [
+            .text("Intro text"),
+            .codeBlock(language: "markdown", code: "# Example\n```swift\n\(longCode)\n```"),
+            .text("Outro text"),
+        ])
+    }
+
     @Test("parses OpenCode SQLite DB thread with JSON data schema")
     func openCodeSQLiteThreadParsing() throws {
         let root = try makeTempDir()

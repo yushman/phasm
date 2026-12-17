@@ -16,6 +16,7 @@ public enum PhasmConfigWriter: Sendable {
         public var pinImportantNotifications: Bool
         public var showPromptButton: Bool
         public var gitStagingMode: GitStagingMode
+        public var favoriteAgent: String?
 
         public init(
             theme: PhasmTheme = .system,
@@ -31,7 +32,8 @@ public enum PhasmConfigWriter: Sendable {
             checkForUpdatesAutomatically: Bool = true,
             pinImportantNotifications: Bool = true,
             showPromptButton: Bool = true,
-            gitStagingMode: GitStagingMode = .multiFile
+            gitStagingMode: GitStagingMode = .multiFile,
+            favoriteAgent: String? = nil
         ) {
             self.theme = theme
             self.editorFontName = editorFontName
@@ -47,6 +49,7 @@ public enum PhasmConfigWriter: Sendable {
             self.pinImportantNotifications = pinImportantNotifications
             self.showPromptButton = showPromptButton
             self.gitStagingMode = gitStagingMode
+            self.favoriteAgent = favoriteAgent
         }
 
         public init(config: PhasmConfig) {
@@ -64,6 +67,7 @@ public enum PhasmConfigWriter: Sendable {
             self.pinImportantNotifications = config.pinImportantNotifications
             self.showPromptButton = config.showPromptButton
             self.gitStagingMode = config.gitStagingMode
+            self.favoriteAgent = config.favoriteAgent
         }
     }
 
@@ -82,6 +86,21 @@ public enum PhasmConfigWriter: Sendable {
     ) throws {
         let existing = try readExistingConfig(at: url)
         let updated = updatingAgents(agents, in: existing)
+        try writeAtomically(updated, to: url)
+    }
+
+    public static func updateGlobalFavoriteAgent(
+        _ favoriteAgent: String?,
+        at url: URL = PhasmConfigLoader.defaultGlobalConfigURL
+    ) throws {
+        let existing = try readExistingConfig(at: url)
+        let formatted: String? = favoriteAgent
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .flatMap { $0.isEmpty ? nil : quoteTOMLString($0) }
+        let updated = updatingTopLevelEntries(
+            [(normalizedKey: "favoriteagent", canonicalKey: "favorite_agent", value: formatted)],
+            in: existing
+        )
         try writeAtomically(updated, to: url)
     }
 
@@ -137,6 +156,9 @@ public enum PhasmConfigWriter: Sendable {
             .flatMap { $0.isEmpty ? nil : quoteTOMLString($0) }
         let terminalFontSizeValue: String? = settings.terminalFontSize
             .flatMap { ($0.isFinite && $0 > 0) ? formatNumber(min(32, max(9, $0))) : nil }
+        let favoriteAgentValue: String? = settings.favoriteAgent
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .flatMap { $0.isEmpty ? nil : quoteTOMLString($0) }
 
         return [
             ("theme", "theme", quoteTOMLString(settings.theme.rawValue)),
@@ -153,6 +175,7 @@ public enum PhasmConfigWriter: Sendable {
             ("pinimportantnotifications", "pin_important_notifications", settings.pinImportantNotifications ? "true" : "false"),
             ("showpromptbutton", "show_prompt_button", settings.showPromptButton ? "true" : "false"),
             ("gitstagingmode", "git_staging_mode", quoteTOMLString(settings.gitStagingMode.rawValue)),
+            ("favoriteagent", "favorite_agent", favoriteAgentValue),
         ]
     }
 
