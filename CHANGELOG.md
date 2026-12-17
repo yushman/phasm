@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.4.39] - 2026-12-17
+
+### Added
+- **Favorite CLI Agent**: mark one CLI agent as favorite via the star toggle in **Settings → Agents → CLI Agents** (persisted as `favorite_agent` in `config.toml`), pinning it first with a `★` marker across all **Launch Agent** menus (Tool Rail `+`, tab bar `+`, Workspaces & Worktree context menus) and **Worktree Creation**.
+
+### Fixed
+- **Antigravity (`agy`) Compose Journal History**: prevent subagent hook events and subagent transcripts (`SYSTEM_MESSAGE` / `SYSTEM` without `USER_EXPLICIT`) from overwriting the active session's `externalSessionID` or replacing conversation history with subagent tool calls mid-step, and preserve loaded history on transient empty reloads.
+- **Antigravity (`agy`) Full Transcript Loading**: prefer `transcript_full.jsonl` over compact `transcript.jsonl` (falling back to `transcript.jsonl` when absent) so long code blocks and markdown responses are not truncated when viewed or copied in the Agent Companion Panel.
+
 ## [0.4.38] - 2026-12-15
 
 ### Changed
