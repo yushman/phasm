@@ -143,7 +143,7 @@ Downloads the latest release, verifies its SHA-256 checksum, and installs `Phasm
 
 ### Manual Download
 
-1. Download `Phasm-0.4.39-arm64.zip` from [GitHub Releases](../../releases).
+1. Download `Phasm-0.4.40-arm64.zip` from [GitHub Releases](../../releases).
 2. Unzip and drag `Phasm.app` into `/Applications`.
 3. Release builds are ad-hoc signed. If macOS Gatekeeper blocks the app on first launch, clear quarantine:
 
@@ -183,6 +183,15 @@ command = "codex"
 Built-in agent presets: `Claude Code` (`claude`), `Codex` (`codex`), `Antigravity` (`agy`), and `OpenCode` (`opencode`).
 
 For recipes, full configuration reference, shortcuts, themes, plugins, and troubleshooting, see the **[Phasm Cookbook](docs/cookbook/README.md)** — also built directly into the app via **Help → Phasm Cookbook** or **Command Palette** (`⌘⇧P`, prefix `?` to search docs).
+
+## Architecture (Core vs Platform)
+
+Phasm separates shared domain logic from native OS shells:
+
+- **`PhasmCore`** (`Sources/PhasmCore/`) — owns all domain state, coordinators, services, parsers, and platform-agnostic presentation models (`Config`, `Control`, `Editor`, `Git`, `Notifications`, `Platform`, `Search`, `Terminal`, `Updater`, `Workspace`). It must stay free of UI frameworks (`AppKit`, `QuartzCore`, `WebKit`, `STTextView`, `UserNotifications`, `GhosttyTerminal`).
+- **Platform shells** (`Sources/PhasmApp/` on macOS, future Linux/Windows shells) — thin native adapters for windows, menus, views, widget hosting (`STTextView`, `WKWebView`, `GhosttyTerminal`), and OS APIs wired through `PhasmCore/Platform` protocols and coordinator callbacks.
+
+**Rule:** place all new business logic, state machines, coordinators, and validation in `PhasmCore` (covered by `PhasmCoreTests`); keep platform targets strictly for UI rendering and OS integration.
 
 ## License
 

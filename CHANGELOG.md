@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.4.40] - 2026-12-18
+
+### Changed
+- **Core vs Platform Architecture (`PhasmCore` / `PhasmApp`)**: extracted non-UI business logic, state machines, and coordinators (~5,650 LOC net) out of `PhasmApp` into `PhasmCore` across Git (`GitWorkspaceCoordinator`, `GitHistoryCoordinator`, `PushPreviewCoordinator`, `GitDiffCoordinator`, `GitWorktreeCoordinator`, `TurnDiffCoordinator`, `GitChangesRows`, `DiffInlineReviewTargeting`), Agent & Terminal routing (`ControlRequestRouter`, `AgentHookManager`, `TerminalControlEnvironment`, `AgentSessionLauncher`, `TerminalSessionEventReducer`, `AgentPromptPanelCoordinator`, `AgentPromptComposerState`, `AgentTimelineModels`), Workspace & File Tree (`WorkspaceLifecycleCoordinator`, `DocumentSaveCoordinator`, `FocusAndReferenceCoordinator`, `WorkspaceChangeCoalescer`, `FileTreeOperations`, `MainAreaState`, `SidebarLayoutMath`, `CommandPaletteCatalog`, `KeymapsCatalog`), Editor & Markdown (`EditorDocumentSession`, `MarkdownPreviewPipeline`), Search (`SearchEverywhereEngine`, `FilePreviewReader`), Updater (`UpdateDownloadCoordinator`, `AppUpdateInstaller`), Plugin RPC Bridge (`PluginWebViewBridge`), Settings (`SettingsDraftCoordinator`), Notifications (`NotificationOverlayState`), and `Platform/` service protocols, with 55 new unit tests in `PhasmCoreTests`.
+
+### Fixed
+- **CRLF Line Preview Splitting**: normalized `\r\n` before line splitting in `FilePreviewReader` so CRLF files split accurately in Find in Files previews.
+
 ## [0.4.39] - 2026-12-17
 
 ### Added

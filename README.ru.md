@@ -143,7 +143,7 @@ curl -fsSL https://yushman.github.io/phasm/install.sh | bash
 
 ### Ручная установка
 
-1. Скачайте `Phasm-0.4.39-arm64.zip` со страницы [GitHub Releases](../../releases).
+1. Скачайте `Phasm-0.4.40-arm64.zip` со страницы [GitHub Releases](../../releases).
 2. Распакуйте архив и перетащите `Phasm.app` в `/Applications`.
 3. Релизные сборки подписаны ad-hoc подписью. Если macOS Gatekeeper заблокирует первый запуск, снимите атрибут карантина:
 
@@ -183,6 +183,15 @@ command = "codex"
 Встроенные пресеты агентов по умолчанию: `Claude Code` (`claude`), `Codex` (`codex`), `Antigravity` (`agy`) и `OpenCode` (`opencode`).
 
 Подробные рецепты, полный справочник конфигурации, горячие клавиши, темы, плагины и решение проблем — в **[Phasm Cookbook](docs/cookbook/README.md)** (EN). Cookbook также встроен в приложение: **Help → Phasm Cookbook** или через **Command Palette** (`⌘⇧P`, префикс `?` для поиска по документации).
+
+## Архитектура (Core vs Platform)
+
+Phasm разделяет общее ядро и нативные платформенные оболочки:
+
+- **`PhasmCore`** (`Sources/PhasmCore/`) — содержит весь доменный стейт, координаторы, сервисы, парсеры и платформо-независимые модели (`Config`, `Control`, `Editor`, `Git`, `Notifications`, `Platform`, `Search`, `Terminal`, `Updater`, `Workspace`). В `PhasmCore` запрещены импорты UI-фреймворков (`AppKit`, `QuartzCore`, `WebKit`, `STTextView`, `UserNotifications`, `GhosttyTerminal`).
+- **Платформенные оболочки** (`Sources/PhasmApp/` на macOS, будущие оболочки Linux/Windows) — тонкие нативные адаптеры для окон, меню, вьюх, хостинга виджетов (`STTextView`, `WKWebView`, `GhosttyTerminal`) и системных API через протоколы `PhasmCore/Platform` и колбэки координаторов.
+
+**Правило:** всю новую бизнес-логику, стейт-машины, координаторы и валидацию добавлять в `PhasmCore` (с тестами в `PhasmCoreTests`); платформенные таргеты использовать строго для рендеринга UI и интеграции с ОС.
 
 ## Лицензия
 
