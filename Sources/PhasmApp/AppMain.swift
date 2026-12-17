@@ -171,18 +171,7 @@ final class PhasmAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidat
     }
 
     private func parseCLIURLs() -> [URL] {
-        let fileManager = FileManager.default
-        let currentDirectoryURL = URL(fileURLWithPath: fileManager.currentDirectoryPath, isDirectory: true)
-        return CommandLine.arguments.dropFirst().compactMap { argument in
-            guard !argument.isEmpty, !argument.hasPrefix("-") else { return nil }
-            let expanded = (argument as NSString).expandingTildeInPath
-            let candidateURL = expanded.hasPrefix("/")
-                ? URL(fileURLWithPath: expanded)
-                : URL(fileURLWithPath: expanded, relativeTo: currentDirectoryURL)
-            let standardized = candidateURL.standardizedFileURL
-            guard fileManager.fileExists(atPath: standardized.path) else { return nil }
-            return standardized
-        }
+        WorkspaceLifecycleCoordinator.parseCLIURLs()
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
@@ -2096,8 +2085,6 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, ControlR
     private var sectionHeightRatios: [SidebarSection: Double]
     private var globalConfig: PhasmConfig
     private let gitService: GitService
-    private var pendingSaveWorkItem: DispatchWorkItem?
-    private var cachedProjects: [PhasmProject]?
     private var quickOpenIndexTask: Task<Void, Never>?
     private var searchEverywhereIndexTask: Task<Void, Never>?
     private var shiftEventMonitor: Any?
@@ -2241,10 +2228,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, ControlR
     private var gitBlameGeneration: UInt64 = 0
     private var activeBlamePopover: GitBlamePopoverController?
     private let gitHistoryPageSize = 100
-    private var configLoadGenerations: [UUID: UInt64] = [:]
     private var configs: [UUID: PhasmConfig] = [:]
-    private var formattingTabIDs: Set<UUID> = []
-    private var pendingSaveTabIDs: Set<UUID> = []
+    private let workspaceLifecycleCoordinator: WorkspaceLifecycleCoordinator
+    private let documentSaveCoordinator = DocumentSaveCoordinator()
+    private let focusAndReferenceCoordinator = FocusAndReferenceCoordinator()
     private let agentSessionLauncher = AgentSessionLauncher()
 
     private var rootController: RootContainerViewController?
@@ -2260,7 +2247,6 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, ControlR
     private let notificationOverlay = NotificationCenterOverlayView()
     private let commandPaletteController = CommandPalettePanelController()
     private var focusHistory = FocusHistory()
-    private var isReplayingFocusHistory = false
 
     private lazy var leftItem: NSSplitViewItem = {
         let item = NSSplitViewItem(viewController: leftController)
@@ -2320,7 +2306,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, ControlR
 
         let restored = initialProject.restoreAppState(restoreTerminals: globalConfig.restoreTerminals)
         self.currentProject = initialProject
-        self.cachedProjects = [initialProject]
+        self.workspaceLifecycleCoordinator = WorkspaceLifecycleCoordinator(
+            projectStore: projectStore,
+            initialCachedProjects: [initialProject]
+        )
         self.appState = restored.appState
         self.sectionHeightRatios = restored.sectionHeightRatios
 
@@ -2353,12 +2342,108 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, ControlR
         applyTheme(activeConfig.theme)
         let targetWidth = max(PhasmDesign.defaultSidebarWidth, CGFloat(appState.sidebarWidth))
         leftItem.maximumThickness = max(540, targetWidth)
+        wireWorkspaceLifecycleCallbacks()
         startWatchersAndRefreshWorkspaces()
         prepareRestoredTerminals()
         hasFinishedInit = true
         syncUI()
         reloadWorkspaceConfigsAsync(for: appState.workspaces.map { ($0.id, $0.rootURL) })
-        refreshProjectsCacheAsync()
+        workspaceLifecycleCoordinator.refreshProjectsCacheAsync()
+    }
+
+    private func wireWorkspaceLifecycleCallbacks() {
+        workspaceLifecycleCoordinator.callbacks.applyTheme = { [weak self] theme in
+            self?.applyTheme(theme)
+        }
+        workspaceLifecycleCoordinator.callbacks.startWatcherIfNeeded = { [weak self] id, rootURL in
+            self?.startWatcherIfNeeded(for: id, rootURL: rootURL)
+        }
+        workspaceLifecycleCoordinator.callbacks.stopWatcher = { [weak self] id in
+            if let watcher = self?.fileWatchers.removeValue(forKey: id) {
+                watcher.stop()
+            }
+        }
+        workspaceLifecycleCoordinator.callbacks.stopAllWatchers = { [weak self] in
+            guard let self else { return }
+            for watcher in self.fileWatchers.values {
+                watcher.stop()
+            }
+            self.fileWatchers.removeAll()
+        }
+        workspaceLifecycleCoordinator.callbacks.refreshGitState = { [weak self] id, includeWorktrees in
+            self?.refreshGitState(for: id, includeWorktrees: includeWorktrees)
+        }
+        workspaceLifecycleCoordinator.callbacks.refreshOpenDiffTabs = { [weak self] workspace in
+            self?.refreshOpenDiffTabs(in: workspace)
+        }
+        workspaceLifecycleCoordinator.callbacks.refreshProjectTrees = { [weak self] workspace in
+            self?.mainAreaController.refreshProjectTrees(in: workspace)
+        }
+        workspaceLifecycleCoordinator.callbacks.reloadBuffer = { [weak self] tabID, content in
+            self?.mainAreaController.reloadBuffer(for: tabID, content: content)
+        }
+        workspaceLifecycleCoordinator.callbacks.onAgentControlConfigChanged = { [weak self] in
+            self?.onAgentControlConfigChanged?()
+        }
+        workspaceLifecycleCoordinator.callbacks.onProjectIdentityChanged = { [weak self] in
+            self?.onProjectIdentityChanged?()
+        }
+        workspaceLifecycleCoordinator.callbacks.syncUI = { [weak self] in
+            self?.syncUI()
+        }
+        workspaceLifecycleCoordinator.callbacks.cancelWorkspaceCoordinators = { [weak self] workspaceID in
+            guard let self else { return }
+            self.workspaceChangeCoalescer.cancel(for: workspaceID)
+            self.gitWorkspaceCoordinator.cancelAndClear(workspaceID: workspaceID)
+            self.gitHistoryCoordinator.clear(workspaceID: workspaceID)
+            self.turnDiffCoordinator.cancelAndReset(workspaceID: workspaceID)
+        }
+        workspaceLifecycleCoordinator.callbacks.clearAllCoordinatorsForProjectSwitch = { [weak self] in
+            guard let self else { return }
+            self.workspaceChangeCoalescer.cancelAll()
+            self.gitWorkspaceCoordinator.clearAll()
+            self.gitHistoryCoordinator.clearAll()
+            self.pushPreviewCoordinator.clearAll()
+            self.gitDiffCoordinator.clearAll()
+            self.turnDiffCoordinator.cancelAndResetAll()
+            self.documentSaveCoordinator.clearPendingSaves()
+        }
+        workspaceLifecycleCoordinator.callbacks.cleanupTabs = { [weak self] tabIDs in
+            guard let self else { return }
+            for tabID in tabIDs {
+                self.gitDiffCoordinator.removeCache(for: tabID, clearGeneration: true)
+                self.pushPreviewCoordinator.cleanup(tabID: tabID)
+                self.gitWorkspaceCoordinator.removeGutterGeneration(for: tabID)
+                self.documentSaveCoordinator.removePendingSave(tabID: tabID)
+            }
+        }
+        workspaceLifecycleCoordinator.callbacks.tearDownUIForProjectSwitch = { [weak self] in
+            guard let self else { return }
+            self.mainAreaController.tearDownAll()
+            self.notificationOverlay.collapse(animated: false)
+            self.notificationBus.clearAll()
+            self.focusHistory.reset()
+            self.agentSessionLauncher.cleanupTemporaryHookSettings()
+        }
+        workspaceLifecycleCoordinator.callbacks.prepareRestoredTerminals = { [weak self] in
+            self?.prepareRestoredTerminals()
+        }
+        workspaceLifecycleCoordinator.callbacks.applySectionHeightRatios = { [weak self] ratios in
+            self?.leftController.applySectionHeightRatios(ratios)
+        }
+        workspaceLifecycleCoordinator.callbacks.applyConfiguredSidebarWidth = { [weak self] in
+            self?.applyConfiguredSidebarWidth()
+        }
+        workspaceLifecycleCoordinator.callbacks.startWatchersAndRefreshWorkspaces = { [weak self] in
+            self?.startWatchersAndRefreshWorkspaces()
+        }
+        workspaceLifecycleCoordinator.callbacks.onPostProjectLoad = { [weak self] activeWorkspaceID in
+            guard let self, self.isGitHistoryVisible, let wsID = activeWorkspaceID else { return }
+            let state = self.gitHistoryStates[wsID] ?? GitHistoryViewState()
+            if state.commits.isEmpty && !state.isLoading {
+                self.loadGitHistory(for: wsID, append: false)
+            }
+        }
     }
 
     @available(*, unavailable)
@@ -2566,8 +2651,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, ControlR
     }
 
     func shutdownServices() {
-        pendingSaveWorkItem?.cancel()
-        pendingSaveWorkItem = nil
+        workspaceLifecycleCoordinator.cancelPendingProjectSave()
         quickOpenIndexTask?.cancel()
         quickOpenIndexTask = nil
         searchEverywhereIndexTask?.cancel()
@@ -2798,122 +2882,84 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, ControlR
     }
 
     private func recordCurrentFocusIfNeeded() {
-        guard hasFinishedInit,
-              !isReplayingFocusHistory,
-              let workspace = appState.activeWorkspace,
-              let activeTab = workspace.activeTab else {
-            return
-        }
-        let leafID: UUID?
-        if case .terminal(let session) = activeTab.kind {
-            leafID = mainAreaController.activeLeafID(forTerminalTab: activeTab.id)
-                ?? session.splitRoot.leafSessionIDs.first
-        } else {
-            leafID = nil
-        }
-        focusHistory.record(
-            FocusHistoryEntry(
-                workspaceID: workspace.id,
-                tabID: activeTab.id,
-                terminalLeafID: leafID
-            )
+        focusAndReferenceCoordinator.recordCurrentFocusIfNeeded(
+            hasFinishedInit: hasFinishedInit,
+            appState: appState,
+            focusHistory: &focusHistory,
+            activeLeafIDProvider: { [weak self] tabID in
+                self?.mainAreaController.activeLeafID(forTerminalTab: tabID)
+            }
         )
     }
 
     private func applyFocusHistoryEntry(_ entry: FocusHistoryEntry) {
-        guard let wsIndex = appState.workspaces.firstIndex(where: { $0.id == entry.workspaceID }) else {
-            return
-        }
-        isReplayingFocusHistory = true
-        defer { isReplayingFocusHistory = false }
-
-        appState.selectWorkspace(id: entry.workspaceID)
-        var targetTab: MainTabItem?
-        for group in appState.workspaces[wsIndex].mainPaneRoot.allTabGroups {
-            if let tab = group.tabs.first(where: { $0.id == entry.tabID }) {
-                appState.workspaces[wsIndex].mainPaneRoot.selectTab(id: entry.tabID, in: group.id)
-                appState.workspaces[wsIndex].activeGroupID = group.id
-                targetTab = tab
-                break
+        let outcome = focusAndReferenceCoordinator.applyFocusHistoryEntry(
+            entry,
+            appState: &appState,
+            focusHistory: &focusHistory,
+            clearTerminalBell: { [weak self] tabID in
+                self?.clearTerminalBell(tabID: tabID, syncAfter: false)
+            },
+            applyActiveTheme: { [weak self] in
+                guard let self else { return }
+                self.applyTheme(self.activeConfig.theme)
+            },
+            syncUI: { [weak self] in
+                self?.syncUI()
+            },
+            activeLeafIDProvider: { [weak self] tabID in
+                self?.mainAreaController.activeLeafID(forTerminalTab: tabID)
             }
-        }
-        guard let targetTab else { return }
+        )
 
-        if case .terminal = targetTab.kind {
-            appState.workspaces[wsIndex].recordFocusedTerminal(tabID: targetTab.id)
-            _ = appState.clearDoneAgentStatus(tabID: targetTab.id)
-            clearTerminalBell(tabID: targetTab.id, syncAfter: false)
-        }
-
-        applyTheme(activeConfig.theme)
-        syncUI()
-
-        switch targetTab.kind {
-        case .terminal(let session):
-            let resolvedLeafID = entry.terminalLeafID
-                ?? mainAreaController.activeLeafID(forTerminalTab: targetTab.id)
-                ?? session.splitRoot.leafSessionIDs.first
-            if entry.terminalLeafID == nil, let resolvedLeafID {
-                focusHistory.replaceCurrent(
-                    FocusHistoryEntry(
-                        workspaceID: entry.workspaceID,
-                        tabID: targetTab.id,
-                        terminalLeafID: resolvedLeafID
-                    )
-                )
-            }
-            if let resolvedLeafID {
-                mainAreaController.requestTerminalFocus(tabID: targetTab.id, leafID: resolvedLeafID)
+        switch outcome {
+        case .focusedTerminal(let tabID, let leafID):
+            if let leafID {
+                mainAreaController.requestTerminalFocus(tabID: tabID, leafID: leafID)
             } else if let workspace = appState.activeWorkspace {
                 mainAreaController.focusActiveTerminal(in: workspace)
             }
-        case .file:
-            mainAreaController.focusEditor(for: targetTab.id)
-        default:
+        case .focusedEditor(let tabID):
+            mainAreaController.focusEditor(for: tabID)
+        case .focusedOther:
             if mainAreaController.isTerminalFirstResponder {
                 window?.makeFirstResponder(window)
             }
+        case .skipped:
+            break
         }
     }
 
     private func dirtyFileTabs(in workspaceID: UUID? = nil) -> [(workspaceID: UUID, tabID: UUID, fileURL: URL)] {
-        var result: [(workspaceID: UUID, tabID: UUID, fileURL: URL)] = []
-        var seenTabIDs = Set<UUID>()
-        for workspace in appState.workspaces where workspaceID == nil || workspace.id == workspaceID {
-            for group in workspace.mainPaneRoot.allTabGroups {
-                for tab in group.tabs {
-                    if case .file = tab.kind, tab.isDirty, let fileURL = tab.fileURL, seenTabIDs.insert(tab.id).inserted {
-                        result.append((workspace.id, tab.id, fileURL))
-                    }
-                }
-            }
-        }
-        return result
+        DocumentSaveCoordinator.dirtyFileTabs(in: appState, workspaceID: workspaceID)
+            .map { ($0.workspaceID, $0.tabID, $0.fileURL) }
     }
 
     private func saveDirtyTabs(_ dirtyTabs: [(workspaceID: UUID, tabID: UUID, fileURL: URL)]) -> Bool {
-        for item in dirtyTabs {
-            guard let wsIndex = appState.workspaces.firstIndex(where: { $0.id == item.workspaceID }),
-                  let content = mainAreaController.currentText(for: item.tabID)
-            else { continue }
-
-            do {
-                try writeTabContent(content, to: item.fileURL, tabID: item.tabID, workspaceIndex: wsIndex)
-            } catch {
-                syncUI()
-                showErrorAlert(error)
-                return false
+        let items = dirtyTabs.map { DirtyFileTab(workspaceID: $0.workspaceID, tabID: $0.tabID, fileURL: $0.fileURL) }
+        return documentSaveCoordinator.saveDirtyTabs(
+            items,
+            appState: &appState,
+            textProvider: { [weak self] tabID in
+                self?.mainAreaController.currentText(for: tabID)
+            },
+            onSyncUI: { [weak self] in
+                self?.syncUI()
+            },
+            onError: { [weak self] error in
+                self?.showErrorAlert(error)
             }
-        }
-        syncUI()
-        return true
+        )
     }
 
     private func writeTabContent(_ content: String, to fileURL: URL, tabID: UUID, workspaceIndex: Int) throws {
-        appState.workspaces[workspaceIndex].agentTracker.recordEditorSave(for: fileURL)
-        appState.workspaces[workspaceIndex].agentTracker.clearAgentTouch(for: fileURL)
-        try content.write(to: fileURL, atomically: true, encoding: .utf8)
-        appState.workspaces[workspaceIndex].markTabDirty(id: tabID, isDirty: false)
+        try documentSaveCoordinator.writeTabContent(
+            content,
+            to: fileURL,
+            tabID: tabID,
+            workspaceIndex: workspaceIndex,
+            appState: &appState
+        )
     }
 
     private func writeTabContentAsync(
@@ -2925,33 +2971,27 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, ControlR
         onError: (@MainActor @Sendable (Error) -> Void)? = nil
     ) {
         let wsID = appState.workspaces[workspaceIndex].id
-        appState.workspaces[workspaceIndex].agentTracker.recordEditorSave(for: fileURL)
-        appState.workspaces[workspaceIndex].agentTracker.clearAgentTouch(for: fileURL)
-
-        Task { [weak self] in
-            let writeError: Error? = await Task.detached(priority: .userInitiated) {
-                do {
-                    try content.write(to: fileURL, atomically: true, encoding: .utf8)
-                    return nil
-                } catch {
-                    return error
-                }
-            }.value
-            guard let self else { return }
-            if let writeError {
-                self.pendingSaveTabIDs.remove(tabID)
-                onError?(writeError)
-            } else {
-                if let currentWSIndex = self.appState.workspaces.firstIndex(where: { $0.id == wsID }) {
-                    let currentText = self.mainAreaController.currentText(for: tabID)
-                    if currentText == nil || currentText == content {
-                        self.appState.workspaces[currentWSIndex].markTabDirty(id: tabID, isDirty: false)
-                    }
-                }
-                self.pendingSaveTabIDs.remove(tabID)
-                onSuccess?()
-            }
-        }
+        documentSaveCoordinator.writeTabContentAsync(
+            content,
+            to: fileURL,
+            tabID: tabID,
+            workspaceID: wsID,
+            recordEditorSave: {
+                appState.workspaces[workspaceIndex].agentTracker.recordEditorSave(for: fileURL)
+                appState.workspaces[workspaceIndex].agentTracker.clearAgentTouch(for: fileURL)
+            },
+            currentTextProvider: { [weak self] id in
+                self?.mainAreaController.currentText(for: id)
+            },
+            markCleanIfUnchanged: { [weak self] workspaceID, id in
+                guard let self,
+                      let currentWSIndex = self.appState.workspaces.firstIndex(where: { $0.id == workspaceID })
+                else { return }
+                self.appState.workspaces[currentWSIndex].markTabDirty(id: id, isDirty: false)
+            },
+            onSuccess: onSuccess,
+            onError: onError
+        )
     }
 
     private var activeConfig: PhasmConfig {
@@ -3695,79 +3735,69 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, ControlR
               let content = mainAreaController.currentText(for: tabID)
         else { return }
 
-        guard !formattingTabIDs.contains(tabID) else { return }
-
-        let wsID = workspace.id
-        let rootURL = workspace.rootURL
-        let config = configs[wsID] ?? globalConfig
-
-        guard let formatter = config.formatter(for: fileURL, forSave: false) else {
-            let ext = fileURL.pathExtension.isEmpty ? fileURL.lastPathComponent : ".\(fileURL.pathExtension)"
-            showAlert(
-                title: "No Formatter Configured",
-                message: "No formatter is configured for \(ext). Add a [[formatters]] entry in ~/.config/phasm/config.toml or .phasm.toml."
-            )
-            return
-        }
-
-        formattingTabIDs.insert(tabID)
-        Task { @MainActor [weak self] in
-            defer {
-                if let self {
-                    self.formattingTabIDs.remove(tabID)
-                    if self.pendingSaveTabIDs.remove(tabID) != nil,
-                       let currentWSIndex = self.appState.workspaces.firstIndex(where: { $0.mainPaneRoot.tab(withID: tabID) != nil }),
-                       let currentTab = self.appState.workspaces[currentWSIndex].mainPaneRoot.tab(withID: tabID),
-                       let currentFileURL = currentTab.fileURL,
-                       let latestText = self.mainAreaController.currentText(for: tabID) {
-                        self.finishSavingTab(
-                            content: latestText,
-                            to: currentFileURL,
-                            tabID: tabID,
-                            workspaceIndex: currentWSIndex
-                        )
-                    }
-                }
-            }
-            do {
-                let formatted = try await CLIFormatterService.format(
-                    text: content,
-                    fileURL: fileURL,
-                    workspaceRoot: rootURL,
-                    formatter: formatter
+        let config = configs[workspace.id] ?? globalConfig
+        documentSaveCoordinator.formatActiveDocument(
+            tabID: tabID,
+            fileURL: fileURL,
+            content: content,
+            workspaceRootURL: workspace.rootURL,
+            config: config,
+            currentTextProvider: { [weak self] id in
+                self?.mainAreaController.currentText(for: id)
+            },
+            replaceBufferText: { [weak self] id, formatted, markDirty in
+                self?.mainAreaController.replaceBufferTextPreservingCursor(
+                    for: id,
+                    text: formatted,
+                    markDirty: markDirty
                 )
-                guard let self else { return }
-                guard self.mainAreaController.currentText(for: tabID) == content else { return }
-                if formatted != content {
-                    self.mainAreaController.replaceBufferTextPreservingCursor(
-                        for: tabID,
-                        text: formatted,
-                        markDirty: true
-                    )
-                }
-            } catch {
+            },
+            finishPendingSave: { [weak self] id in
+                guard let self,
+                      let currentWSIndex = self.appState.workspaces.firstIndex(where: { $0.mainPaneRoot.tab(withID: id) != nil }),
+                      let currentTab = self.appState.workspaces[currentWSIndex].mainPaneRoot.tab(withID: id),
+                      let currentFileURL = currentTab.fileURL,
+                      let latestText = self.mainAreaController.currentText(for: id)
+                else { return }
+                self.finishSavingTab(
+                    content: latestText,
+                    to: currentFileURL,
+                    tabID: id,
+                    workspaceIndex: currentWSIndex
+                )
+            },
+            onNoFormatter: { ext in
+                self.showAlert(
+                    title: "No Formatter Configured",
+                    message: "No formatter is configured for \(ext). Add a [[formatters]] entry in ~/.config/phasm/config.toml or .phasm.toml."
+                )
+            },
+            onFormatterError: { [weak self] formatterName, error in
                 self?.showAlert(
-                    title: "Formatter Failed (\(formatter.name))",
+                    title: "Formatter Failed (\(formatterName))",
                     message: error.localizedDescription,
                     style: .warning
                 )
             }
-        }
+        )
     }
 
     func sendSelectionToAgent() {
-        guard let workspace = appState.activeWorkspace,
-              let reference = mainAreaController.activeEditorSelectionReference(in: workspace) else {
-            return
-        }
-        guard let targetTabID = workspace.preferredTerminalTabID() else {
+        let workspace = appState.activeWorkspace
+        let reference = workspace.flatMap { mainAreaController.activeEditorSelectionReference(in: $0) }
+        let result = focusAndReferenceCoordinator.sendSelectionToAgent(
+            in: workspace,
+            selectionReference: reference,
+            pasteText: { text, tabID, wsID in
+                self.pasteTextToTerminal(text, tabID: tabID, in: wsID)
+            }
+        )
+        if case .noOpenTerminal = result {
             showAlert(
                 title: "No Open Terminal",
                 message: "Open a terminal in this workspace before sending an editor selection to an agent."
             )
-            return
         }
-        _ = pasteTextToTerminal(reference, tabID: targetTabID, in: workspace.id)
     }
 
     func sendCommitToAgent(
@@ -3776,30 +3806,22 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, ControlR
         fileURL: URL? = nil,
         line: Int? = nil
     ) {
-        guard let workspace = appState.activeWorkspace else { return }
-        let reference: String
-        if let fileURL {
-            reference = InlineReviewFormatter.formatCommitFileReference(
-                fileURL: fileURL,
-                workspaceRoot: workspace.rootURL,
-                lineRange: line.map { $0...$0 },
-                shortHash: shortHash,
-                subject: subject
-            )
-        } else {
-            reference = InlineReviewFormatter.formatCommitReference(
-                shortHash: shortHash,
-                subject: subject
-            )
-        }
-        guard let targetTabID = workspace.preferredTerminalTabID() else {
+        let result = focusAndReferenceCoordinator.sendCommitToAgent(
+            in: appState.activeWorkspace,
+            shortHash: shortHash,
+            subject: subject,
+            fileURL: fileURL,
+            line: line,
+            pasteText: { text, tabID, wsID in
+                self.pasteTextToTerminal(text, tabID: tabID, in: wsID)
+            }
+        )
+        if case .noOpenTerminal = result {
             showAlert(
                 title: "No Open Terminal",
                 message: "Open a terminal in this workspace before sending commit context to an agent."
             )
-            return
         }
-        _ = pasteTextToTerminal(reference, tabID: targetTabID, in: workspace.id)
     }
 
     func loadGitHistory(for workspaceID: UUID, append: Bool) {
@@ -3941,22 +3963,23 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, ControlR
     }
 
     private func sendReviewCommentsToTerminal(targetTabID: UUID?) {
-        guard let workspace = appState.activeWorkspace,
-              let prompt = InlineReviewFormatter.formatReviewPrompt(comments: workspace.reviewComments) else {
-            return
-        }
-        guard let resolvedTabID = targetTabID ?? workspace.preferredTerminalTabID() else {
+        let result = focusAndReferenceCoordinator.sendReviewCommentsToTerminal(
+            in: &appState,
+            targetTabID: targetTabID,
+            pasteText: { prompt, tabID, wsID in
+                self.pasteTextToTerminal(prompt, tabID: tabID, in: wsID)
+            }
+        )
+        switch result {
+        case .sent:
+            syncUI()
+        case .noOpenTerminal:
             showAlert(
                 title: "No Open Terminal",
                 message: "Open a terminal in this workspace before sending review comments to an agent."
             )
-            return
-        }
-        if pasteTextToTerminal(prompt, tabID: resolvedTabID, in: workspace.id) {
-            appState.updateWorkspace(id: workspace.id) { context in
-                context.clearReviewComments()
-            }
-            syncUI()
+        case .unavailable:
+            break
         }
     }
 
@@ -4073,35 +4096,17 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, ControlR
         openDefaultTreeIfEmpty: Bool,
         parentWorkspaceID: UUID? = nil
     ) -> WorkspaceContext {
-        let normalized = url.standardizedFileURL
-        let context = appState.addOrSelectWorkspace(
-            rootURL: normalized,
-            parentWorkspaceID: parentWorkspaceID
-        )
-        let immediateConfig = configs[context.id] ?? globalConfig
-        configs[context.id] = immediateConfig
-        appState.updateWorkspace(id: context.id) { ws in
-            ws.tabLimit = immediateConfig.tabLimit
-        }
-
-        if context.id == appState.activeWorkspaceID {
-            applyTheme(immediateConfig.theme)
-        }
-
-        if openDefaultTreeIfEmpty {
-            let hasAnyTabs = context.mainPaneRoot.allTabGroups.contains { !$0.tabs.isEmpty }
-            if !hasAnyTabs {
-                appState.updateWorkspace(id: context.id) { ws in
-                    _ = ws.openProjectTree()
-                }
+        workspaceLifecycleCoordinator.openOrSelectWorkspace(
+            url,
+            openDefaultTreeIfEmpty: openDefaultTreeIfEmpty,
+            parentWorkspaceID: parentWorkspaceID,
+            appState: &appState,
+            configs: &configs,
+            globalConfig: globalConfig,
+            reloadConfigs: { targets in
+                self.reloadWorkspaceConfigsAsync(for: targets)
             }
-        }
-
-        startWatcherIfNeeded(for: context.id, rootURL: context.rootURL)
-        refreshGitState(for: context.id)
-        reloadWorkspaceConfigsAsync(for: [(context.id, context.rootURL)])
-        onAgentControlConfigChanged?()
-        return appState.workspaces.first(where: { $0.id == context.id }) ?? context
+        )
     }
 
     private func closeWorkspace(id workspaceID: UUID) {
@@ -4110,29 +4115,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, ControlR
     }
 
     private func closeWorkspaceWithoutConfirmation(id workspaceID: UUID) {
-        workspaceChangeCoalescer.cancel(for: workspaceID)
-        gitWorkspaceCoordinator.cancelAndClear(workspaceID: workspaceID)
-        gitHistoryCoordinator.clear(workspaceID: workspaceID)
-        turnDiffCoordinator.cancelAndReset(workspaceID: workspaceID)
-        if let watcher = fileWatchers.removeValue(forKey: workspaceID) {
-            watcher.stop()
-        }
-        if let workspace = appState.workspaces.first(where: { $0.id == workspaceID }) {
-            for group in workspace.mainPaneRoot.allTabGroups {
-                for tab in group.tabs {
-                    gitDiffCoordinator.removeCache(for: tab.id, clearGeneration: true)
-                    pushPreviewCoordinator.cleanup(tabID: tab.id)
-                    gitWorkspaceCoordinator.removeGutterGeneration(for: tab.id)
-                    pendingSaveTabIDs.remove(tab.id)
-                }
-            }
-        }
-        configLoadGenerations.removeValue(forKey: workspaceID)
-        configs.removeValue(forKey: workspaceID)
-        appState.removeWorkspace(id: workspaceID)
-        applyTheme(activeConfig.theme)
-        onAgentControlConfigChanged?()
-        syncUI()
+        workspaceLifecycleCoordinator.closeWorkspaceWithoutConfirmation(
+            id: workspaceID,
+            appState: &appState,
+            configs: &configs,
+            globalConfig: globalConfig
+        )
     }
 
     private func openWorktreeWorkspaceID(for worktree: WorktreeRowSnapshot) -> UUID? {
@@ -4507,90 +4495,39 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, ControlR
         for targets: [(id: UUID, rootURL: URL)],
         overrideTheme: PhasmTheme? = nil
     ) {
-        guard !targets.isEmpty else { return }
-        var requests: [(id: UUID, rootURL: URL, generation: UInt64)] = []
-        requests.reserveCapacity(targets.count)
-        for target in targets {
-            let generation = (configLoadGenerations[target.id] ?? 0) &+ 1
-            configLoadGenerations[target.id] = generation
-            requests.append((target.id, target.rootURL, generation))
-        }
-
-        let pendingRequests = requests
-        Task { [weak self] in
-            let loadedConfigs = await Task.detached(priority: .userInitiated) {
-                var loaded: [(id: UUID, generation: UInt64, config: PhasmConfig)] = []
-                loaded.reserveCapacity(pendingRequests.count)
-                for req in pendingRequests {
-                    let wsConfig = PhasmConfigLoader.load(projectRoot: req.rootURL)
-                    loaded.append((req.id, req.generation, wsConfig))
+        workspaceLifecycleCoordinator.reloadWorkspaceConfigsAsync(
+            for: targets,
+            overrideTheme: overrideTheme,
+            applyLoaded: { [weak self] workspaceID, wsConfig in
+                guard let self,
+                      let wsIndex = self.appState.workspaces.firstIndex(where: { $0.id == workspaceID })
+                else {
+                    return (false, false)
                 }
-                return loaded
-            }.value
-            guard let self else { return }
-            var didUpdate = false
-            var activeThemeChanged = false
-            for item in loadedConfigs {
-                guard self.configLoadGenerations[item.id] == item.generation,
-                      let wsIndex = self.appState.workspaces.firstIndex(where: { $0.id == item.id })
-                else { continue }
-                var wsConfig = item.config
-                if let overrideTheme {
-                    wsConfig.theme = overrideTheme
-                }
-                let previousTheme = self.configs[item.id]?.theme
-                self.configs[item.id] = wsConfig
+                let previousTheme = self.configs[workspaceID]?.theme
+                self.configs[workspaceID] = wsConfig
                 self.appState.workspaces[wsIndex].tabLimit = wsConfig.tabLimit
                 self.mainAreaController.applyConfig(wsConfig, to: self.appState.workspaces[wsIndex])
-                didUpdate = true
-                if item.id == self.appState.activeWorkspaceID && previousTheme != wsConfig.theme {
-                    activeThemeChanged = true
-                }
+                let activeThemeChanged = workspaceID == self.appState.activeWorkspaceID && previousTheme != wsConfig.theme
+                return (activeThemeChanged, true)
+            },
+            activeThemeProvider: { [weak self] in
+                self?.activeConfig.theme ?? .system
             }
-            if activeThemeChanged {
-                self.applyTheme(self.activeConfig.theme)
-            }
-            if didUpdate {
-                self.onAgentControlConfigChanged?()
-                self.syncUI()
-            }
-        }
+        )
     }
 
     private func reloadWorkspaceAgentsAsync(for targets: [(id: UUID, rootURL: URL)]) {
-        guard !targets.isEmpty else { return }
-        var requests: [(id: UUID, rootURL: URL, generation: UInt64)] = []
-        requests.reserveCapacity(targets.count)
-        for target in targets {
-            let generation = (configLoadGenerations[target.id] ?? 0) &+ 1
-            configLoadGenerations[target.id] = generation
-            requests.append((target.id, target.rootURL, generation))
-        }
-
-        let pendingRequests = requests
-        Task { [weak self] in
-            let loadedAgents = await Task.detached(priority: .userInitiated) {
-                var loaded: [(id: UUID, generation: UInt64, agents: [AgentPreset])] = []
-                loaded.reserveCapacity(pendingRequests.count)
-                for req in pendingRequests {
-                    let wsConfig = PhasmConfigLoader.load(projectRoot: req.rootURL)
-                    loaded.append((req.id, req.generation, wsConfig.agents))
-                }
-                return loaded
-            }.value
-            guard let self else { return }
-            var didUpdate = false
-            for item in loadedAgents {
-                guard self.configLoadGenerations[item.id] == item.generation,
-                      self.appState.workspaces.contains(where: { $0.id == item.id })
-                else { continue }
-                self.configs[item.id]?.agents = item.agents
-                didUpdate = true
+        workspaceLifecycleCoordinator.reloadWorkspaceAgentsAsync(
+            for: targets,
+            applyAgents: { [weak self] workspaceID, agents in
+                guard let self,
+                      self.appState.workspaces.contains(where: { $0.id == workspaceID })
+                else { return false }
+                self.configs[workspaceID]?.agents = agents
+                return true
             }
-            if didUpdate {
-                self.syncUI()
-            }
-        }
+        )
     }
 
     func refreshWindowTheme(theme: PhasmTheme, palette: PhasmColorPalette?) {
@@ -4702,63 +4639,26 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, ControlR
     }
 
     private func scheduleProjectSave() {
-        guard hasFinishedInit else { return }
-        pendingSaveWorkItem?.cancel()
-        let item = DispatchWorkItem { [weak self] in
+        workspaceLifecycleCoordinator.scheduleProjectSave(hasFinishedInit: hasFinishedInit) { [weak self] in
             self?.saveCurrentProjectNow(force: false)
         }
-        pendingSaveWorkItem = item
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: item)
     }
 
     func invalidateProjectsCache() {
-        refreshProjectsCacheAsync()
-    }
-
-    private func refreshProjectsCacheAsync() {
-        let store = projectStore
-        Task { @MainActor [weak self] in
-            let loaded = await store.listProjectsAsync()
-            guard let self else { return }
-            self.cachedProjects = loaded
-            self.syncUI()
-        }
+        workspaceLifecycleCoordinator.invalidateProjectsCache()
     }
 
     private func listProjectsCached() -> [PhasmProject] {
-        if let cachedProjects {
-            return cachedProjects
-        }
-        let loaded = projectStore.listProjects()
-        cachedProjects = loaded
-        return loaded
+        workspaceLifecycleCoordinator.listProjectsCached()
     }
 
     private func saveCurrentProjectNow(force: Bool) {
-        pendingSaveWorkItem?.cancel()
-        pendingSaveWorkItem = nil
-
-        let snapshot = PhasmProject.snapshot(
-            id: currentProject.id,
-            name: currentProject.name,
+        workspaceLifecycleCoordinator.saveCurrentProjectNow(
+            force: force,
+            currentProject: &currentProject,
             appState: appState,
-            sectionHeightRatios: sectionHeightRatios,
-            updatedAt: Date()
+            sectionHeightRatios: sectionHeightRatios
         )
-
-        if !force && snapshot.hasSameLayout(as: currentProject) {
-            return
-        }
-
-        currentProject = snapshot
-        projectStore.saveProjectAsync(snapshot)
-        if var projects = cachedProjects,
-           let idx = projects.firstIndex(where: { $0.id == snapshot.id }) {
-            projects[idx] = snapshot
-            cachedProjects = projects
-        } else {
-            refreshProjectsCacheAsync()
-        }
     }
 
     private func switchToProject(id: UUID) {
@@ -4769,52 +4669,17 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, ControlR
     }
 
     private func applyLoadedProject(_ project: PhasmProject) {
-        workspaceChangeCoalescer.cancelAll()
-        gitWorkspaceCoordinator.clearAll()
-        gitHistoryCoordinator.clearAll()
-        pushPreviewCoordinator.clearAll()
-        gitDiffCoordinator.clearAll()
-        turnDiffCoordinator.cancelAndResetAll()
-        for watcher in fileWatchers.values {
-            watcher.stop()
-        }
-        fileWatchers.removeAll()
-        configLoadGenerations.removeAll()
-        configs.removeAll()
-        pendingSaveTabIDs.removeAll()
-
-        mainAreaController.tearDownAll()
-        notificationOverlay.collapse(animated: false)
-        notificationBus.clearAll()
-        focusHistory.reset()
-        agentSessionLauncher.cleanupTemporaryHookSettings()
-
-        let restored = project.restoreAppState(restoreTerminals: globalConfig.restoreTerminals)
-        currentProject = project
-        appState = restored.appState
-        sectionHeightRatios = restored.sectionHeightRatios
-        for index in appState.workspaces.indices {
-            let workspace = appState.workspaces[index]
-            configs[workspace.id] = globalConfig
-            appState.workspaces[index].tabLimit = globalConfig.tabLimit
-        }
-        prepareRestoredTerminals()
-
-        applyTheme(activeConfig.theme)
-        leftController.applySectionHeightRatios(sectionHeightRatios)
-        applyConfiguredSidebarWidth()
-        startWatchersAndRefreshWorkspaces()
-        reloadWorkspaceConfigsAsync(for: appState.workspaces.map { ($0.id, $0.rootURL) })
-        onAgentControlConfigChanged?()
-        onProjectIdentityChanged?()
-        syncUI()
-        if isGitHistoryVisible,
-           let wsID = appState.activeWorkspaceID {
-            let state = gitHistoryStates[wsID] ?? GitHistoryViewState()
-            if state.commits.isEmpty && !state.isLoading {
-                loadGitHistory(for: wsID, append: false)
+        workspaceLifecycleCoordinator.applyLoadedProject(
+            project,
+            globalConfig: globalConfig,
+            currentProject: &currentProject,
+            appState: &appState,
+            configs: &configs,
+            sectionHeightRatios: &sectionHeightRatios,
+            reloadConfigs: { targets in
+                self.reloadWorkspaceConfigsAsync(for: targets)
             }
-        }
+        )
     }
 
     private func newProjectPrompt() {
@@ -4851,10 +4716,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, ControlR
             sectionHeightRatios: sectionHeightRatios
         )
         projectStore.saveProjectAsync(newProject)
-        if var projects = cachedProjects {
-            projects.insert(newProject, at: 0)
-            cachedProjects = projects
-        }
+        workspaceLifecycleCoordinator.insertCachedProject(newProject)
         invalidateProjectsCache()
         onProjectsListChanged?()
         applyLoadedProject(newProject)
@@ -4890,7 +4752,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, ControlR
 
         let deletedID = currentProject.id
         try? projectStore.deleteProject(id: deletedID)
-        cachedProjects?.removeAll { $0.id == deletedID }
+        workspaceLifecycleCoordinator.removeCachedProject(id: deletedID)
         invalidateProjectsCache()
         onProjectsListChanged?()
 
@@ -4936,54 +4798,15 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, ControlR
     }
 
     private func handleWatchedChanges(_ urls: [URL], in workspaceID: UUID, includeWorktrees: Bool) {
-        var reloadTargets: [(tabID: UUID, url: URL)] = []
-        appState.updateWorkspace(id: workspaceID) { context in
-            for url in urls {
-                let action = context.applyExternalFileChange(at: url)
-                if case .autoReload(let tabID) = action {
-                    reloadTargets.append((tabID, url))
-                }
+        workspaceLifecycleCoordinator.handleWatchedChanges(
+            urls,
+            in: workspaceID,
+            includeWorktrees: includeWorktrees,
+            appState: &appState,
+            workspaceProvider: { [weak self] id in
+                self?.appState.workspaces.first(where: { $0.id == id })
             }
-        }
-        if !reloadTargets.isEmpty {
-            let targets = reloadTargets
-            Task { [weak self] in
-                let reloadPairs = await Task.detached(priority: .userInitiated) {
-                    var loaded: [(tabID: UUID, content: String?)] = []
-                    loaded.reserveCapacity(targets.count)
-                    for target in targets {
-                        if FileContentClassifier.classifyFile(at: target.url) == .text {
-                            if let content = try? String(contentsOf: target.url, encoding: .utf8) {
-                                loaded.append((target.tabID, content))
-                            }
-                        } else {
-                            loaded.append((target.tabID, nil))
-                        }
-                    }
-                    return loaded
-                }.value
-                guard let self,
-                      let workspace = self.appState.workspaces.first(where: { $0.id == workspaceID })
-                else { return }
-                for pair in reloadPairs {
-                    guard let tab = workspace.mainPaneRoot.tab(withID: pair.tabID),
-                          !tab.isDirty
-                    else { continue }
-                    self.mainAreaController.reloadBuffer(for: pair.tabID, content: pair.content)
-                }
-            }
-        }
-        if workspaceID == appState.activeWorkspaceID {
-            if let workspace = appState.workspaces.first(where: { $0.id == workspaceID }) {
-                mainAreaController.refreshProjectTrees(in: workspace)
-                refreshOpenDiffTabs(in: workspace)
-            }
-            syncUI()
-        } else if includeWorktrees,
-                  let workspace = appState.workspaces.first(where: { $0.id == workspaceID }) {
-            refreshOpenDiffTabs(in: workspace)
-        }
-        refreshGitState(for: workspaceID, includeWorktrees: includeWorktrees)
+        )
     }
 
     private func setupLayout() {
@@ -5580,7 +5403,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, ControlR
                 context.recordFocusedTerminal(tabID: tabID)
             }
             if self.hasFinishedInit,
-               !self.isReplayingFocusHistory,
+               !self.focusAndReferenceCoordinator.isReplayingFocusHistory,
                let workspaceID = self.appState.activeWorkspaceID {
                 self.focusHistory.record(
                     FocusHistoryEntry(
@@ -5842,7 +5665,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, ControlR
         gitDiffCoordinator.removeCache(for: tabID, clearGeneration: true)
         cleanupPushPreviewState(for: tabID)
         gitWorkspaceCoordinator.removeGutterGeneration(for: tabID)
-        pendingSaveTabIDs.remove(tabID)
+        documentSaveCoordinator.removePendingSave(tabID: tabID)
         appState.updateActiveWorkspace { context in
             _ = context.closeTab(id: tabID, inGroup: groupID)
         }
@@ -5895,21 +5718,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, ControlR
     private func closeTabs(inGroup groupID: UUID, tabs: [MainTabItem]) {
         guard !tabs.isEmpty, let workspace = appState.activeWorkspace else { return }
 
-        var dirtyNonScratchTabs: [(workspaceID: UUID, tabID: UUID, fileURL: URL, title: String)] = []
-        var terminalSessions: [TerminalSession] = []
-
-        for tab in tabs {
-            switch tab.kind {
-            case .terminal(let session):
-                terminalSessions.append(session)
-            case .file:
-                if let fileURL = tab.fileURL, !ScratchFileStore.isScratchFile(fileURL), tab.isDirty {
-                    dirtyNonScratchTabs.append((workspace.id, tab.id, fileURL, tab.title))
-                }
-            case .diff, .compareFiles, .commitDiff, .turnDiff, .pushPreview, .projectTree, .pluginView:
-                break
-            }
-        }
+        let plan = DocumentSaveCoordinator.planCloseTabs(tabs, in: workspace.id)
+        let dirtyNonScratchTabs = plan.dirtyNonScratchTabs
+        let terminalSessions = plan.terminalSessions
 
         if dirtyNonScratchTabs.count == 1, let single = dirtyNonScratchTabs.first {
             guard confirmCloseDirtyFileTab(
@@ -5973,7 +5784,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, ControlR
             gitDiffCoordinator.removeCache(for: tab.id, clearGeneration: true)
             cleanupPushPreviewState(for: tab.id)
             gitWorkspaceCoordinator.removeGutterGeneration(for: tab.id)
-            pendingSaveTabIDs.remove(tab.id)
+            documentSaveCoordinator.removePendingSave(tabID: tab.id)
         }
 
         let tabIDs = tabs.map(\.id)
@@ -6035,72 +5846,45 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, ControlR
         let rootURL = appState.workspaces[wsIndex].rootURL
         let config = configs[wsID] ?? globalConfig
 
-        if formattingTabIDs.contains(tabID) {
-            pendingSaveTabIDs.insert(tabID)
-            return
-        }
-
-        if let formatter = config.formatter(for: fileURL, forSave: true) {
-            formattingTabIDs.insert(tabID)
-            Task { @MainActor [weak self] in
-                defer {
-                    self?.formattingTabIDs.remove(tabID)
-                    self?.pendingSaveTabIDs.remove(tabID)
-                }
-                do {
-                    let formatted = try await CLIFormatterService.format(
-                        text: content,
-                        fileURL: fileURL,
-                        workspaceRoot: rootURL,
-                        formatter: formatter
-                    )
-                    guard let self,
-                          let currentWSIndex = self.appState.workspaces.firstIndex(where: { $0.mainPaneRoot.tab(withID: tabID) != nil })
-                    else { return }
-
-                    let currentBuffer = self.mainAreaController.currentText(for: tabID)
-                    let textToWrite: String
-                    if currentBuffer == content {
-                        if formatted != content {
-                            self.mainAreaController.replaceBufferTextPreservingCursor(
-                                for: tabID,
-                                text: formatted,
-                                markDirty: false
-                            )
-                        }
-                        textToWrite = formatted
-                    } else {
-                        textToWrite = currentBuffer ?? content
-                    }
-
-                    self.finishSavingTab(
-                        content: textToWrite,
-                        to: fileURL,
-                        tabID: tabID,
-                        workspaceIndex: currentWSIndex
-                    )
-                } catch {
-                    guard let self else { return }
-                    if let currentWSIndex = self.appState.workspaces.firstIndex(where: { $0.mainPaneRoot.tab(withID: tabID) != nil }) {
-                        let textToWrite = self.mainAreaController.currentText(for: tabID) ?? content
-                        self.finishSavingTab(
-                            content: textToWrite,
-                            to: fileURL,
-                            tabID: tabID,
-                            workspaceIndex: currentWSIndex
-                        )
-                    }
-                    self.showAlert(
-                        title: "Formatter Failed (\(formatter.name))",
-                        message: error.localizedDescription,
-                        style: .warning
-                    )
-                }
+        documentSaveCoordinator.saveTab(
+            id: tabID,
+            content: content,
+            fileURL: fileURL,
+            workspaceID: wsID,
+            workspaceRootURL: rootURL,
+            config: config,
+            currentTextProvider: { [weak self] id in
+                self?.mainAreaController.currentText(for: id)
+            },
+            tabStillExists: { [weak self] id in
+                self?.appState.workspaces.contains(where: { $0.mainPaneRoot.tab(withID: id) != nil }) ?? false
+            },
+            replaceBufferText: { [weak self] id, formatted, markDirty in
+                self?.mainAreaController.replaceBufferTextPreservingCursor(
+                    for: id,
+                    text: formatted,
+                    markDirty: markDirty
+                )
+            },
+            finishSave: { [weak self] textToWrite, url, id in
+                guard let self,
+                      let currentWSIndex = self.appState.workspaces.firstIndex(where: { $0.mainPaneRoot.tab(withID: id) != nil })
+                else { return }
+                self.finishSavingTab(
+                    content: textToWrite,
+                    to: url,
+                    tabID: id,
+                    workspaceIndex: currentWSIndex
+                )
+            },
+            onFormatterError: { [weak self] formatterName, error in
+                self?.showAlert(
+                    title: "Formatter Failed (\(formatterName))",
+                    message: error.localizedDescription,
+                    style: .warning
+                )
             }
-            return
-        }
-
-        finishSavingTab(content: content, to: fileURL, tabID: tabID, workspaceIndex: wsIndex)
+        )
     }
 
     private func finishSavingTab(content: String, to fileURL: URL, tabID: UUID, workspaceIndex: Int) {
@@ -6131,27 +5915,21 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, ControlR
         else { return }
 
         let wsID = appState.workspaces[wsIndex].id
-        Task { [weak self] in
-            let loaded: (shouldReload: Bool, content: String?) = await Task.detached(priority: .userInitiated) {
-                if FileContentClassifier.classifyFile(at: fileURL) == .text {
-                    guard let text = try? String(contentsOf: fileURL, encoding: .utf8) else {
-                        return (false, nil)
-                    }
-                    return (true, text)
-                } else {
-                    return (true, nil)
-                }
-            }.value
-            guard loaded.shouldReload,
-                  let self,
-                  let currentWSIndex = self.appState.workspaces.firstIndex(where: { $0.id == wsID }),
-                  self.appState.workspaces[currentWSIndex].mainPaneRoot.tab(withID: tabID) != nil
-            else { return }
-            self.appState.workspaces[currentWSIndex].markTabDirty(id: tabID, isDirty: false)
-            self.mainAreaController.reloadBuffer(for: tabID, content: loaded.content)
-            self.refreshGitGutter(for: tabID)
-            self.syncUI()
-        }
+        documentSaveCoordinator.reloadExternalChange(
+            tabID: tabID,
+            fileURL: fileURL,
+            workspaceID: wsID,
+            onReloaded: { [weak self] workspaceID, reloadedTabID, content in
+                guard let self,
+                      let currentWSIndex = self.appState.workspaces.firstIndex(where: { $0.id == workspaceID }),
+                      self.appState.workspaces[currentWSIndex].mainPaneRoot.tab(withID: reloadedTabID) != nil
+                else { return }
+                self.appState.workspaces[currentWSIndex].markTabDirty(id: reloadedTabID, isDirty: false)
+                self.mainAreaController.reloadBuffer(for: reloadedTabID, content: content)
+                self.refreshGitGutter(for: reloadedTabID)
+                self.syncUI()
+            }
+        )
     }
 
     private func applyHunk(diff: GitFileDiff, hunkIndex: Int, cached: Bool, reverse: Bool) {
@@ -6517,32 +6295,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, ControlR
     }
 
     private func reloadCleanOpenFiles(in workspace: WorkspaceContext) {
-        var targets: [(tabID: UUID, url: URL)] = []
-        for group in workspace.mainPaneRoot.allTabGroups {
-            for tab in group.tabs where !tab.isDirty {
-                if case .file = tab.kind, let fileURL = tab.fileURL {
-                    targets.append((tab.id, fileURL))
-                }
-            }
-        }
-        guard !targets.isEmpty else { return }
-        let wsID = workspace.id
-        let reloadTargets = targets
-        Task { [weak self] in
-            let reloadPairs = await Task.detached(priority: .userInitiated) {
-                var loaded: [(tabID: UUID, content: String?)] = []
-                loaded.reserveCapacity(reloadTargets.count)
-                for target in reloadTargets {
-                    if FileContentClassifier.classifyFile(at: target.url) == .text {
-                        if let text = try? String(contentsOf: target.url, encoding: .utf8) {
-                            loaded.append((target.tabID, text))
-                        }
-                    } else {
-                        loaded.append((target.tabID, nil))
-                    }
-                }
-                return loaded
-            }.value
+        documentSaveCoordinator.reloadCleanOpenFiles(in: workspace) { [weak self] wsID, reloadPairs in
             guard let self,
                   let currentWorkspace = self.appState.workspaces.first(where: { $0.id == wsID })
             else { return }
@@ -6606,36 +6359,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, ControlR
     }
 
     private func handleFileTreeRenamedItem(from oldURL: URL, to newURL: URL) {
-        guard let wsID = appState.activeWorkspaceID else { return }
-        appState.updateActiveWorkspace { context in
-            context.agentTracker.recordEditorSave(for: newURL)
-            _ = context.handleRenamedItem(from: oldURL, to: newURL)
-        }
-        syncUI()
-        if let workspace = appState.workspaces.first(where: { $0.id == wsID }) {
-            mainAreaController.refreshProjectTrees(in: workspace)
-            refreshOpenDiffTabs(in: workspace)
-        }
-        refreshGitState(for: wsID, includeWorktrees: false)
+        workspaceLifecycleCoordinator.handleFileTreeRenamedItem(from: oldURL, to: newURL, appState: &appState)
     }
 
     private func handleFileTreeDeletedItems(at urls: [URL]) {
-        guard let wsID = appState.activeWorkspaceID else { return }
-        var closedTabIDs: [UUID] = []
-        appState.updateActiveWorkspace { context in
-            closedTabIDs = context.handleDeletedItems(at: urls)
-        }
-        for tabID in closedTabIDs {
-            gitDiffCoordinator.removeCache(for: tabID, clearGeneration: true)
-            gitWorkspaceCoordinator.removeGutterGeneration(for: tabID)
-            pendingSaveTabIDs.remove(tabID)
-        }
-        syncUI()
-        if let workspace = appState.workspaces.first(where: { $0.id == wsID }) {
-            mainAreaController.refreshProjectTrees(in: workspace)
-            refreshOpenDiffTabs(in: workspace)
-        }
-        refreshGitState(for: wsID, includeWorktrees: false)
+        workspaceLifecycleCoordinator.handleFileTreeDeletedItems(at: urls, appState: &appState)
     }
 
     private func addTerminalSession(workingDirectory: URL? = nil) {
@@ -6988,8 +6716,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, ControlR
 
     private func handleNotificationActivation(_ notification: AppNotification) {
         notificationOverlay.collapse(animated: false)
-        notificationBus.dismiss(id: notification.id)
-        switch notification.action {
+        switch focusAndReferenceCoordinator.handleNotificationActivation(notification, notificationBus: notificationBus) {
         case .focusTerminal(let workspaceID, let tabID):
             focusTerminalWork(workspaceID: workspaceID, tabID: tabID)
         case .openGitConsole:

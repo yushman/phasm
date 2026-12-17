@@ -536,15 +536,7 @@ final class ProjectTreeViewController: NSViewController {
     }
 
     private func validatedRelativeSubpath(_ input: String) -> String? {
-        let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, !trimmed.hasPrefix("/") else { return nil }
-        let cleaned = trimmed.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        guard !cleaned.isEmpty else { return nil }
-        let components = cleaned.split(separator: "/", omittingEmptySubsequences: false)
-        guard !components.contains(where: { $0.isEmpty || $0 == "." || $0 == ".." }) else {
-            return nil
-        }
-        return cleaned
+        FileTreeOperations.validatedRelativeSubpath(input)
     }
 
     private func resolvedRootPath() -> String? {
@@ -557,36 +549,13 @@ final class ProjectTreeViewController: NSViewController {
         return resolved
     }
 
-    private func resolvedPathForContainment(_ url: URL) -> String {
-        let standardized = url.standardizedFileURL
-        let fileManager = FileManager.default
-        var existing = standardized
-        var trailing: [String] = []
-        while !fileManager.fileExists(atPath: existing.path) {
-            let parent = existing.deletingLastPathComponent().standardizedFileURL
-            if parent == existing { break }
-            trailing.append(existing.lastPathComponent)
-            existing = parent
-        }
-        var resolved = existing.resolvingSymlinksInPath().standardizedFileURL
-        for component in trailing.reversed() {
-            resolved.appendPathComponent(component)
-        }
-        return resolved.standardizedFileURL.path
-    }
-
     private func isStrictlyContainedInRoot(_ url: URL) -> Bool {
         guard let rootPath = resolvedRootPath() else { return false }
-        let prefix = rootPath.hasSuffix("/") ? rootPath : rootPath + "/"
-        return resolvedPathForContainment(url).hasPrefix(prefix)
+        return FileTreeOperations.isStrictlyContained(url, inResolvedRootPath: rootPath)
     }
 
     private func invalidPathError(_ message: String) -> NSError {
-        NSError(
-            domain: NSCocoaErrorDomain,
-            code: NSFileWriteInvalidFileNameError,
-            userInfo: [NSLocalizedDescriptionKey: message]
-        )
+        FileTreeOperations.invalidPathError(message)
     }
 
     private func displayDirectoryName(for directory: URL) -> String {
@@ -600,16 +569,8 @@ final class ProjectTreeViewController: NSViewController {
     }
 
     private func ancestorDirectories(of directory: URL) -> Set<URL> {
-        guard let root = currentRootURL?.standardizedFileURL else { return [] }
-        var result: Set<URL> = []
-        var cursor = directory.standardizedFileURL
-        while cursor != root && cursor.path.hasPrefix(root.path + "/") {
-            result.insert(cursor)
-            let parent = cursor.deletingLastPathComponent().standardizedFileURL
-            if parent == cursor { break }
-            cursor = parent
-        }
-        return result
+        guard let root = currentRootURL else { return [] }
+        return FileTreeOperations.ancestorDirectories(of: directory, rootURL: root)
     }
 
     private func applyScannedSubtreeAndExpand(
@@ -697,11 +658,7 @@ final class ProjectTreeViewController: NSViewController {
     }
 
     private func targetDirectory(for nodes: [ProjectOutlineNode]) -> URL? {
-        if let first = nodes.first {
-            let dir = first.node.isDirectory ? first.node.url : first.node.url.deletingLastPathComponent()
-            return dir.standardizedFileURL
-        }
-        return currentRootURL?.standardizedFileURL
+        FileTreeOperations.targetDirectory(for: nodes.first?.node, rootURL: currentRootURL)
     }
 
     private func resolvedPasteDestinationDirectory() -> URL? {
@@ -780,75 +737,73 @@ final class ProjectTreeViewController: NSViewController {
         let destDir = destinationDir.standardizedFileURL
 
         Task { @MainActor [weak self] in
-            let destResolvedPath = destDir.resolvingSymlinksInPath().path
-            var movedPairs: [(URL, URL)] = []
-            var movedSources: Set<URL> = []
-            var didMutate = false
-            var firstError: Error?
-
+            var planned: [(source: URL, target: URL)] = []
             for sourceURL in sourceURLs {
-                let sourceResolvedPath = sourceURL.resolvingSymlinksInPath().path
-                if sourceResolvedPath == destResolvedPath || destResolvedPath.hasPrefix(sourceResolvedPath + "/") {
-                    continue
-                }
-                if isMove && sourceURL.deletingLastPathComponent().standardizedFileURL == destDir {
-                    continue
-                }
-
-                let targetURL = FileTreeOperations.uniqueDestinationURL(for: sourceURL, in: destDir)
+                guard let targetURL = FileTreeOperations.planPasteStep(
+                    sourceURL: sourceURL,
+                    into: destDir,
+                    isMove: isMove
+                ) else { continue }
+                planned.append((sourceURL, targetURL))
                 if isMove {
                     self?.onWillMutatePaths?([sourceURL, targetURL])
                 } else {
                     self?.onWillMutatePaths?([targetURL])
                 }
+            }
 
-                let opError: Error? = await Task.detached(priority: .userInitiated) {
-                    let fileManager = FileManager.default
+            let plannedCopy = planned
+            let result = await Task.detached(priority: .userInitiated) {
+                let fileManager = FileManager.default
+                var movedPairs: [(URL, URL)] = []
+                var movedSources: Set<URL> = []
+                var didMutate = false
+                var firstError: Error?
+
+                for step in plannedCopy {
                     do {
                         if isMove {
-                            try fileManager.moveItem(at: sourceURL, to: targetURL)
+                            try fileManager.moveItem(at: step.source, to: step.target)
+                            movedPairs.append((step.source, step.target))
+                            movedSources.insert(step.source.standardizedFileURL)
                         } else {
-                            try fileManager.copyItem(at: sourceURL, to: targetURL)
+                            try fileManager.copyItem(at: step.source, to: step.target)
                         }
-                        return nil
+                        didMutate = true
                     } catch {
-                        return error
+                        if firstError == nil {
+                            firstError = error
+                        }
                     }
-                }.value
-
-                if let opError {
-                    if firstError == nil {
-                        firstError = opError
-                    }
-                } else {
-                    if isMove {
-                        movedPairs.append((sourceURL, targetURL))
-                        movedSources.insert(sourceURL.standardizedFileURL)
-                    }
-                    didMutate = true
                 }
-            }
+                return FileTreePasteResult(
+                    movedPairs: movedPairs,
+                    movedSources: movedSources,
+                    didMutate: didMutate,
+                    firstError: firstError
+                )
+            }.value
 
             guard let self else { return }
             if isMove {
-                if firstError == nil {
+                if result.firstError == nil {
                     self.cutURLs.removeAll()
-                } else if !movedSources.isEmpty {
-                    self.cutURLs.removeAll { movedSources.contains($0.standardizedFileURL) }
+                } else if !result.movedSources.isEmpty {
+                    self.cutURLs.removeAll { result.movedSources.contains($0.standardizedFileURL) }
                 }
             }
 
-            if didMutate {
+            if result.didMutate {
                 self.reloadProjectTree(
                     preserveExpansion: true,
                     additionalExpandedURLs: self.ancestorDirectories(of: destDir)
                 )
-                for (oldURL, newURL) in movedPairs {
+                for (oldURL, newURL) in result.movedPairs {
                     self.onDidRenameItem?(oldURL, newURL)
                 }
             }
 
-            if let firstError {
+            if let firstError = result.firstError {
                 self.showErrorAlert(firstError)
             }
         }
@@ -858,37 +813,36 @@ final class ProjectTreeViewController: NSViewController {
         guard !urls.isEmpty else { return }
 
         Task { @MainActor [weak self] in
-            var didMutate = false
-            var firstError: Error?
-
+            var planned: [(source: URL, destination: URL)] = []
             for sourceURL in urls {
                 let parentDir = sourceURL.deletingLastPathComponent().standardizedFileURL
                 let destinationURL = FileTreeOperations.uniqueDestinationURL(for: sourceURL, in: parentDir)
                 self?.onWillMutatePaths?([destinationURL])
-
-                let opError: Error? = await Task.detached(priority: .userInitiated) {
-                    do {
-                        try FileManager.default.copyItem(at: sourceURL, to: destinationURL)
-                        return nil
-                    } catch {
-                        return error
-                    }
-                }.value
-
-                if let opError {
-                    if firstError == nil {
-                        firstError = opError
-                    }
-                } else {
-                    didMutate = true
-                }
+                planned.append((sourceURL, destinationURL))
             }
+
+            let plannedCopy = planned
+            let result = await Task.detached(priority: .userInitiated) {
+                var didMutate = false
+                var firstError: Error?
+                for step in plannedCopy {
+                    do {
+                        try FileManager.default.copyItem(at: step.source, to: step.destination)
+                        didMutate = true
+                    } catch {
+                        if firstError == nil {
+                            firstError = error
+                        }
+                    }
+                }
+                return FileTreeBatchResult(didMutate: didMutate, firstError: firstError)
+            }.value
 
             guard let self else { return }
-            if didMutate {
+            if result.didMutate {
                 self.refreshTree()
             }
-            if let firstError {
+            if let firstError = result.firstError {
                 self.showErrorAlert(firstError)
             }
         }
@@ -907,27 +861,16 @@ final class ProjectTreeViewController: NSViewController {
 
         let newName = rawNewName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !newName.isEmpty, newName != oldURL.lastPathComponent else { return }
-
-        guard !newName.contains("/"), newName != ".", newName != ".." else {
-            showErrorAlert(invalidPathError("Name cannot contain '/' or be '.' or '..'."))
-            return
-        }
-
-        let newURL = parentDir.appendingPathComponent(newName).standardizedFileURL
-        guard isStrictlyContainedInRoot(newURL) else {
-            showErrorAlert(invalidPathError("Renamed item must stay inside the workspace root."))
-            return
-        }
-        let fileManager = FileManager.default
-        if oldURL.path.lowercased() != newURL.path.lowercased(),
-           fileManager.fileExists(atPath: newURL.path) {
-            showErrorAlert(CocoaError(.fileWriteFileExists))
-            return
-        }
+        guard let rootPath = resolvedRootPath() else { return }
 
         do {
+            let newURL = try FileTreeOperations.validateRename(
+                oldURL: oldURL,
+                newName: newName,
+                resolvedRootPath: rootPath
+            )
             onWillMutatePaths?([oldURL, newURL])
-            try fileManager.moveItem(at: oldURL, to: newURL)
+            try FileManager.default.moveItem(at: oldURL, to: newURL)
             reloadProjectTree(preserveExpansion: true)
             onDidRenameItem?(oldURL, newURL)
         } catch {
@@ -959,20 +902,7 @@ final class ProjectTreeViewController: NSViewController {
 
         Task { @MainActor [weak self] in
             let result = await Task.detached(priority: .userInitiated) {
-                let fileManager = FileManager.default
-                var trashedURLs: [URL] = []
-                var firstError: Error?
-                for url in urls {
-                    do {
-                        try fileManager.trashItem(at: url, resultingItemURL: nil)
-                        trashedURLs.append(url)
-                    } catch {
-                        if firstError == nil {
-                            firstError = error
-                        }
-                    }
-                }
-                return (trashedURLs: trashedURLs, firstError: firstError)
+                FileTreeOperations.trashItems(urls)
             }.value
 
             guard let self else { return }
@@ -987,20 +917,7 @@ final class ProjectTreeViewController: NSViewController {
     }
 
     private func deduplicatedTopLevelURLs(_ urls: [URL]) -> [URL] {
-        let sorted = urls.sorted { $0.path.count < $1.path.count }
-        var result: [URL] = []
-        for url in sorted {
-            let resolved = url.resolvingSymlinksInPath().path
-            let isCovered = result.contains { parent in
-                let parentResolved = parent.resolvingSymlinksInPath().path
-                let prefix = parentResolved.hasSuffix("/") ? parentResolved : parentResolved + "/"
-                return resolved == parentResolved || resolved.hasPrefix(prefix)
-            }
-            if !isCovered {
-                result.append(url)
-            }
-        }
-        return result
+        FileTreeOperations.deduplicatedTopLevelURLs(urls)
     }
 
     private func copyPaths(_ urls: [URL], style: FileTreeCopyPathStyle) {
@@ -1182,33 +1099,21 @@ final class ProjectTreeViewController: NSViewController {
         }
     }
 
-    private func relativePath(forResolvedPath itemPath: String) -> String? {
-        guard let rootPath = resolvedRootPath() else { return nil }
-        let prefix = rootPath.hasSuffix("/") ? rootPath : rootPath + "/"
-        guard itemPath.hasPrefix(prefix) else { return nil }
-        return String(itemPath.dropFirst(prefix.count))
-    }
-
     private func gitBadge(for node: ProjectOutlineNode) -> (text: String, color: NSColor)? {
-        guard let relPath = relativePath(forResolvedPath: node.resolvedPath) else {
-            return nil
-        }
-
-        if node.node.isDirectory {
-            guard let kind = directoryStatusByRelativePath[relPath] else {
-                return nil
-            }
-            return ("•", GitStatusBadgeStyle.style(for: kind).color)
-        }
-
-        guard let entry = statusByRelativePath[relPath],
-              let kind = entry.unstagedStatus ?? entry.stagedStatus
+        guard let rootPath = resolvedRootPath(),
+              let badge = FileTreeOperations.gitBadge(
+                  forResolvedPath: node.resolvedPath,
+                  isDirectory: node.node.isDirectory,
+                  resolvedRootPath: rootPath,
+                  directoryStatusByRelativePath: directoryStatusByRelativePath,
+                  statusByRelativePath: statusByRelativePath
+              )
         else {
             return nil
         }
 
-        let style = GitStatusBadgeStyle.style(for: kind)
-        return (style.letter, style.color)
+        let style = GitStatusBadgeStyle.style(for: badge.statusKind)
+        return (badge.isDirectoryDot ? "•" : style.letter, style.color)
     }
 }
 

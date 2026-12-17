@@ -468,32 +468,21 @@ final class LeftSidebarViewController: NSViewController {
     }
 
     private func currentVisibleFractions(for order: [SidebarSection]) -> [SidebarSection: CGFloat] {
-        guard !order.isEmpty else { return [:] }
+        var actualHeights: [SidebarSection: Double]?
         if didApplyInitialSplitPositions, sectionsSplitView.bounds.height > 120 {
-            let heights = order.map { max(0, sectionView(for: $0).bounds.height) }
-            let total = heights.reduce(0, +)
-            if total > 40 {
-                var result: [SidebarSection: CGFloat] = [:]
-                for (section, height) in zip(order, heights) {
-                    result[section] = height / total
-                }
-                return result
-            }
+            actualHeights = Dictionary(
+                uniqueKeysWithValues: order.map { ($0, Double(max(0, sectionView(for: $0).bounds.height))) }
+            )
         }
-
-        let sum = order.reduce(CGFloat(0)) { $0 + (visibleSectionWeights[$1] ?? sectionHeightRatios[$1] ?? 0.33) }
-        var result: [SidebarSection: CGFloat] = [:]
-        if sum > 0.01 {
-            for section in order {
-                result[section] = (visibleSectionWeights[section] ?? sectionHeightRatios[section] ?? 0.33) / sum
-            }
-        } else {
-            let equal = 1.0 / CGFloat(order.count)
-            for section in order {
-                result[section] = equal
-            }
-        }
-        return result
+        let fractions = SidebarLayoutMath.currentVisibleFractions(
+            for: order,
+            actualHeights: actualHeights,
+            splitBoundsHeight: Double(sectionsSplitView.bounds.height),
+            didApplyInitialSplitPositions: didApplyInitialSplitPositions,
+            visibleSectionWeights: visibleSectionWeights.mapValues(Double.init),
+            sectionHeightRatios: sectionHeightRatios.mapValues(Double.init)
+        )
+        return fractions.mapValues { CGFloat($0) }
     }
 
     private func applyVisibleSections(_ rawVisibleSections: Set<SidebarSection>) {
@@ -507,58 +496,16 @@ final class LeftSidebarViewController: NSViewController {
         guard visibleSections != newVisibleSections || !subviewsMatch else { return }
 
         if visibleSections != newVisibleSections {
-            var nextWeights = currentVisibleFractions(for: oldOrder)
-
-            let hiddenSections = oldOrder.filter { !newVisibleSections.contains($0) }
-            for section in hiddenSections {
-                let freed = nextWeights.removeValue(forKey: section) ?? 0
-                if oldOrder.count >= 2, freed > 0.05 {
-                    sectionHeightRatios[section] = min(max(freed, 0.12), 0.70)
-                }
-                let idx = canonicalSectionOrder.firstIndex(of: section) ?? 0
-                let receiver = newOrder.last(where: { (canonicalSectionOrder.firstIndex(of: $0) ?? 0) < idx })
-                    ?? newOrder.first
-                if let receiver {
-                    nextWeights[receiver, default: 0] += freed
-                }
-            }
-
-            let shownSections = newOrder.filter { !oldOrder.contains($0) }
-            for section in shownSections {
-                let desired = min(max(sectionHeightRatios[section] ?? 0.27, 0.15), 0.55)
-                if nextWeights.isEmpty {
-                    nextWeights[section] = 1.0
-                } else {
-                    let idx = canonicalSectionOrder.firstIndex(of: section) ?? 0
-                    let donor = nextWeights.keys
-                        .filter { (canonicalSectionOrder.firstIndex(of: $0) ?? 0) < idx }
-                        .max(by: { (canonicalSectionOrder.firstIndex(of: $0) ?? 0) < (canonicalSectionOrder.firstIndex(of: $1) ?? 0) })
-
-                    if let donor, let donorWeight = nextWeights[donor], donorWeight - desired >= 0.15 {
-                        nextWeights[donor] = donorWeight - desired
-                        nextWeights[section] = desired
-                    } else {
-                        let scale = max(0.1, 1.0 - desired)
-                        for key in Array(nextWeights.keys) {
-                            nextWeights[key] = (nextWeights[key] ?? 0) * scale
-                        }
-                        nextWeights[section] = desired
-                    }
-                }
-            }
-
-            let weightSum = newOrder.reduce(CGFloat(0)) { $0 + (nextWeights[$1] ?? 0) }
-            visibleSectionWeights.removeAll()
-            if weightSum > 0.01 {
-                for section in newOrder {
-                    visibleSectionWeights[section] = (nextWeights[section] ?? 0) / weightSum
-                }
-            } else if !newOrder.isEmpty {
-                let equal = 1.0 / CGFloat(newOrder.count)
-                for section in newOrder {
-                    visibleSectionWeights[section] = equal
-                }
-            }
+            var doubleRatios = sectionHeightRatios.mapValues(Double.init)
+            let nextWeights = SidebarLayoutMath.rebalanceWeights(
+                oldOrder: oldOrder,
+                newOrder: newOrder,
+                canonicalOrder: canonicalSectionOrder,
+                currentFractions: currentVisibleFractions(for: oldOrder).mapValues(Double.init),
+                sectionHeightRatios: &doubleRatios
+            )
+            sectionHeightRatios = doubleRatios.mapValues { CGFloat($0) }
+            visibleSectionWeights = nextWeights.mapValues { CGFloat($0) }
         }
 
         visibleSections = newVisibleSections
@@ -620,8 +567,7 @@ final class LeftSidebarViewController: NSViewController {
     }
 
     private func minHeight(for section: SidebarSection) -> CGFloat {
-        if section == .workspaces { return 56 }
-        return 140
+        CGFloat(SidebarLayoutMath.minHeight(for: section))
     }
 
     private func sectionView(for section: SidebarSection) -> NSView {
@@ -630,56 +576,12 @@ final class LeftSidebarViewController: NSViewController {
     }
 
     private func computeSectionHeights(for visibleOrder: [SidebarSection], availableHeight: CGFloat) -> [SidebarSection: CGFloat] {
-        guard !visibleOrder.isEmpty else { return [:] }
-        if visibleOrder.count == 1 {
-            return [visibleOrder[0]: availableHeight]
-        }
-
-        let ratioSum = visibleOrder.reduce(CGFloat(0)) { $0 + (visibleSectionWeights[$1] ?? sectionHeightRatios[$1] ?? 0.33) }
-        let safeSum = ratioSum > 0.01 ? ratioSum : CGFloat(visibleOrder.count)
-
-        let totalMin = visibleOrder.reduce(CGFloat(0)) { $0 + minHeight(for: $1) }
-        var heights: [SidebarSection: CGFloat] = [:]
-
-        if availableHeight <= totalMin {
-            let safeMin = max(totalMin, 1)
-            var used: CGFloat = 0
-            for (idx, section) in visibleOrder.enumerated() {
-                if idx == visibleOrder.count - 1 {
-                    heights[section] = max(0, availableHeight - used)
-                } else {
-                    let h = floor(availableHeight * (minHeight(for: section) / safeMin))
-                    heights[section] = h
-                    used += h
-                }
-            }
-            return heights
-        }
-
-        for section in visibleOrder {
-            let weight = ratioSum > 0.01 ? (visibleSectionWeights[section] ?? sectionHeightRatios[section] ?? 0.33) : 1
-            heights[section] = max(minHeight(for: section), floor(availableHeight * (weight / safeSum)))
-        }
-
-        var currentSum = visibleOrder.reduce(CGFloat(0)) { $0 + (heights[$1] ?? 0) }
-        if currentSum > availableHeight {
-            var excess = currentSum - availableHeight
-            for section in visibleOrder {
-                guard excess > 0 else { break }
-                let minH = minHeight(for: section)
-                let current = heights[section] ?? minH
-                let reducible = max(0, current - minH)
-                let delta = min(reducible, excess)
-                heights[section] = current - delta
-                excess -= delta
-            }
-            currentSum = visibleOrder.reduce(CGFloat(0)) { $0 + (heights[$1] ?? 0) }
-        }
-
-        if let last = visibleOrder.last, currentSum < availableHeight {
-            heights[last] = (heights[last] ?? 0) + (availableHeight - currentSum)
-        }
-        return heights
+        SidebarLayoutMath.computeSectionHeights(
+            for: visibleOrder,
+            availableHeight: Double(availableHeight),
+            visibleSectionWeights: visibleSectionWeights.mapValues(Double.init),
+            sectionHeightRatios: sectionHeightRatios.mapValues(Double.init)
+        ).mapValues { CGFloat($0) }
     }
 
     private func setupWorkspacesSection() {

@@ -2,31 +2,6 @@ import AppKit
 import GhosttyTerminal
 import PhasmCore
 
-struct MainHeaderMoreActionsState {
-    let pinImportantNotifications: Bool
-    let hasNotifications: Bool
-    let hasAttentionTerminal: Bool
-    let canNavigateBack: Bool
-    let canNavigateForward: Bool
-    let groupTabs: Bool
-
-    init(
-        pinImportantNotifications: Bool,
-        hasNotifications: Bool,
-        hasAttentionTerminal: Bool,
-        canNavigateBack: Bool,
-        canNavigateForward: Bool,
-        groupTabs: Bool = true
-    ) {
-        self.pinImportantNotifications = pinImportantNotifications
-        self.hasNotifications = hasNotifications
-        self.hasAttentionTerminal = hasAttentionTerminal
-        self.canNavigateBack = canNavigateBack
-        self.canNavigateForward = canNavigateForward
-        self.groupTabs = groupTabs
-    }
-}
-
 @MainActor
 final class MainAreaViewController: NSViewController {
     var onActivateGroup: ((UUID) -> Void)?
@@ -833,17 +808,11 @@ final class MainAreaViewController: NSViewController {
     }
 
     private static func isDiffKind(_ kind: MainTabKind) -> Bool {
-        switch kind {
-        case .diff, .compareFiles, .commitDiff, .turnDiff, .pushPreview:
-            return true
-        case .file, .projectTree, .terminal, .pluginView:
-            return false
-        }
+        MainAreaState.isDiffKind(kind)
     }
 
     func isShowingDiff(in workspace: WorkspaceContext) -> Bool {
-        guard let activeTab = workspace.activeTab else { return false }
-        return Self.isDiffKind(activeTab.kind)
+        MainAreaState.isShowingDiff(in: workspace)
     }
 
     func selectNextDiffHunk(in workspace: WorkspaceContext) {
@@ -904,17 +873,7 @@ final class MainAreaViewController: NSViewController {
     }
 
     private static func topRightGroupID(in node: MainPaneNode) -> UUID {
-        switch node {
-        case .tabs(let group):
-            return group.id
-        case .split(let axis, _, let first, let second):
-            switch axis {
-            case .vertical:
-                return topRightGroupID(in: second)
-            case .horizontal:
-                return topRightGroupID(in: first)
-            }
-        }
+        MainAreaState.topRightGroupID(in: node)
     }
 
     func clearActiveTerminal(in workspace: WorkspaceContext) {
@@ -924,9 +883,7 @@ final class MainAreaViewController: NSViewController {
 
     func canTogglePromptEditor(in workspace: WorkspaceContext, showAgentStatus: Bool) -> Bool {
         guard let pair = activeTerminalTabAndLeaf(in: workspace),
-              let tab = workspace.mainPaneRoot.tab(withID: pair.tabID),
-              case .terminal(let session) = tab.kind,
-              session.isAgentSession(showAgentStatus: showAgentStatus),
+              MainAreaState.isAgentTerminal(tabID: pair.tabID, in: workspace, showAgentStatus: showAgentStatus),
               let terminalView = terminalViews[pair.tabID]
         else {
             return false
@@ -936,9 +893,7 @@ final class MainAreaViewController: NSViewController {
 
     func togglePromptEditor(in workspace: WorkspaceContext, showAgentStatus: Bool) {
         guard let pair = activeTerminalTabAndLeaf(in: workspace),
-              let tab = workspace.mainPaneRoot.tab(withID: pair.tabID),
-              case .terminal(let session) = tab.kind,
-              session.isAgentSession(showAgentStatus: showAgentStatus),
+              MainAreaState.isAgentTerminal(tabID: pair.tabID, in: workspace, showAgentStatus: showAgentStatus),
               let terminalView = terminalViews[pair.tabID],
               terminalView.canTogglePromptEditor
         else {
@@ -1422,12 +1377,6 @@ final class MainAreaViewController: NSViewController {
 
 extension NSPasteboard.PasteboardType {
     fileprivate static let phasmMainTabDrag = NSPasteboard.PasteboardType("com.phasm.mainTabDrag")
-}
-
-private struct MainTabDragPayload: Codable {
-    let tabID: UUID
-    let sourceGroupID: UUID
-    let categoryRawValue: Int?
 }
 
 @MainActor
@@ -2162,16 +2111,6 @@ final class MainTabGroupViewController: NSViewController {
         return try? JSONDecoder().decode(MainTabDragPayload.self, from: data)
     }
 
-    private func draggedCategory(for payload: MainTabDragPayload) -> MainTabCategory? {
-        if let localTab = currentTabs.first(where: { $0.id == payload.tabID }) {
-            return localTab.category(showAgentStatus: currentShowAgentStatus)
-        }
-        if let raw = payload.categoryRawValue {
-            return MainTabCategory(rawValue: raw)
-        }
-        return nil
-    }
-
     private func computeInsertionIndexAndIndicatorX(
         for windowLocation: NSPoint,
         payload: MainTabDragPayload?
@@ -2179,25 +2118,21 @@ final class MainTabGroupViewController: NSViewController {
         let pills = tabsStack.arrangedSubviews.compactMap { $0 as? MainTabPillView }
         let stackPoint = tabsStack.convert(windowLocation, from: nil)
 
-        var insertionIndex = pills.count
+        var rawInsertionIndex = pills.count
         for (index, pill) in pills.enumerated() where stackPoint.x < pill.frame.midX {
-            insertionIndex = index
+            rawInsertionIndex = index
             break
         }
 
-        var clampedCategoryBounds: ClosedRange<Int>?
-        if groupTabsEnabled, let payload, let category = draggedCategory(for: payload) {
-            let categories = currentTabs.map { $0.category(showAgentStatus: currentShowAgentStatus) }
-            if let first = categories.firstIndex(of: category),
-               let last = categories.lastIndex(of: category) {
-                clampedCategoryBounds = first...last
-                insertionIndex = min(max(insertionIndex, first), last + 1)
-            } else if let lastLE = categories.lastIndex(where: { $0 <= category }) {
-                insertionIndex = lastLE + 1
-            } else {
-                insertionIndex = 0
-            }
-        }
+        let clamped = MainAreaState.clampedInsertionIndex(
+            rawIndex: rawInsertionIndex,
+            payload: payload,
+            currentTabs: currentTabs,
+            groupTabsEnabled: groupTabsEnabled,
+            showAgentStatus: currentShowAgentStatus
+        )
+        let insertionIndex = clamped.index
+        let clampedCategoryBounds = clamped.clampedCategoryBounds
 
         let headerX: CGFloat
         if pills.isEmpty {
@@ -2352,12 +2287,7 @@ final class MainTabGroupViewController: NSViewController {
     }
 
     private func associatedFileURL(for tab: MainTabItem) -> URL? {
-        switch tab.kind {
-        case .file, .diff:
-            return tab.fileURL
-        case .compareFiles, .commitDiff, .turnDiff, .pushPreview, .projectTree, .terminal, .pluginView:
-            return nil
-        }
+        MainAreaState.associatedFileURL(for: tab)
     }
 
     private func makeTabContextMenu(for tabID: UUID) -> NSMenu? {
@@ -2380,7 +2310,7 @@ final class MainTabGroupViewController: NSViewController {
         )
         closeOthersItem.target = self
         closeOthersItem.representedObject = tab.id
-        closeOthersItem.isEnabled = currentTabs.count > 1
+        closeOthersItem.isEnabled = MainAreaState.canCloseOtherTabs(in: currentTabs)
         menu.addItem(closeOthersItem)
 
         let closeAllItem = NSMenuItem(
@@ -2397,7 +2327,7 @@ final class MainTabGroupViewController: NSViewController {
             keyEquivalent: ""
         )
         closeUnmodifiedItem.target = self
-        closeUnmodifiedItem.isEnabled = currentTabs.contains(where: \.isUnmodifiedClosable)
+        closeUnmodifiedItem.isEnabled = MainAreaState.canCloseUnmodifiedTabs(in: currentTabs)
         menu.addItem(closeUnmodifiedItem)
 
         if let fileURL = associatedFileURL(for: tab) {
