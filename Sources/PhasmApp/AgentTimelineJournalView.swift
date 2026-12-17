@@ -1,81 +1,6 @@
 import AppKit
 import PhasmCore
 
-enum AgentTimelineEntryKind {
-    case user(text: String)
-    case agent(kind: AgentResumeKind?, name: String, text: String)
-    case tool(calls: [AgentThreadToolCall])
-}
-
-struct AgentTimelineEntry {
-    let id: String
-    let kind: AgentTimelineEntryKind
-    let timestamp: Date?
-
-    func matches(query: String) -> Bool {
-        switch kind {
-        case .user(let text):
-            return text.lowercased().contains(query)
-        case .agent(_, let name, let text):
-            return text.lowercased().contains(query) || name.lowercased().contains(query)
-        case .tool(let calls):
-            return calls.contains { call in
-                call.name.lowercased().contains(query)
-                    || (call.detail?.lowercased().contains(query) ?? false)
-            }
-        }
-    }
-
-    static func build(
-        from messages: [AgentThreadMessage],
-        agentKind: AgentResumeKind?,
-        assistantName: String
-    ) -> [AgentTimelineEntry] {
-        var entries: [AgentTimelineEntry] = []
-        entries.reserveCapacity(messages.count)
-        for message in messages {
-            switch message.role {
-            case .user:
-                let trimmed = message.text.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !trimmed.isEmpty {
-                    entries.append(AgentTimelineEntry(
-                        id: "u-\(message.id)",
-                        kind: .user(text: trimmed),
-                        timestamp: message.timestamp
-                    ))
-                }
-            case .assistant:
-                if !message.toolCalls.isEmpty {
-                    entries.append(AgentTimelineEntry(
-                        id: "t-\(message.id)",
-                        kind: .tool(calls: message.toolCalls),
-                        timestamp: message.timestamp
-                    ))
-                }
-                let trimmed = message.text.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !trimmed.isEmpty {
-                    entries.append(AgentTimelineEntry(
-                        id: "a-\(message.id)",
-                        kind: .agent(kind: agentKind, name: assistantName, text: trimmed),
-                        timestamp: message.timestamp
-                    ))
-                }
-            }
-        }
-        return entries
-    }
-
-    static func build(from history: [PromptHistoryEntry]) -> [AgentTimelineEntry] {
-        history.map { entry in
-            AgentTimelineEntry(
-                id: "h-\(entry.id.uuidString)",
-                kind: .user(text: entry.text),
-                timestamp: entry.timestamp
-            )
-        }
-    }
-}
-
 @MainActor
 enum AgentPanelPalette {
     static var agentPurple: NSColor {
@@ -130,18 +55,6 @@ final class AgentTimelineJournalView: NSView, PhasmThemeRefreshable {
     static let pageSize = 40
 
     var onInsertIntoCompose: ((String) -> Void)?
-
-    private static let timeFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "HH:mm"
-        return formatter
-    }()
-
-    private static let dayHeaderFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "MMM d"
-        return formatter
-    }()
 
     private let allowInsert: Bool
     private let scrollView = NSScrollView()
@@ -335,17 +248,7 @@ final class AgentTimelineJournalView: NSView, PhasmThemeRefreshable {
             olderWrap.widthAnchor.constraint(equalTo: contentStack.widthAnchor).isActive = true
         }
 
-        let now = Date()
-        let calendar = Calendar.current
-        var groups: [(label: String?, items: [AgentTimelineEntry])] = []
-        for item in slice {
-            let label = item.timestamp.map { Self.formatDateGroup($0, now: now, calendar: calendar) }
-            if let lastIndex = groups.indices.last, groups[lastIndex].label == label {
-                groups[lastIndex].items.append(item)
-            } else {
-                groups.append((label: label, items: [item]))
-            }
-        }
+        let groups = AgentTimelineHelpers.groupEntriesByDate(Array(slice))
 
         let initialTextWidth: CGFloat = {
             let contentWidth = scrollView.contentView.bounds.width
@@ -364,7 +267,7 @@ final class AgentTimelineJournalView: NSView, PhasmThemeRefreshable {
 
             let groupView = TimelineGroupRailView()
             for item in group.items {
-                let timeText = item.timestamp.map { Self.timeFormatter.string(from: $0) } ?? ""
+                let timeText = item.timestamp.map { AgentTimelineHelpers.formatTime($0) } ?? ""
                 let isExpanded = expandedIDs.contains(item.id)
                 let entryView = TimelineEntryRowView(
                     entry: item,
@@ -412,18 +315,6 @@ final class AgentTimelineJournalView: NSView, PhasmThemeRefreshable {
         for view in contentStack.arrangedSubviews {
             (view as? TimelineGroupRailView)?.syncRowHoverWithCursor(in: clipView)
         }
-    }
-
-    static func formatDateGroup(_ date: Date, now: Date, calendar: Calendar) -> String {
-        if calendar.isDate(date, inSameDayAs: now) {
-            return "TODAY"
-        }
-        if let yesterday = calendar.date(byAdding: .day, value: -1, to: now),
-           calendar.isDate(date, inSameDayAs: yesterday)
-        {
-            return "YESTERDAY"
-        }
-        return dayHeaderFormatter.string(from: date).uppercased()
     }
 }
 

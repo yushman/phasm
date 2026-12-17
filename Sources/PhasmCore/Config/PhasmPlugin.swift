@@ -521,3 +521,53 @@ public enum PhasmPluginLoader {
         }
     }
 }
+
+public struct PluginAllowedOrigin: Equatable, Sendable {
+    public let scheme: String
+    public let host: String
+    public let port: Int?
+
+    public init?(urlString: String?) {
+        guard let urlString,
+              let url = URL(string: urlString),
+              let scheme = url.scheme?.lowercased(),
+              scheme == "http" || scheme == "https",
+              let host = Self.normalizedHost(from: url),
+              host == "localhost" || host == "127.0.0.1" || host == "::1" else {
+            return nil
+        }
+        self.scheme = scheme
+        self.host = host
+        self.port = url.port
+    }
+
+    public func matches(_ url: URL) -> Bool {
+        guard let urlScheme = url.scheme?.lowercased(),
+              let urlHost = Self.normalizedHost(from: url) else {
+            return false
+        }
+        return urlScheme == scheme && urlHost == host && url.port == port
+    }
+
+    private static func normalizedHost(from url: URL) -> String? {
+        guard let raw = url.host?.lowercased(), !raw.isEmpty else {
+            return nil
+        }
+        return raw.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+    }
+}
+
+public enum PluginPathResolver {
+    public static func resolvePathURL(
+        _ rawPath: String,
+        workspaceRoot: URL?,
+        pluginDirectory: URL
+    ) -> URL {
+        let expanded = (rawPath as NSString).expandingTildeInPath
+        if expanded.hasPrefix("/") {
+            return URL(fileURLWithPath: expanded).standardizedFileURL
+        }
+        let base = workspaceRoot ?? pluginDirectory
+        return base.appendingPathComponent(expanded).standardizedFileURL
+    }
+}

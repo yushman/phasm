@@ -1,34 +1,6 @@
 import AppKit
 import PhasmCore
 
-enum DiffViewMode: Int {
-    case unified = 0
-    case sideBySide = 1
-}
-
-struct DiffTerminalTarget: Equatable {
-    let tabID: UUID
-    let title: String
-}
-
-struct DiffCommitContext: Equatable {
-    let commitHash: String
-    let shortHash: String
-    let subject: String
-}
-
-struct CachedDiffEntry {
-    let diff: GitFileDiff?
-    let isUntracked: Bool
-    let errorMessage: String?
-
-    init(diff: GitFileDiff?, isUntracked: Bool = false, errorMessage: String? = nil) {
-        self.diff = diff
-        self.isUntracked = isUntracked
-        self.errorMessage = errorMessage
-    }
-}
-
 @MainActor
 final class DiffContentView: NSView, PhasmThemeRefreshable {
     var onStageHunk: ((GitFileDiff, Int) -> Void)?
@@ -701,7 +673,7 @@ final class DiffContentView: NSView, PhasmThemeRefreshable {
             if let hunkHeader = comment.hunkHeader,
                let matchIndex = hunks.firstIndex(where: { $0.header == hunkHeader }) {
                 commentsByHunk[matchIndex].append(comment)
-            } else if let overlapIndex = hunks.firstIndex(where: { Self.hunk($0, contains: comment) }) {
+            } else if let overlapIndex = hunks.firstIndex(where: { GitDiffHelpers.hunk($0, contains: comment) }) {
                 commentsByHunk[overlapIndex].append(comment)
             } else {
                 unmatchedComments.append(comment)
@@ -808,21 +780,6 @@ final class DiffContentView: NSView, PhasmThemeRefreshable {
         stackView.addArrangedSubview(card)
         card.widthAnchor.constraint(equalTo: stackView.widthAnchor, constant: -24).isActive = true
         unmatchedCommentsCard = card
-    }
-
-    private static func hunk(_ hunk: GitDiffHunk, contains comment: InlineReviewComment) -> Bool {
-        switch comment.side {
-        case .new:
-            guard hunk.newCount > 0 else { return false }
-            let lower = hunk.newStart
-            let upper = hunk.newStart + hunk.newCount - 1
-            return comment.startLine <= upper && comment.endLine >= lower
-        case .old:
-            guard hunk.oldCount > 0 else { return false }
-            let lower = hunk.oldStart
-            let upper = hunk.oldStart + hunk.oldCount - 1
-            return comment.startLine <= upper && comment.endLine >= lower
-        }
     }
 
     private func selectHunk(at index: Int) {
@@ -1612,7 +1569,7 @@ private final class DiffHunkCardView: NSView, PhasmThemeRefreshable {
         let selectedLines = Array(hunk.lines[startIndex...endIndex])
         let newNumbers = selectedLines.compactMap(\.newLineNumber)
         let oldNumbers = selectedLines.compactMap(\.oldLineNumber)
-        let snippet = Self.formatSnippet(from: selectedLines)
+        let snippet = GitDiffHelpers.formatSnippet(from: selectedLines)
 
         if let minNew = newNumbers.min(), let maxNew = newNumbers.max() {
             return CommentTarget(startLine: minNew, endLine: maxNew, side: .new, snippet: snippet)
@@ -1634,7 +1591,7 @@ private final class DiffHunkCardView: NSView, PhasmThemeRefreshable {
         let selectedLines = sideBySideRows[startIndex...endIndex].compactMap { isLeft ? $0.left : $0.right }
         guard !selectedLines.isEmpty else { return nil }
 
-        let snippet = Self.formatSnippet(from: selectedLines)
+        let snippet = GitDiffHelpers.formatSnippet(from: selectedLines)
         if isLeft {
             let oldNumbers = selectedLines.compactMap(\.oldLineNumber)
             if let minOld = oldNumbers.min(), let maxOld = oldNumbers.max() {
@@ -1652,7 +1609,7 @@ private final class DiffHunkCardView: NSView, PhasmThemeRefreshable {
     private func fallbackHunkTarget() -> CommentTarget {
         let changedLines = hunk.lines.filter { $0.kind != .context }
         let snippetLines = changedLines.isEmpty ? hunk.lines : changedLines
-        let snippet = Self.formatSnippet(from: Array(snippetLines.prefix(8)))
+        let snippet = GitDiffHelpers.formatSnippet(from: Array(snippetLines.prefix(8)))
 
         if hunk.newCount > 0 {
             let start = max(1, hunk.newStart)
@@ -1662,21 +1619,6 @@ private final class DiffHunkCardView: NSView, PhasmThemeRefreshable {
         let start = max(1, hunk.oldStart)
         let end = max(start, hunk.oldStart + max(1, hunk.oldCount) - 1)
         return CommentTarget(startLine: start, endLine: end, side: .old, snippet: snippet)
-    }
-
-    private static func formatSnippet(from lines: [GitDiffLine]) -> String? {
-        guard !lines.isEmpty else { return nil }
-        let limited = lines.prefix(16).map { line -> String in
-            let prefix: String
-            switch line.kind {
-            case .context: prefix = " "
-            case .added: prefix = "+"
-            case .deleted: prefix = "-"
-            }
-            return "\(prefix)\(line.content)"
-        }
-        let joined = limited.joined(separator: "\n")
-        return joined.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : joined
     }
 
     @objc private func commentTapped() {

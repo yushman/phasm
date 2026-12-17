@@ -254,7 +254,7 @@ final class GitHistoryView: NSView, PhasmThemeRefreshable {
     }
 
     private func rebuildRowsAndReload() {
-        let builtRows = buildRows()
+        let builtRows = GitHistoryGrouping.buildRows(state: state, filterQuery: filterQuery)
         let rowsChanged = rows != builtRows
         rows = builtRows
 
@@ -265,45 +265,6 @@ final class GitHistoryView: NSView, PhasmThemeRefreshable {
         }
 
         updateEmptyState()
-    }
-
-    private func buildRows() -> [HistoryRow] {
-        let filtered = GitHistoryGrouping.filterCommits(
-            state.commits,
-            query: filterQuery,
-            filesByCommit: state.commitFilesByHash
-        )
-        let groups = GitHistoryGrouping.groupCommitsByDate(filtered)
-
-        var result: [HistoryRow] = []
-        for group in groups {
-            result.append(.dateHeader(group.title))
-            for commit in group.commits {
-                let isExpanded = state.expandedCommitHash == commit.hash
-                result.append(.commit(commit, isExpanded: isExpanded))
-                if isExpanded {
-                    result.append(.commitDetails(commit))
-                    if let files = state.commitFilesByHash[commit.hash] {
-                        if files.isEmpty {
-                            result.append(.commitFilesEmpty(commit.hash))
-                        } else {
-                            for file in files {
-                                result.append(.commitFile(commit, file))
-                            }
-                        }
-                    } else if state.loadingCommitFilesHash == commit.hash {
-                        result.append(.commitFilesLoading(commit.hash))
-                    }
-                    result.append(.commitActions(commit))
-                }
-            }
-        }
-
-        if state.hasMore {
-            result.append(.loadMore(isLoading: state.isLoading))
-        }
-
-        return result
     }
 
     private func updateEmptyState() {
@@ -695,17 +656,6 @@ extension GitHistoryView: NSMenuDelegate {
 }
 
 // MARK: - Private Models
-
-private enum HistoryRow: Equatable {
-    case dateHeader(String)
-    case commit(GitCommitSummary, isExpanded: Bool)
-    case commitDetails(GitCommitSummary)
-    case commitFilesLoading(String)
-    case commitFilesEmpty(String)
-    case commitFile(GitCommitSummary, GitCommitFileChange)
-    case commitActions(GitCommitSummary)
-    case loadMore(isLoading: Bool)
-}
 
 private final class HistoryCommitFilePayload: NSObject {
     let commit: GitCommitSummary

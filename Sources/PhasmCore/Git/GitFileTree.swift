@@ -539,4 +539,35 @@ public enum GitFileTreeBuilder {
             hasTrackedFiles: hasTrackedFiles
         )
     }
+
+    public static func computeDirectoryStatuses(from entries: [GitStatusEntry]) -> [String: GitFileChangeKind] {
+        var result: [String: GitFileChangeKind] = [:]
+        for entry in entries {
+            guard let kind = entry.unstagedStatus ?? entry.stagedStatus else { continue }
+            let parts = entry.path.split(separator: "/", omittingEmptySubsequences: true)
+            guard parts.count > 1 else { continue }
+            var current = ""
+            for part in parts.dropLast() {
+                current = current.isEmpty ? String(part) : "\(current)/\(part)"
+                if let existing = result[current] {
+                    if statusPriority(kind) > statusPriority(existing) {
+                        result[current] = kind
+                    }
+                } else {
+                    result[current] = kind
+                }
+            }
+        }
+        return result
+    }
+
+    public static func statusPriority(_ kind: GitFileChangeKind) -> Int {
+        switch kind {
+        case .unmerged: return 5
+        case .modified, .typeChanged: return 4
+        case .deleted: return 3
+        case .renamed, .copied: return 2
+        case .added, .untracked: return 1
+        }
+    }
 }

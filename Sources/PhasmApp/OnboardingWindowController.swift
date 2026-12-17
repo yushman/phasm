@@ -1,40 +1,6 @@
 import AppKit
 import PhasmCore
 
-enum OnboardingAgentHookProvider: CaseIterable {
-    case claudeCode
-    case codex
-    case antigravity
-    case openCode
-
-    var displayName: String {
-        switch self {
-        case .claudeCode:
-            return "Claude Code"
-        case .codex:
-            return "Codex"
-        case .antigravity:
-            return "Antigravity"
-        case .openCode:
-            return "OpenCode"
-        }
-    }
-
-    @MainActor
-    var isInstalled: Bool {
-        switch self {
-        case .claudeCode:
-            return PhasmAppDelegate.areClaudeHooksInstalled()
-        case .codex:
-            return PhasmAppDelegate.areCodexHooksInstalled()
-        case .antigravity:
-            return PhasmAppDelegate.areAntigravityHooksInstalled()
-        case .openCode:
-            return PhasmAppDelegate.areOpenCodeHooksInstalled()
-        }
-    }
-}
-
 @MainActor
 final class OnboardingSheetController: NSWindowController, NSWindowDelegate {
     private static let completedDefaultsKey = "phasm.hasCompletedOnboarding"
@@ -48,7 +14,7 @@ final class OnboardingSheetController: NSWindowController, NSWindowDelegate {
     }
 
     var onSelectTheme: ((PhasmTheme) -> Void)?
-    var onToggleAgentHook: ((OnboardingAgentHookProvider) -> Result<Bool, Error>)?
+    var onToggleAgentHook: ((AgentHookProvider) -> Result<Bool, Error>)?
     var onOpenFolder: (() -> Void)?
     var onDismiss: (() -> Void)?
 
@@ -691,7 +657,7 @@ final class OnboardingSheetController: NSWindowController, NSWindowDelegate {
         return container
     }
 
-    private func handleToggleAgentHook(_ provider: OnboardingAgentHookProvider) {
+    private func handleToggleAgentHook(_ provider: AgentHookProvider) {
         guard let onToggleAgentHook else { return }
         switch onToggleAgentHook(provider) {
         case .success(let isInstalled):
@@ -1109,9 +1075,9 @@ private final class OnboardingAgentStatusLegendCard: NSView, PhasmThemeRefreshab
 
 @MainActor
 private final class OnboardingHookInstallerCard: NSView, PhasmThemeRefreshable {
-    var onToggleProvider: ((OnboardingAgentHookProvider) -> Void)?
+    var onToggleProvider: ((AgentHookProvider) -> Void)?
 
-    private var buttons: [OnboardingAgentHookProvider: OnboardingHookButton] = [:]
+    private var buttons: [AgentHookProvider: OnboardingHookButton] = [:]
     private let errorLabel = NSTextField(wrappingLabelWithString: "")
 
     override init(frame frameRect: NSRect) {
@@ -1143,8 +1109,11 @@ private final class OnboardingHookInstallerCard: NSView, PhasmThemeRefreshable {
         buttonsRow.spacing = 8
         buttonsRow.translatesAutoresizingMaskIntoConstraints = false
 
-        for provider in OnboardingAgentHookProvider.allCases {
-            let button = OnboardingHookButton(provider: provider, isInstalled: provider.isInstalled)
+        for provider in AgentHookProvider.allCases {
+            let button = OnboardingHookButton(
+                provider: provider,
+                isInstalled: AgentHookManager.shared.isInstalled(provider)
+            )
             button.onTap = { [weak self] in
                 self?.onToggleProvider?(provider)
             }
@@ -1187,11 +1156,11 @@ private final class OnboardingHookInstallerCard: NSView, PhasmThemeRefreshable {
 
     func refreshStatuses() {
         for (provider, button) in buttons {
-            button.isInstalled = provider.isInstalled
+            button.isInstalled = AgentHookManager.shared.isInstalled(provider)
         }
     }
 
-    func setInstalled(_ isInstalled: Bool, for provider: OnboardingAgentHookProvider) {
+    func setInstalled(_ isInstalled: Bool, for provider: AgentHookProvider) {
         buttons[provider]?.isInstalled = isInstalled
     }
 
@@ -1237,7 +1206,7 @@ private final class OnboardingHookButton: NSView, PhasmThemeRefreshable {
     private var isHovered = false
     private var hoverTrackingArea: NSTrackingArea?
 
-    init(provider: OnboardingAgentHookProvider, isInstalled: Bool) {
+    init(provider: AgentHookProvider, isInstalled: Bool) {
         self.isInstalled = isInstalled
         self.nameLabel = PhasmThemedLabel(text: provider.displayName, size: 11.5, weight: .medium, role: .primary, wraps: false)
         super.init(frame: .zero)

@@ -1,43 +1,6 @@
 import AppKit
 import PhasmCore
 
-enum SearchEverywhereTab: Int, CaseIterable, Sendable {
-    case all = 0
-    case classes = 1
-    case files = 2
-
-    var title: String {
-        switch self {
-        case .all: return "All"
-        case .classes: return "Classes"
-        case .files: return "Files"
-        }
-    }
-
-    var placeholder: String {
-        switch self {
-        case .all: return "Search classes, types, and files..."
-        case .classes: return "Search classes, structs, protocols, types..."
-        case .files: return "Search project files..."
-        }
-    }
-
-    func next() -> SearchEverywhereTab {
-        let all = Self.allCases
-        return all[(rawValue + 1) % all.count]
-    }
-
-    func previous() -> SearchEverywhereTab {
-        let all = Self.allCases
-        return all[(rawValue - 1 + all.count) % all.count]
-    }
-}
-
-private enum SearchEverywhereItem: Sendable {
-    case symbol(ProjectSymbolEntry)
-    case file(ProjectFileEntry, isAgentTouched: Bool)
-}
-
 @MainActor
 final class SearchEverywherePanelController: NSWindowController, NSWindowDelegate, NSTextFieldDelegate, NSTableViewDataSource, NSTableViewDelegate, PhasmThemeRefreshable {
     var onSelectFile: ((URL) -> Void)?
@@ -381,21 +344,13 @@ final class SearchEverywherePanelController: NSWindowController, NSWindowDelegat
 
         filterTask = Task { [weak self] in
             let items: [SearchEverywhereItem] = await Task.detached(priority: .userInitiated) {
-                switch tab {
-                case .all:
-                    return Self.buildAllTabItems(
-                        query: query,
-                        files: files,
-                        symbols: symbols,
-                        agentTouchedPaths: touchedPaths
-                    )
-                case .classes:
-                    let ranked = ProjectSymbolIndex.filterAndRank(query: query, symbols: symbols, limit: 100)
-                    return ranked.map { .symbol($0) }
-                case .files:
-                    let ranked = FuzzyMatcher.filterAndRank(query: query, entries: files, limit: 100)
-                    return ranked.map { Self.makeFileItem($0, agentTouchedPaths: touchedPaths) }
-                }
+                SearchEverywhereEngine.items(
+                    for: tab,
+                    query: query,
+                    files: files,
+                    symbols: symbols,
+                    agentTouchedPaths: touchedPaths
+                )
             }.value
 
             guard let self, !Task.isCancelled, self.filterGeneration == generation else { return }
@@ -409,69 +364,6 @@ final class SearchEverywherePanelController: NSWindowController, NSWindowDelegat
                 self.tableView.scrollRowToVisible(0)
             }
         }
-    }
-
-    nonisolated private static func buildAllTabItems(
-        query: String,
-        files: [ProjectFileEntry],
-        symbols: [ProjectSymbolEntry],
-        agentTouchedPaths: Set<String>
-    ) -> [SearchEverywhereItem] {
-        if query.isEmpty {
-            var items: [SearchEverywhereItem] = []
-            items.reserveCapacity(100)
-            for symbol in symbols.prefix(30) {
-                items.append(.symbol(symbol))
-            }
-            for file in files.prefix(70) {
-                items.append(makeFileItem(file, agentTouchedPaths: agentTouchedPaths))
-            }
-            return items
-        }
-
-        var scored: [(item: SearchEverywhereItem, score: Int, isSymbol: Bool, nameLength: Int, sortKey: String)] = []
-        scored.reserveCapacity(160)
-
-        for symbol in symbols {
-            if let s = ProjectSymbolIndex.score(query: query, symbol: symbol) {
-                scored.append((.symbol(symbol), s, true, symbol.name.count, symbol.relativePath))
-            }
-        }
-
-        guard !Task.isCancelled else { return [] }
-
-        for file in files {
-            if let s = FuzzyMatcher.score(query: query, entry: file) {
-                scored.append((makeFileItem(file, agentTouchedPaths: agentTouchedPaths), s, false, file.fileName.count, file.relativePath))
-            }
-        }
-
-        guard !Task.isCancelled else { return [] }
-
-        scored.sort { lhs, rhs in
-            if lhs.score != rhs.score {
-                return lhs.score > rhs.score
-            }
-            if lhs.isSymbol != rhs.isSymbol {
-                return lhs.isSymbol
-            }
-            if lhs.nameLength != rhs.nameLength {
-                return lhs.nameLength < rhs.nameLength
-            }
-            return lhs.sortKey.localizedCaseInsensitiveCompare(rhs.sortKey) == .orderedAscending
-        }
-
-        return scored.prefix(100).map(\.item)
-    }
-
-    nonisolated private static func makeFileItem(
-        _ entry: ProjectFileEntry,
-        agentTouchedPaths: Set<String>
-    ) -> SearchEverywhereItem {
-        if agentTouchedPaths.isEmpty {
-            return .file(entry, isAgentTouched: false)
-        }
-        return .file(entry, isAgentTouched: agentTouchedPaths.contains(entry.resolvedPath))
     }
 
     private func moveSelection(delta: Int) {

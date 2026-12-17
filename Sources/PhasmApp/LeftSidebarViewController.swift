@@ -1,17 +1,6 @@
 import AppKit
 import PhasmCore
 
-struct GitHistoryViewState: Equatable {
-    var commits: [GitCommitSummary] = []
-    var isLoading: Bool = false
-    var hasMore: Bool = false
-    var fileFilterPath: String?
-    var expandedCommitHash: String?
-    var commitFilesByHash: [String: [GitCommitFileChange]] = [:]
-    var loadingCommitFilesHash: String?
-    var errorMessage: String?
-}
-
 @MainActor
 final class LeftSidebarViewController: NSViewController {
     var onToggleSidebar: (() -> Void)?

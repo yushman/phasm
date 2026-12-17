@@ -37,8 +37,7 @@ final class FindInFilesPanelController: NSWindowController, NSWindowDelegate, NS
     private var searchTask: Task<Void, Never>?
     private var previewTask: Task<Void, Never>?
     private var currentPreviewMatch: ProjectSearchMatch?
-    private var fileLinesCache: [URL: [String]] = [:]
-    private var fileLinesCacheOrder: [URL] = []
+    private var fileLinesCache = FileLinesLRUCache(maxEntries: maxCachedFiles)
     private var hasPositionedSplitDivider = false
 
     init() {
@@ -133,7 +132,7 @@ final class FindInFilesPanelController: NSWindowController, NSWindowDelegate, NS
                 tableView.selectRowIndexes(selected, byExtendingSelection: false)
             }
         }
-        if let match = currentPreviewMatch, let lines = fileLinesCache[match.url] {
+        if let match = currentPreviewMatch, let lines = fileLinesCache.lines(for: match.url) {
             renderPreview(match: match, lines: lines)
         }
     }
@@ -145,7 +144,6 @@ final class FindInFilesPanelController: NSWindowController, NSWindowDelegate, NS
         previewTask = nil
         clearPreview()
         fileLinesCache.removeAll()
-        fileLinesCacheOrder.removeAll()
         window?.orderOut(nil)
     }
 
@@ -602,7 +600,7 @@ final class FindInFilesPanelController: NSWindowController, NSWindowDelegate, NS
         currentPreviewMatch = match
         previewPathLabel.stringValue = "\(match.relativePath):\(match.line)"
 
-        if let cachedLines = fileLinesCache[match.url] {
+        if let cachedLines = fileLinesCache.lines(for: match.url) {
             renderPreview(match: match, lines: cachedLines)
             return
         }
@@ -611,14 +609,14 @@ final class FindInFilesPanelController: NSWindowController, NSWindowDelegate, NS
         let maxBytes = Self.maxPreviewFileSizeBytes
         previewTask = Task { [weak self] in
             let loaded: Result<[String], PreviewLoadError> = await Task.detached(priority: .userInitiated) {
-                Self.readFileLines(at: fileURL, maxBytes: maxBytes)
+                FilePreviewReader.readFileLines(at: fileURL, maxBytes: maxBytes)
             }.value
 
             guard !Task.isCancelled, let self, self.currentPreviewMatch == match else { return }
 
             switch loaded {
             case .success(let lines):
-                self.cacheFileLines(lines, for: fileURL)
+                self.fileLinesCache.insert(lines, for: fileURL)
                 self.renderPreview(match: match, lines: lines)
             case .failure(let error):
                 self.previewTextView.textStorage?.setAttributedString(NSAttributedString())
@@ -628,53 +626,6 @@ final class FindInFilesPanelController: NSWindowController, NSWindowDelegate, NS
                 self.previewEmptyLabel.isHidden = false
             }
         }
-    }
-
-    private enum PreviewLoadError: Error {
-        case tooLarge
-        case unreadable
-
-        var message: String {
-            switch self {
-            case .tooLarge:
-                return "File too large to preview"
-            case .unreadable:
-                return "Unable to preview file"
-            }
-        }
-    }
-
-    private nonisolated static func readFileLines(at url: URL, maxBytes: Int) -> Result<[String], PreviewLoadError> {
-        if let values = try? url.resourceValues(forKeys: [.fileSizeKey]),
-           let fileSize = values.fileSize,
-           fileSize > maxBytes
-        {
-            return .failure(.tooLarge)
-        }
-        guard let data = try? Data(contentsOf: url, options: .mappedIfSafe) else {
-            return .failure(.unreadable)
-        }
-        guard data.count <= maxBytes else {
-            return .failure(.tooLarge)
-        }
-        guard let content = String(data: data, encoding: .utf8) else {
-            return .failure(.unreadable)
-        }
-        let lines = content
-            .split(separator: "\n", omittingEmptySubsequences: false)
-            .map { $0.hasSuffix("\r") ? String($0.dropLast()) : String($0) }
-        return .success(lines)
-    }
-
-    private func cacheFileLines(_ lines: [String], for url: URL) {
-        if fileLinesCache[url] == nil {
-            fileLinesCacheOrder.append(url)
-            while fileLinesCacheOrder.count > Self.maxCachedFiles {
-                let evicted = fileLinesCacheOrder.removeFirst()
-                fileLinesCache.removeValue(forKey: evicted)
-            }
-        }
-        fileLinesCache[url] = lines
     }
 
     private func renderPreview(match: ProjectSearchMatch, lines: [String]) {

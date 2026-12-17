@@ -12,80 +12,6 @@ final class CustomThemeWindowController: NSWindowController, NSWindowDelegate, N
     var onApply: ((PhasmColorPalette) -> Bool)?
     var onDismiss: (() -> Void)?
 
-    private enum ColorField: CaseIterable {
-        case background
-        case elevatedBackground
-        case foreground
-        case secondaryForeground
-        case tertiaryForeground
-        case accent
-        case selectionBackground
-        case cursor
-        case keyword
-        case string
-        case comment
-        case number
-        case type
-        case function
-        case property
-        case constant
-        case punctuation
-
-        static let uiFields: [ColorField] = [
-            .background, .elevatedBackground, .foreground, .secondaryForeground,
-            .tertiaryForeground, .accent, .selectionBackground, .cursor,
-        ]
-
-        static let syntaxFields: [ColorField] = [
-            .keyword, .string, .comment, .number,
-            .type, .function, .property, .constant, .punctuation,
-        ]
-
-        var label: String {
-            switch self {
-            case .background: return "Background"
-            case .elevatedBackground: return "Elevated"
-            case .foreground: return "Foreground"
-            case .secondaryForeground: return "Secondary"
-            case .tertiaryForeground: return "Tertiary"
-            case .accent: return "Accent"
-            case .selectionBackground: return "Selection"
-            case .cursor: return "Cursor"
-            case .keyword: return "Keyword"
-            case .string: return "String"
-            case .comment: return "Comment"
-            case .number: return "Number"
-            case .type: return "Type"
-            case .function: return "Function"
-            case .property: return "Property"
-            case .constant: return "Constant"
-            case .punctuation: return "Punctuation"
-            }
-        }
-
-        func value(in palette: PhasmColorPalette) -> String {
-            switch self {
-            case .background: return palette.background
-            case .elevatedBackground: return palette.elevatedBackground
-            case .foreground: return palette.foreground
-            case .secondaryForeground: return palette.secondaryForeground
-            case .tertiaryForeground: return palette.tertiaryForeground
-            case .accent: return palette.accent
-            case .selectionBackground: return palette.selectionBackground
-            case .cursor: return palette.cursor
-            case .keyword: return palette.keyword
-            case .string: return palette.string
-            case .comment: return palette.comment
-            case .number: return palette.number
-            case .type: return palette.type
-            case .function: return palette.function
-            case .property: return palette.property
-            case .constant: return palette.constant
-            case .punctuation: return palette.punctuation
-            }
-        }
-    }
-
     private struct FieldRow {
         let field: ColorField
         let label: NSTextField
@@ -1000,58 +926,13 @@ final class CustomThemeWindowController: NSWindowController, NSWindowDelegate, N
         return result
     }
 
-    private static func sanitizedThemeName(_ raw: String) -> String {
-        raw.split(whereSeparator: \.isNewline)
-            .map { $0.trimmingCharacters(in: .whitespaces) }
-            .filter { !$0.isEmpty }
-            .joined(separator: " ")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
     private func buildPalette() -> PhasmColorPalette? {
-        let trimmedName = Self.sanitizedThemeName(nameField.stringValue)
-        guard !trimmedName.isEmpty, invalidFields.isEmpty else { return nil }
-
-        let resolvedID: String
-        if let existingCustomID,
-           trimmedName.caseInsensitiveCompare(initialName) == .orderedSame {
-            resolvedID = existingCustomID
-        } else {
-            var slug = AgentPreset.makeID(from: trimmedName)
-            if slug.isEmpty {
-                slug = "custom"
-            }
-            let reserved: Set<String> = ["system", "dark", "light", "ghostty"]
-            if reserved.contains(slug) {
-                slug = "\(slug)-custom"
-            }
-            resolvedID = slug
-        }
-
-        let bgHex = currentHexValues[.background] ?? "#141416"
-        let appearance = PhasmColorPalette.inferredAppearance(forBackgroundHex: bgHex)
-
-        return PhasmColorPalette(
-            id: resolvedID,
-            name: trimmedName,
-            appearance: appearance,
-            background: bgHex,
-            elevatedBackground: currentHexValues[.elevatedBackground] ?? bgHex,
-            foreground: currentHexValues[.foreground] ?? "#f2f2f5",
-            secondaryForeground: currentHexValues[.secondaryForeground] ?? "#8e9098",
-            tertiaryForeground: currentHexValues[.tertiaryForeground] ?? "#5e6068",
-            accent: currentHexValues[.accent] ?? "#4e8ef7",
-            selectionBackground: currentHexValues[.selectionBackground] ?? "#243655",
-            cursor: currentHexValues[.cursor] ?? "#f2f2f5",
-            keyword: currentHexValues[.keyword] ?? "#e06c75",
-            string: currentHexValues[.string] ?? "#e5c07b",
-            comment: currentHexValues[.comment] ?? "#676f7d",
-            number: currentHexValues[.number] ?? "#c678dd",
-            type: currentHexValues[.type] ?? "#56b6c2",
-            function: currentHexValues[.function] ?? "#98c379",
-            property: currentHexValues[.property] ?? "#61afef",
-            constant: currentHexValues[.constant] ?? "#c678dd",
-            punctuation: currentHexValues[.punctuation] ?? "#abb2bf"
+        PhasmThemeDraftValidator.buildPalette(
+            rawName: nameField.stringValue,
+            initialName: initialName,
+            existingCustomID: existingCustomID,
+            hexValues: currentHexValues,
+            invalidFields: invalidFields
         )
     }
 }

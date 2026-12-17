@@ -849,124 +849,38 @@ final class PhasmAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidat
     }
 
     private func toggleClaudeCodeHooks() {
-        guard isAgentControlEnabled else { return }
-        do {
-            if Self.areClaudeHooksInstalled() {
-                try ClaudeHooksInstaller.uninstall()
-                showAppAlert(
-                    title: "Claude Code Hooks Uninstalled",
-                    message: "Removed Phasm hooks from \(ClaudeHooksInstaller.defaultSettingsURL.path)."
-                )
-            } else {
-                guard let phasmPath = Self.resolvePhasmCLIPath() else {
-                    showAppAlert(
-                        title: "Cannot Install Claude Code Hooks",
-                        message: "Could not locate the phasm CLI binary next to the app executable.",
-                        style: .warning
-                    )
-                    return
-                }
-                try ClaudeHooksInstaller.install(phasmExecutablePath: phasmPath)
-                showAppAlert(
-                    title: "Claude Code Hooks Installed",
-                    message: "Added Phasm hooks to \(ClaudeHooksInstaller.defaultSettingsURL.path)."
-                )
-            }
-        } catch {
-            showAppErrorAlert(error)
-        }
+        toggleAgentHooks(.claudeCode)
     }
 
     private func toggleAntigravityHooks() {
-        guard isAgentControlEnabled else { return }
-        do {
-            if Self.areAntigravityHooksInstalled() {
-                try AgyHooksInstaller.uninstall()
-                showAppAlert(
-                    title: "Antigravity Hooks Uninstalled",
-                    message: "Removed Phasm hooks from \(AgyHooksInstaller.defaultHooksURL.path)."
-                )
-            } else {
-                guard let phasmPath = Self.resolvePhasmCLIPath() else {
-                    showAppAlert(
-                        title: "Cannot Install Antigravity Hooks",
-                        message: "Could not locate the phasm CLI binary next to the app executable.",
-                        style: .warning
-                    )
-                    return
-                }
-                try AgyHooksInstaller.install(phasmExecutablePath: phasmPath)
-                showAppAlert(
-                    title: "Antigravity Hooks Installed",
-                    message: "Added Phasm hooks to \(AgyHooksInstaller.defaultHooksURL.path)."
-                )
-            }
-        } catch {
-            showAppErrorAlert(error)
-        }
+        toggleAgentHooks(.antigravity)
     }
 
     private func toggleCodexHooks() {
-        guard isAgentControlEnabled else { return }
-        do {
-            let hooksURL = CodexHooksInstaller.defaultHooksURL
-            if Self.areCodexHooksInstalled(hooksURL: hooksURL) {
-                try CodexHooksInstaller.uninstall(hooksURL: hooksURL)
-                showAppAlert(
-                    title: "Codex Hooks Uninstalled",
-                    message: "Removed Phasm hooks from \(hooksURL.path)."
-                )
-            } else {
-                guard let phasmPath = Self.resolvePhasmCLIPath() else {
-                    showAppAlert(
-                        title: "Cannot Install Codex Hooks",
-                        message: "Could not locate the phasm CLI binary next to the app executable.",
-                        style: .warning
-                    )
-                    return
-                }
-                try CodexHooksInstaller.install(hooksURL: hooksURL, phasmExecutablePath: phasmPath)
-                showAppAlert(
-                    title: "Codex Hooks Installed",
-                    message: "Added Phasm hooks to \(hooksURL.path)."
-                )
-            }
-        } catch {
-            showAppErrorAlert(error)
-        }
+        toggleAgentHooks(.codex)
     }
 
     private func toggleOpenCodeHooks() {
+        toggleAgentHooks(.openCode)
+    }
+
+    private func toggleAgentHooks(_ provider: AgentHookProvider) {
         guard isAgentControlEnabled else { return }
         do {
-            let pluginURL = OpenCodeHooksInstaller.defaultPluginURL
-            if Self.areOpenCodeHooksInstalled(pluginURL: pluginURL) {
-                try OpenCodeHooksInstaller.uninstall(pluginURL: pluginURL)
-                showAppAlert(
-                    title: "OpenCode Hooks Uninstalled",
-                    message: "Removed Phasm plugin from \(pluginURL.path)."
-                )
-            } else {
-                guard let phasmPath = Self.resolvePhasmCLIPath() else {
-                    showAppAlert(
-                        title: "Cannot Install OpenCode Hooks",
-                        message: "Could not locate the phasm CLI binary next to the app executable.",
-                        style: .warning
-                    )
-                    return
-                }
-                try OpenCodeHooksInstaller.install(pluginURL: pluginURL, phasmExecutablePath: phasmPath)
-                showAppAlert(
-                    title: "OpenCode Hooks Installed",
-                    message: "Installed Phasm plugin in \(pluginURL.path)."
-                )
-            }
+            let outcome = try AgentHookManager.shared.toggle(provider)
+            showAppAlert(title: outcome.alertTitle, message: outcome.alertMessage)
+        } catch AgentHookManagerError.cliNotFound {
+            showAppAlert(
+                title: "Cannot Install \(provider.displayName) Hooks",
+                message: AgentHookManagerError.cliNotFound.localizedDescription,
+                style: .warning
+            )
         } catch {
             showAppErrorAlert(error)
         }
     }
 
-    private func toggleAgentHookFromOnboarding(_ provider: OnboardingAgentHookProvider) -> Result<Bool, Error> {
+    private func toggleAgentHookFromOnboarding(_ provider: AgentHookProvider) -> Result<Bool, Error> {
         if !isAgentControlEnabled {
             var editable = PhasmConfigWriter.EditableSettings(config: globalConfig)
             editable.enableAgentControl = true
@@ -974,69 +888,8 @@ final class PhasmAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidat
         }
 
         do {
-            switch provider {
-            case .claudeCode:
-                if Self.areClaudeHooksInstalled() {
-                    try ClaudeHooksInstaller.uninstall()
-                    return .success(false)
-                }
-                guard let phasmPath = Self.resolvePhasmCLIPath() else {
-                    return .failure(NSError(
-                        domain: "PhasmOnboardingHooks",
-                        code: 1,
-                        userInfo: [NSLocalizedDescriptionKey: "Could not locate the phasm CLI binary next to the app executable."]
-                    ))
-                }
-                try ClaudeHooksInstaller.install(phasmExecutablePath: phasmPath)
-                return .success(true)
-
-            case .codex:
-                let hooksURL = CodexHooksInstaller.defaultHooksURL
-                if Self.areCodexHooksInstalled(hooksURL: hooksURL) {
-                    try CodexHooksInstaller.uninstall(hooksURL: hooksURL)
-                    return .success(false)
-                }
-                guard let phasmPath = Self.resolvePhasmCLIPath() else {
-                    return .failure(NSError(
-                        domain: "PhasmOnboardingHooks",
-                        code: 1,
-                        userInfo: [NSLocalizedDescriptionKey: "Could not locate the phasm CLI binary next to the app executable."]
-                    ))
-                }
-                try CodexHooksInstaller.install(hooksURL: hooksURL, phasmExecutablePath: phasmPath)
-                return .success(true)
-
-            case .antigravity:
-                if Self.areAntigravityHooksInstalled() {
-                    try AgyHooksInstaller.uninstall()
-                    return .success(false)
-                }
-                guard let phasmPath = Self.resolvePhasmCLIPath() else {
-                    return .failure(NSError(
-                        domain: "PhasmOnboardingHooks",
-                        code: 1,
-                        userInfo: [NSLocalizedDescriptionKey: "Could not locate the phasm CLI binary next to the app executable."]
-                    ))
-                }
-                try AgyHooksInstaller.install(phasmExecutablePath: phasmPath)
-                return .success(true)
-
-            case .openCode:
-                let pluginURL = OpenCodeHooksInstaller.defaultPluginURL
-                if Self.areOpenCodeHooksInstalled(pluginURL: pluginURL) {
-                    try OpenCodeHooksInstaller.uninstall(pluginURL: pluginURL)
-                    return .success(false)
-                }
-                guard let phasmPath = Self.resolvePhasmCLIPath() else {
-                    return .failure(NSError(
-                        domain: "PhasmOnboardingHooks",
-                        code: 1,
-                        userInfo: [NSLocalizedDescriptionKey: "Could not locate the phasm CLI binary next to the app executable."]
-                    ))
-                }
-                try OpenCodeHooksInstaller.install(pluginURL: pluginURL, phasmExecutablePath: phasmPath)
-                return .success(true)
-            }
+            let outcome = try AgentHookManager.shared.toggle(provider)
+            return .success(outcome.isInstalled)
         } catch {
             return .failure(error)
         }
@@ -1080,55 +933,27 @@ final class PhasmAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidat
     }
 
     static func resolvePhasmCLIPath() -> String? {
-        if let execURL = Bundle.main.executableURL {
-            let candidate = execURL.deletingLastPathComponent().appendingPathComponent("phasm")
-            if FileManager.default.isExecutableFile(atPath: candidate.path) {
-                return candidate.path
-            }
-        }
-        if let firstArg = CommandLine.arguments.first {
-            let execURL = URL(fileURLWithPath: firstArg).standardizedFileURL
-            let candidate = execURL.deletingLastPathComponent().appendingPathComponent("phasm")
-            if FileManager.default.isExecutableFile(atPath: candidate.path) {
-                return candidate.path
-            }
-        }
-        return nil
+        AgentHookManager.shared.resolvePhasmCLIPath()
     }
 
     static func areClaudeHooksInstalled() -> Bool {
-        guard let phasmPath = resolvePhasmCLIPath() else { return false }
-        return ClaudeHooksInstaller.isInstalled(expectedExecutablePath: phasmPath)
+        AgentHookManager.shared.isInstalled(.claudeCode)
     }
 
     static func areAntigravityHooksInstalled() -> Bool {
-        guard let phasmPath = resolvePhasmCLIPath() else { return false }
-        return AgyHooksInstaller.isInstalled(expectedExecutablePath: phasmPath)
+        AgentHookManager.shared.isInstalled(.antigravity)
     }
 
     static func areCodexHooksInstalled(hooksURL: URL = CodexHooksInstaller.defaultHooksURL) -> Bool {
-        guard let phasmPath = resolvePhasmCLIPath() else { return false }
-        return CodexHooksInstaller.isInstalled(hooksURL: hooksURL, expectedExecutablePath: phasmPath)
+        AgentHookManager.shared.isInstalled(.codex, targetURL: hooksURL)
     }
 
     static func areOpenCodeHooksInstalled(pluginURL: URL = OpenCodeHooksInstaller.defaultPluginURL) -> Bool {
-        guard let phasmPath = resolvePhasmCLIPath() else { return false }
-        return OpenCodeHooksInstaller.isInstalled(pluginURL: pluginURL, expectedExecutablePath: phasmPath)
+        AgentHookManager.shared.isInstalled(.openCode, targetURL: pluginURL)
     }
 
     private func refreshInstalledHooksIfNeeded() {
-        guard !Self.isDevMode else { return }
-        guard let phasmPath = Self.resolvePhasmCLIPath() else { return }
-        _ = try? ClaudeHooksInstaller.refreshIfInstalled(phasmExecutablePath: phasmPath)
-        _ = try? AgyHooksInstaller.refreshIfInstalled(phasmExecutablePath: phasmPath)
-        _ = try? CodexHooksInstaller.refreshIfInstalled(
-            hooksURL: CodexHooksInstaller.defaultHooksURL,
-            phasmExecutablePath: phasmPath
-        )
-        _ = try? OpenCodeHooksInstaller.refreshIfInstalled(
-            pluginURL: OpenCodeHooksInstaller.defaultPluginURL,
-            phasmExecutablePath: phasmPath
-        )
+        AgentHookManager.shared.refreshInstalledHooksIfNeeded(isDevMode: Self.isDevMode)
     }
 
     private var preferredAlertWindow: NSWindow? {
@@ -2341,19 +2166,24 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     var hasConfirmedTermination = false
 
     private var fileWatchers: [UUID: FileWatcher] = [:]
-    private var pendingWatchedChanges: [UUID: [URL]] = [:]
-    private var pendingWatchedGitMetadataChanges: Set<UUID> = []
-    private var pendingWatchedChangeTasks: [UUID: Task<Void, Never>] = [:]
+    private lazy var workspaceChangeCoalescer = WorkspaceChangeCoalescer { [weak self] batch in
+        self?.handleCoalescedWatchedChanges(batch)
+    }
     private var gitStatuses: [UUID: GitRepositoryStatus] = [:]
     private var gitBranches: [UUID: [String]] = [:]
     private var gitRemoteBranches: [UUID: [String]] = [:]
     private var gitRecentBranches: [UUID: [String]] = [:]
     private var gitStashes: [UUID: [GitStashEntry]] = [:]
-    private var turnDiffTrackers: [UUID: WorkspaceTurnDiffTracker] = [:]
-    private var turnDiffBaselineGenerations: [UUID: UInt64] = [:]
-    private var turnDiffCaptureGenerations: [UUID: UInt64] = [:]
-    private var turnDiffBaselineTasks: [UUID: Task<Void, Never>] = [:]
-    private var turnDiffCaptureTasks: [UUID: Task<Void, Never>] = [:]
+    private lazy var turnDiffCoordinator = TurnDiffCoordinator(
+        gitService: gitService,
+        isWorkspaceValid: { [weak self] workspaceID in
+            guard let self, !self.isTerminating else { return false }
+            return self.appState.workspaces.contains(where: { $0.id == workspaceID })
+        },
+        onSnapshotDidChange: { [weak self] _ in
+            self?.syncUI()
+        }
+    )
     private var gitWorktrees: [UUID: [WorkspaceWorktreeSummary]] = [:]
     private var activeGitTab: GitPanelTab = .changes
     private var gitHistoryStates: [UUID: GitHistoryViewState] = [:]
@@ -2714,12 +2544,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             notificationOutsideClickMonitor = nil
         }
 
-        for task in pendingWatchedChangeTasks.values {
-            task.cancel()
-        }
-        pendingWatchedChangeTasks.removeAll()
-        pendingWatchedChanges.removeAll()
-        pendingWatchedGitMetadataChanges.removeAll()
+        workspaceChangeCoalescer.cancelAll()
 
         for task in gitRefreshTasks.values {
             task.cancel()
@@ -2728,14 +2553,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         pendingGitRefreshWorkspaces.removeAll()
         pendingGitRefreshIncludeWorktrees.removeAll()
 
-        for task in turnDiffBaselineTasks.values {
-            task.cancel()
-        }
-        turnDiffBaselineTasks.removeAll()
-        for task in turnDiffCaptureTasks.values {
-            task.cancel()
-        }
-        turnDiffCaptureTasks.removeAll()
+        turnDiffCoordinator.cancelAndResetAll(terminating: true)
 
         for watcher in fileWatchers.values {
             watcher.stop()
@@ -2822,12 +2640,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     }
 
     func containsWorkspace(containingFileURL fileURL: URL) -> Bool {
-        let resolvedFilePath = fileURL.resolvingSymlinksInPath().path
-        return appState.workspaces.contains { ws in
-            let rootPath = ws.rootURL.resolvingSymlinksInPath().path
-            let prefix = rootPath.hasSuffix("/") ? rootPath : rootPath + "/"
-            return resolvedFilePath == rootPath || resolvedFilePath.hasPrefix(prefix)
-        }
+        TerminalControlEnvironment.containsWorkspace(containingFileURL: fileURL, in: appState)
     }
 
     func terminalLocation(forSessionID sessionID: UUID) -> (workspaceID: UUID, tabID: UUID)? {
@@ -2850,46 +2663,24 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         for workspace: WorkspaceContext,
         session: TerminalSession
     ) -> [String: String] {
-        guard let socketPath = activeControlSocketPath() else {
-            return [:]
-        }
-
-        var env: [String: String] = [
-            "PHASM_SOCKET": socketPath,
-            "PHASM_SESSION_ID": session.id.uuidString,
-            "PHASM_WORKSPACE_ID": workspace.id.uuidString,
-        ]
-
-        if let phasmPath = PhasmAppDelegate.resolvePhasmCLIPath() {
-            env["PHASM_CLI"] = phasmPath
-            let binDir = URL(fileURLWithPath: phasmPath).deletingLastPathComponent().path
-            let existingPath = ProcessInfo.processInfo.environment["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin"
-            let pathComponents = existingPath.split(separator: ":").map(String.init)
-            if !pathComponents.contains(binDir) {
-                env["PATH"] = "\(binDir):\(existingPath)"
-            }
-        }
-
-        return env
+        TerminalControlEnvironment.buildEnvironment(
+            socketPath: activeControlSocketPath(),
+            sessionID: session.id,
+            workspaceID: workspace.id,
+            phasmCLIPath: PhasmAppDelegate.resolvePhasmCLIPath()
+        )
     }
 
     private func writeClaudeHookSettings(sessionID: UUID, phasmPath: String) -> URL? {
-        guard let data = try? ClaudeHooksConfig.settingsJSONData(
-            phasmExecutablePath: phasmPath,
+        guard let url = TerminalControlEnvironment.writeClaudeHookSettings(
             sessionID: sessionID,
+            phasmExecutablePath: phasmPath,
             socketPath: activeControlSocketPath()
         ) else {
             return nil
         }
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("phasm-claude-hooks-\(sessionID.uuidString).json", isDirectory: false)
-        do {
-            try data.write(to: url, options: .atomic)
-            temporaryHookSettingsURLs.append(url)
-            return url
-        } catch {
-            return nil
-        }
+        temporaryHookSettingsURLs.append(url)
+        return url
     }
 
     func handleControlEvent(_ event: ControlAgentEvent) -> Bool {
@@ -2946,91 +2737,13 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         guard let workspace = appState.workspaces.first(where: { $0.id == workspaceID }) else {
             return
         }
-        let rootURL = workspace.rootURL
-        guard gitStatuses[workspaceID] != nil
-            || FileManager.default.fileExists(atPath: rootURL.appendingPathComponent(".git").path)
-        else {
-            return
-        }
-        var tracker = turnDiffTrackers[workspaceID] ?? WorkspaceTurnDiffTracker()
-        let action = tracker.handleStatusTransition(from: previousStatus, to: newStatus)
-        turnDiffTrackers[workspaceID] = tracker
-        executeTurnDiffAction(action, workspaceID: workspaceID, rootURL: rootURL)
-    }
-
-    private func executeTurnDiffAction(
-        _ action: WorkspaceTurnDiffAction,
-        workspaceID: UUID,
-        rootURL: URL
-    ) {
-        let service = gitService
-        switch action {
-        case .none:
-            return
-
-        case .captureBaseline:
-            turnDiffBaselineTasks.removeValue(forKey: workspaceID)?.cancel()
-            let generation = (turnDiffBaselineGenerations[workspaceID] ?? 0) &+ 1
-            turnDiffBaselineGenerations[workspaceID] = generation
-            turnDiffBaselineTasks[workspaceID] = Task(priority: .utility) { [weak self] in
-                let treeSHA = try? await service.captureWorkingTreeSnapshot(in: rootURL)
-                guard let self,
-                      !Task.isCancelled,
-                      !self.isTerminating,
-                      self.turnDiffBaselineGenerations[workspaceID] == generation,
-                      self.appState.workspaces.contains(where: { $0.id == workspaceID })
-                else {
-                    return
-                }
-                self.turnDiffBaselineTasks.removeValue(forKey: workspaceID)
-                var tracker = self.turnDiffTrackers[workspaceID] ?? WorkspaceTurnDiffTracker()
-                let nextAction = tracker.completeBaselineCapture(treeSHA: treeSHA)
-                self.turnDiffTrackers[workspaceID] = tracker
-                self.executeTurnDiffAction(nextAction, workspaceID: workspaceID, rootURL: rootURL)
-            }
-
-        case .captureAfter(let baselineTreeSHA, let finalize):
-            turnDiffCaptureTasks.removeValue(forKey: workspaceID)?.cancel()
-            let generation = (turnDiffCaptureGenerations[workspaceID] ?? 0) &+ 1
-            turnDiffCaptureGenerations[workspaceID] = generation
-            turnDiffCaptureTasks[workspaceID] = Task(priority: .utility) { [weak self] in
-                let snapshot: GitTurnSnapshot?
-                if let afterTreeSHA = try? await service.captureWorkingTreeSnapshot(in: rootURL),
-                   !Task.isCancelled,
-                   let files = try? await service.treeDiffFiles(
-                       in: rootURL,
-                       from: baselineTreeSHA,
-                       to: afterTreeSHA
-                   )
-                {
-                    snapshot = GitTurnSnapshot(
-                        baselineTreeSHA: baselineTreeSHA,
-                        afterTreeSHA: afterTreeSHA,
-                        files: files,
-                        isInProgress: !finalize
-                    )
-                } else {
-                    snapshot = nil
-                }
-                guard let self,
-                      !Task.isCancelled,
-                      !self.isTerminating,
-                      self.turnDiffCaptureGenerations[workspaceID] == generation,
-                      self.appState.workspaces.contains(where: { $0.id == workspaceID })
-                else {
-                    return
-                }
-                self.turnDiffCaptureTasks.removeValue(forKey: workspaceID)
-                guard let snapshot else { return }
-                var tracker = self.turnDiffTrackers[workspaceID] ?? WorkspaceTurnDiffTracker()
-                let previous = tracker.lastNonEmptySnapshot
-                tracker.applyCapturedSnapshot(snapshot)
-                self.turnDiffTrackers[workspaceID] = tracker
-                if tracker.lastNonEmptySnapshot != previous {
-                    self.syncUI()
-                }
-            }
-        }
+        turnDiffCoordinator.handleStatusTransition(
+            workspaceID: workspaceID,
+            rootURL: workspace.rootURL,
+            hasGitRepository: gitStatuses[workspaceID] != nil,
+            previousStatus: previousStatus,
+            newStatus: newStatus
+        )
     }
 
     private func postAgentStatusNotificationIfNeeded(
@@ -3096,18 +2809,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     }
 
     private func resolveWorkspaceID(forFileURL fileURL: URL, sessionID: UUID?) -> UUID? {
-        if let sessionID, let wsID = appState.workspaceID(forSessionID: sessionID) {
-            return wsID
-        }
-        let resolvedFilePath = fileURL.resolvingSymlinksInPath().path
-        if let match = appState.workspaces.first(where: { ws in
-            let rootPath = ws.rootURL.resolvingSymlinksInPath().path
-            let prefix = rootPath.hasSuffix("/") ? rootPath : rootPath + "/"
-            return resolvedFilePath == rootPath || resolvedFilePath.hasPrefix(prefix)
-        }) {
-            return match.id
-        }
-        return appState.activeWorkspaceID ?? appState.workspaces.first?.id
+        TerminalControlEnvironment.resolveWorkspaceID(
+            forFileURL: fileURL,
+            sessionID: sessionID,
+            in: appState
+        )
     }
 
     func jumpToNextAttentionTerminal() {
@@ -4626,14 +4332,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     }
 
     private func closeWorkspaceWithoutConfirmation(id workspaceID: UUID) {
-        pendingWatchedChangeTasks.removeValue(forKey: workspaceID)?.cancel()
-        pendingWatchedChanges.removeValue(forKey: workspaceID)
-        pendingWatchedGitMetadataChanges.remove(workspaceID)
+        workspaceChangeCoalescer.cancel(for: workspaceID)
         gitRefreshTasks.removeValue(forKey: workspaceID)?.cancel()
         pendingGitRefreshWorkspaces.remove(workspaceID)
         pendingGitRefreshIncludeWorktrees.remove(workspaceID)
-        turnDiffBaselineTasks.removeValue(forKey: workspaceID)?.cancel()
-        turnDiffCaptureTasks.removeValue(forKey: workspaceID)?.cancel()
+        turnDiffCoordinator.cancelAndReset(workspaceID: workspaceID)
         if let watcher = fileWatchers.removeValue(forKey: workspaceID) {
             watcher.stop()
         }
@@ -4652,9 +4355,6 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         gitRemoteBranches.removeValue(forKey: workspaceID)
         gitRecentBranches.removeValue(forKey: workspaceID)
         gitStashes.removeValue(forKey: workspaceID)
-        turnDiffTrackers.removeValue(forKey: workspaceID)
-        turnDiffBaselineGenerations.removeValue(forKey: workspaceID)
-        turnDiffCaptureGenerations.removeValue(forKey: workspaceID)
         gitWorktrees.removeValue(forKey: workspaceID)
         gitHistoryStates.removeValue(forKey: workspaceID)
         gitHistoryGenerations.removeValue(forKey: workspaceID)
@@ -5363,12 +5063,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     }
 
     private func applyLoadedProject(_ project: PhasmProject) {
-        for task in pendingWatchedChangeTasks.values {
-            task.cancel()
-        }
-        pendingWatchedChangeTasks.removeAll()
-        pendingWatchedChanges.removeAll()
-        pendingWatchedGitMetadataChanges.removeAll()
+        workspaceChangeCoalescer.cancelAll()
 
         for task in gitRefreshTasks.values {
             task.cancel()
@@ -5377,14 +5072,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         pendingGitRefreshWorkspaces.removeAll()
         pendingGitRefreshIncludeWorktrees.removeAll()
 
-        for task in turnDiffBaselineTasks.values {
-            task.cancel()
-        }
-        turnDiffBaselineTasks.removeAll()
-        for task in turnDiffCaptureTasks.values {
-            task.cancel()
-        }
-        turnDiffCaptureTasks.removeAll()
+        turnDiffCoordinator.cancelAndResetAll()
         for watcher in fileWatchers.values {
             watcher.stop()
         }
@@ -5394,9 +5082,6 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         gitRemoteBranches.removeAll()
         gitRecentBranches.removeAll()
         gitStashes.removeAll()
-        turnDiffTrackers.removeAll()
-        turnDiffBaselineGenerations.removeAll()
-        turnDiffCaptureGenerations.removeAll()
         gitWorktrees.removeAll()
         gitHistoryStates.removeAll()
         gitHistoryGenerations.removeAll()
@@ -5534,12 +5219,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             debounceInterval: 0.15,
             onGitMetadataChange: { [weak self] in
                 Task { @MainActor [weak self] in
-                    self?.handleGitMetadataChange(in: workspaceID)
+                    self?.workspaceChangeCoalescer.enqueueGitMetadataChange(in: workspaceID)
                 }
             },
             onChange: { [weak self] changedURLs in
                 Task { @MainActor [weak self] in
-                    self?.enqueueWatchedChanges(changedURLs, in: workspaceID)
+                    self?.workspaceChangeCoalescer.enqueueChanges(changedURLs, in: workspaceID)
                 }
             }
         )
@@ -5547,47 +5232,16 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         fileWatchers[workspaceID] = watcher
     }
 
-    private func handleGitMetadataChange(in workspaceID: UUID) {
-        pendingWatchedGitMetadataChanges.insert(workspaceID)
-        scheduleWatchedChangeFlush(for: workspaceID)
-    }
-
-    private func enqueueWatchedChanges(_ urls: [URL], in workspaceID: UUID) {
-        guard !urls.isEmpty else { return }
-        pendingWatchedChanges[workspaceID, default: []].append(contentsOf: urls)
-        scheduleWatchedChangeFlush(for: workspaceID)
-    }
-
-    private func scheduleWatchedChangeFlush(for workspaceID: UUID) {
-        guard pendingWatchedChangeTasks[workspaceID] == nil else { return }
-        pendingWatchedChangeTasks[workspaceID] = Task { @MainActor [weak self] in
-            await Task.yield()
-            guard let self, !Task.isCancelled else { return }
-            self.flushWatchedChanges(in: workspaceID)
-        }
-    }
-
-    private func flushWatchedChanges(in workspaceID: UUID) {
-        pendingWatchedChangeTasks.removeValue(forKey: workspaceID)
-        let pendingURLs = pendingWatchedChanges.removeValue(forKey: workspaceID) ?? []
-        let hasGitMetadataChange = pendingWatchedGitMetadataChanges.remove(workspaceID) != nil
-        guard !pendingURLs.isEmpty || hasGitMetadataChange else {
-            return
-        }
-        if !pendingURLs.isEmpty {
-            var seen: Set<URL> = []
-            var uniqueURLs: [URL] = []
-            uniqueURLs.reserveCapacity(pendingURLs.count)
-            for url in pendingURLs {
-                let normalized = url.standardizedFileURL
-                if seen.insert(normalized).inserted {
-                    uniqueURLs.append(normalized)
-                }
-            }
-            handleWatchedChanges(uniqueURLs, in: workspaceID, includeWorktrees: hasGitMetadataChange)
-        } else if hasGitMetadataChange {
-            refreshGitState(for: workspaceID, includeWorktrees: true)
-            if let workspace = appState.workspaces.first(where: { $0.id == workspaceID }) {
+    private func handleCoalescedWatchedChanges(_ batch: WorkspaceChangeBatch) {
+        if !batch.changedURLs.isEmpty {
+            handleWatchedChanges(
+                batch.changedURLs,
+                in: batch.workspaceID,
+                includeWorktrees: batch.hasGitMetadataChange
+            )
+        } else if batch.hasGitMetadataChange {
+            refreshGitState(for: batch.workspaceID, includeWorktrees: true)
+            if let workspace = appState.workspaces.first(where: { $0.id == batch.workspaceID }) {
                 refreshOpenDiffTabs(in: workspace)
             }
         }
@@ -7492,16 +7146,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             gitRefreshTasks.removeValue(forKey: workspaceID)?.cancel()
             pendingGitRefreshWorkspaces.remove(workspaceID)
             pendingGitRefreshIncludeWorktrees.remove(workspaceID)
-            turnDiffBaselineTasks.removeValue(forKey: workspaceID)?.cancel()
-            turnDiffCaptureTasks.removeValue(forKey: workspaceID)?.cancel()
+            turnDiffCoordinator.cancelAndReset(workspaceID: workspaceID)
             gitStatuses.removeValue(forKey: workspaceID)
             gitBranches.removeValue(forKey: workspaceID)
             gitRemoteBranches.removeValue(forKey: workspaceID)
             gitRecentBranches.removeValue(forKey: workspaceID)
             gitStashes.removeValue(forKey: workspaceID)
-            turnDiffTrackers.removeValue(forKey: workspaceID)
-            turnDiffBaselineGenerations.removeValue(forKey: workspaceID)
-            turnDiffCaptureGenerations.removeValue(forKey: workspaceID)
             gitWorktrees.removeValue(forKey: workspaceID)
             gitHistoryStates.removeValue(forKey: workspaceID)
             gitHistoryGenerations.removeValue(forKey: workspaceID)
@@ -7816,7 +7466,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             }
 
         case .turnDiff(let baselineTreeSHA, let afterTreeSHA, let path):
-            guard let snapshot = turnDiffTrackers[workspace.id]?.lastNonEmptySnapshot,
+            guard let snapshot = turnDiffCoordinator.lastNonEmptySnapshot(for: workspace.id),
                   snapshot.baselineTreeSHA == baselineTreeSHA,
                   snapshot.afterTreeSHA == afterTreeSHA,
                   let targetFile = snapshot.adjacentFile(for: path, delta: delta)
@@ -8004,7 +7654,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         case .turnDiff(let baselineTreeSHA, let afterTreeSHA, let path):
             let generation = (diffLoadGenerations[tabID] ?? 0) &+ 1
             diffLoadGenerations[tabID] = generation
-            let previousPath = turnDiffTrackers[workspaceID]?.lastNonEmptySnapshot?.files
+            let previousPath = turnDiffCoordinator.lastNonEmptySnapshot(for: workspaceID)?.files
                 .first(where: { $0.path == path })?.previousPath
 
             Task { [weak self] in
@@ -8484,7 +8134,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         let activeRemoteBranches = activeWorkspace.flatMap { gitRemoteBranches[$0.id] } ?? []
         let activeRecentBranches = activeWorkspace.flatMap { gitRecentBranches[$0.id] } ?? []
         let activeStashes = activeWorkspace.flatMap { gitStashes[$0.id] } ?? []
-        let activeLastTurnSnapshot = activeWorkspace.flatMap { turnDiffTrackers[$0.id]?.lastNonEmptySnapshot }
+        let activeLastTurnSnapshot = activeWorkspace.flatMap { turnDiffCoordinator.lastNonEmptySnapshot(for: $0.id) }
         let activeHistory = activeWorkspace.flatMap { gitHistoryStates[$0.id] } ?? GitHistoryViewState()
         let isGitRemoteBusy = activeWorkspace.map { busyGitRemoteWorkspaces.contains($0.id) } ?? false
         let gitChangesCount = activeGitStatus?.entries.count ?? 0

@@ -2,62 +2,6 @@ import AppKit
 import PhasmCore
 import WebKit
 
-enum CookbookResourceLocator {
-    static func resolveDirectoryURL() -> URL? {
-        let fm = FileManager.default
-
-        if let bundledURL = Bundle.main.resourceURL?.appendingPathComponent("Cookbook", isDirectory: true),
-           containsMarkdownFiles(at: bundledURL, fileManager: fm)
-        {
-            return bundledURL
-        }
-
-        var searchBases: [URL] = []
-        if let executableDir = Bundle.main.executableURL?.deletingLastPathComponent() {
-            searchBases.append(executableDir)
-        }
-        searchBases.append(Bundle.main.bundleURL)
-        searchBases.append(URL(fileURLWithPath: fm.currentDirectoryPath, isDirectory: true))
-
-        var visited: Set<String> = []
-        for base in searchBases {
-            var current = base.standardizedFileURL
-            for _ in 0..<7 {
-                let candidate = current.appendingPathComponent("docs/cookbook", isDirectory: true)
-                let key = candidate.path
-                if visited.insert(key).inserted, containsMarkdownFiles(at: candidate, fileManager: fm) {
-                    return candidate
-                }
-                let parent = current.deletingLastPathComponent()
-                if parent.path == current.path {
-                    break
-                }
-                current = parent
-            }
-        }
-
-        return nil
-    }
-
-    static func loadBundledIndex() -> CookbookIndex {
-        guard let dirURL = resolveDirectoryURL() else {
-            return .empty
-        }
-        return CookbookIndex.load(from: dirURL)
-    }
-
-    private static func containsMarkdownFiles(at url: URL, fileManager: FileManager) -> Bool {
-        var isDir: ObjCBool = false
-        guard fileManager.fileExists(atPath: url.path, isDirectory: &isDir), isDir.boolValue else {
-            return false
-        }
-        guard let items = try? fileManager.contentsOfDirectory(atPath: url.path) else {
-            return false
-        }
-        return items.contains { $0.lowercased().hasSuffix(".md") }
-    }
-}
-
 @MainActor
 final class CookbookWindowController: NSWindowController, NSWindowDelegate, NSTableViewDataSource, NSTableViewDelegate, WKNavigationDelegate, PhasmThemeRefreshable {
     var onDismiss: (() -> Void)?

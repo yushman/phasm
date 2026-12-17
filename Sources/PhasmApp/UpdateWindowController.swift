@@ -20,7 +20,7 @@ final class UpdateWindowController: NSWindowController, NSWindowDelegate, PhasmT
 
     private var mode: Mode
     private var activeInstallTask: Task<Void, Never>?
-    private var activeDownloadCoordinator: UpdateDownloadCoordinator?
+    private var activeInstaller: AppUpdateInstaller?
     private var isInstalling = false
 
     private let updateWindow: UpdatePanelWindow
@@ -450,8 +450,8 @@ final class UpdateWindowController: NSWindowController, NSWindowDelegate, PhasmT
     // MARK: - Download, Verify, Extract, Swap & Relaunch
 
     private func cancelActiveInstall() {
-        activeDownloadCoordinator?.cancel()
-        activeDownloadCoordinator = nil
+        activeInstaller?.cancel()
+        activeInstaller = nil
         activeInstallTask?.cancel()
         activeInstallTask = nil
         isInstalling = false
@@ -471,127 +471,30 @@ final class UpdateWindowController: NSWindowController, NSWindowDelegate, PhasmT
         progressBar.doubleValue = 0
         statusLabel.stringValue = "Downloading \(release.zipAssetName)…"
 
-        let stagingDirectory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("phasm-update-\(UUID().uuidString)", isDirectory: true)
-        let downloadedZipURL = stagingDirectory.appendingPathComponent(release.zipAssetName)
+        let installer = AppUpdateInstaller()
+        activeInstaller = installer
 
-        activeInstallTask = Task { [weak self] in
+        activeInstallTask = Task { [weak self, installer] in
             do {
-                try FileManager.default.createDirectory(at: stagingDirectory, withIntermediateDirectories: true)
-
-                guard let shaURL = release.sha256DownloadURL else {
-                    throw AppUpdateError.missingChecksum
-                }
-
-                // 1. Download archive with live progress
-                let performZipDownload: (URL, String?) async throws -> Void = { [weak self] url, acceptHeader in
-                    let coordinator = UpdateDownloadCoordinator()
-                    await MainActor.run { [weak self] in
-                        self?.activeDownloadCoordinator = coordinator
-                    }
-
-                    try await coordinator.download(
-                        from: url,
-                        to: downloadedZipURL,
-                        acceptHeader: acceptHeader,
-                        onProgress: { [weak self, weak coordinator] written, expected in
-                            Task { @MainActor [weak self, weak coordinator] in
-                                guard let self,
-                                      self.isInstalling,
-                                      let coordinator,
-                                      self.activeDownloadCoordinator === coordinator else {
-                                    return
-                                }
-                                let writtenStr = ByteCountFormatter.string(fromByteCount: written, countStyle: .file)
-                                if expected > 0 {
-                                    let fraction = min(1.0, max(0.0, Double(written) / Double(expected)))
-                                    self.progressBar.isIndeterminate = false
-                                    self.progressBar.doubleValue = fraction
-                                    let totalStr = ByteCountFormatter.string(fromByteCount: expected, countStyle: .file)
-                                    self.statusLabel.stringValue = "Downloading \(release.zipAssetName)… \(writtenStr) / \(totalStr)"
-                                } else {
-                                    self.progressBar.isIndeterminate = true
-                                    self.progressBar.startAnimation(nil)
-                                    self.statusLabel.stringValue = "Downloading \(release.zipAssetName)… \(writtenStr)"
-                                }
-                            }
-                        }
-                    )
-                }
-
-                if let zipAPIURL = release.zipAPIURL, zipAPIURL != release.zipDownloadURL {
-                    do {
-                        try await performZipDownload(zipAPIURL, "application/octet-stream")
-                    } catch AppUpdateError.httpError, AppUpdateError.rateLimited {
-                        try Task.checkCancellation()
-                        await MainActor.run { [weak self] in
-                            guard let self else { return }
-                            self.activeDownloadCoordinator = nil
-                            self.progressBar.stopAnimation(nil)
-                            self.progressBar.isIndeterminate = false
-                            self.progressBar.doubleValue = 0
-                            self.statusLabel.stringValue = "Downloading \(release.zipAssetName)…"
-                        }
-                        try await performZipDownload(release.zipDownloadURL, nil)
-                    }
-                } else {
-                    try await performZipDownload(release.zipDownloadURL, nil)
-                }
-
-                try Task.checkCancellation()
-
-                // 2. Fetch expected SHA-256 and verify file off main actor
-                await MainActor.run { [weak self] in
-                    guard let self else { return }
-                    self.activeDownloadCoordinator = nil
-                    self.progressBar.isIndeterminate = true
-                    self.progressBar.startAnimation(nil)
-                    self.statusLabel.stringValue = "Verifying SHA-256 checksum…"
-                }
-
-                let expectedSHA = try await AppUpdateService.fetchExpectedSHA256(
-                    apiURL: release.sha256APIURL,
-                    browserURL: shaURL
-                )
-                try Task.checkCancellation()
-
-                let actualSHA = try await Task.detached(priority: .userInitiated) {
-                    try AppUpdateService.sha256Hex(forFileAt: downloadedZipURL)
-                }.value
-
-                guard actualSHA == expectedSHA else {
-                    throw AppUpdateError.checksumMismatch(expected: expectedSHA, actual: actualSHA)
-                }
-
-                try Task.checkCancellation()
-
-                // 3. Extract Phasm.app via ditto
-                await MainActor.run { [weak self] in
-                    self?.statusLabel.stringValue = "Extracting update…"
-                }
-
-                let extractDir = stagingDirectory.appendingPathComponent("extracted", isDirectory: true)
-                let newAppURL = try await Task.detached(priority: .userInitiated) {
-                    try AppUpdateService.extractAppBundle(fromZip: downloadedZipURL, to: extractDir)
-                }.value
-
-                try Task.checkCancellation()
-
-                // 4. Launch detached swap & relaunch helper, then terminate
-                await MainActor.run { [weak self] in
-                    guard let self else { return }
-                    self.laterButton.isEnabled = false
-                    self.statusLabel.stringValue = "Installing and relaunching Phasm…"
-                }
-
-                try AppUpdateService.launchSwapAndRelaunchHelper(
+                try await installer.install(
+                    release: release,
                     currentAppURL: currentAppURL,
-                    newAppURL: newAppURL,
-                    stagingDirectory: stagingDirectory
+                    onStage: { [weak self, weak installer = installer] stage in
+                        Task { @MainActor [weak self, weak installer] in
+                            guard let self,
+                                  self.isInstalling,
+                                  let installer,
+                                  self.activeInstaller === installer else {
+                                return
+                            }
+                            self.applyInstallStage(stage)
+                        }
+                    }
                 )
 
                 await MainActor.run { [weak self] in
                     guard let self else { return }
+                    self.activeInstaller = nil
                     self.isInstalling = false
                     if let onRequestRelaunch = self.onRequestRelaunch {
                         onRequestRelaunch()
@@ -600,13 +503,14 @@ final class UpdateWindowController: NSWindowController, NSWindowDelegate, PhasmT
                     }
                 }
             } catch is CancellationError {
-                try? FileManager.default.removeItem(at: stagingDirectory)
+                await MainActor.run { [weak self] in
+                    self?.activeInstaller = nil
+                }
             } catch {
                 Self.logger.error("Update download/install failed for \(release.tagName, privacy: .public): \(error.localizedDescription, privacy: .public)")
-                try? FileManager.default.removeItem(at: stagingDirectory)
                 await MainActor.run { [weak self] in
                     guard let self else { return }
-                    self.activeDownloadCoordinator = nil
+                    self.activeInstaller = nil
                     self.isInstalling = false
                     self.progressBar.stopAnimation(nil)
                     self.mode = .error(message: error.localizedDescription, release: release)
@@ -615,144 +519,38 @@ final class UpdateWindowController: NSWindowController, NSWindowDelegate, PhasmT
             }
         }
     }
-}
 
-// MARK: - Download Coordinator
-
-private final class UpdateDownloadCoordinator: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
-    private let lock = NSLock()
-    private var session: URLSession?
-    private var task: URLSessionDownloadTask?
-    private var destinationURL: URL?
-    private var progressHandler: (@Sendable (Int64, Int64) -> Void)?
-    private var continuation: CheckedContinuation<Void, Error>?
-    private var isCancelled = false
-
-    func download(
-        from url: URL,
-        to destinationURL: URL,
-        acceptHeader: String? = nil,
-        onProgress: @escaping @Sendable (Int64, Int64) -> Void
-    ) async throws {
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            lock.lock()
-            if isCancelled {
-                lock.unlock()
-                continuation.resume(throwing: CancellationError())
+    private func applyInstallStage(_ stage: AppUpdateInstallStage) {
+        switch stage {
+        case .downloading(let assetName, let written, let expected):
+            if written == 0, expected == 0 {
+                progressBar.stopAnimation(nil)
+                progressBar.isIndeterminate = false
+                progressBar.doubleValue = 0
+                statusLabel.stringValue = "Downloading \(assetName)…"
                 return
             }
-            self.destinationURL = destinationURL
-            self.progressHandler = onProgress
-            self.continuation = continuation
-
-            let config = AppUpdateService.makeURLSessionConfiguration()
-            config.timeoutIntervalForRequest = 30
-            config.timeoutIntervalForResource = 600
-            let session = URLSession(configuration: config, delegate: self, delegateQueue: nil)
-            self.session = session
-
-            var request = URLRequest(url: url)
-            if let acceptHeader {
-                request.setValue(acceptHeader, forHTTPHeaderField: "Accept")
-            }
-            request.setValue("Phasm/\(AppUpdateService.currentAppVersion())", forHTTPHeaderField: "User-Agent")
-            let downloadTask = session.downloadTask(with: request)
-            self.task = downloadTask
-            lock.unlock()
-
-            downloadTask.resume()
-        }
-    }
-
-    func cancel() {
-        lock.lock()
-        isCancelled = true
-        let activeTask = task
-        let activeSession = session
-        let cont = continuation
-        continuation = nil
-        task = nil
-        session = nil
-        lock.unlock()
-
-        activeTask?.cancel()
-        activeSession?.invalidateAndCancel()
-        cont?.resume(throwing: CancellationError())
-    }
-
-    private func finish(with result: Result<Void, Error>) {
-        lock.lock()
-        let cont = continuation
-        let activeSession = session
-        continuation = nil
-        task = nil
-        session = nil
-        progressHandler = nil
-        lock.unlock()
-
-        activeSession?.finishTasksAndInvalidate()
-        switch result {
-        case .success:
-            cont?.resume()
-        case .failure(let error):
-            cont?.resume(throwing: error)
-        }
-    }
-
-    func urlSession(
-        _ session: URLSession,
-        downloadTask: URLSessionDownloadTask,
-        didWriteData bytesWritten: Int64,
-        totalBytesWritten: Int64,
-        totalBytesExpectedToWrite: Int64
-    ) {
-        lock.lock()
-        let handler = progressHandler
-        lock.unlock()
-        handler?(totalBytesWritten, totalBytesExpectedToWrite)
-    }
-
-    func urlSession(
-        _ session: URLSession,
-        downloadTask: URLSessionDownloadTask,
-        didFinishDownloadingTo location: URL
-    ) {
-        if let http = downloadTask.response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
-            if http.statusCode == 429 || (http.statusCode == 403 && http.value(forHTTPHeaderField: "X-RateLimit-Remaining") == "0") {
-                finish(with: .failure(AppUpdateError.rateLimited))
+            let writtenStr = ByteCountFormatter.string(fromByteCount: written, countStyle: .file)
+            if expected > 0 {
+                let fraction = min(1.0, max(0.0, Double(written) / Double(expected)))
+                progressBar.isIndeterminate = false
+                progressBar.doubleValue = fraction
+                let totalStr = ByteCountFormatter.string(fromByteCount: expected, countStyle: .file)
+                statusLabel.stringValue = "Downloading \(assetName)… \(writtenStr) / \(totalStr)"
             } else {
-                finish(with: .failure(AppUpdateError.httpError(http.statusCode)))
+                progressBar.isIndeterminate = true
+                progressBar.startAnimation(nil)
+                statusLabel.stringValue = "Downloading \(assetName)… \(writtenStr)"
             }
-            return
-        }
-
-        lock.lock()
-        let dest = destinationURL
-        lock.unlock()
-
-        guard let dest else {
-            finish(with: .failure(AppUpdateError.invalidResponse))
-            return
-        }
-
-        do {
-            let fm = FileManager.default
-            if fm.fileExists(atPath: dest.path) {
-                try fm.removeItem(at: dest)
-            }
-            try fm.moveItem(at: location, to: dest)
-            finish(with: .success(()))
-        } catch {
-            finish(with: .failure(error))
-        }
-    }
-
-    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-        guard let error else { return }
-        if (error as NSError).code == NSURLErrorCancelled {
-            finish(with: .failure(CancellationError()))
-        } else {
-            finish(with: .failure(error))
+        case .verifyingChecksum:
+            progressBar.isIndeterminate = true
+            progressBar.startAnimation(nil)
+            statusLabel.stringValue = "Verifying SHA-256 checksum…"
+        case .extracting:
+            statusLabel.stringValue = "Extracting update…"
+        case .installing:
+            laterButton.isEnabled = false
+            statusLabel.stringValue = "Installing and relaunching Phasm…"
         }
     }
 }

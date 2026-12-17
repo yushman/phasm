@@ -146,6 +146,93 @@ public enum GitHistoryGrouping {
         }
         return badges
     }
+
+    public static func buildRows(
+        state: GitHistoryViewState,
+        filterQuery: String,
+        now: Date = Date(),
+        calendar: Calendar = .current,
+        locale: Locale = Locale(identifier: "en_US_POSIX")
+    ) -> [HistoryRow] {
+        let filtered = filterCommits(
+            state.commits,
+            query: filterQuery,
+            filesByCommit: state.commitFilesByHash
+        )
+        let groups = groupCommitsByDate(filtered, now: now, calendar: calendar, locale: locale)
+
+        var result: [HistoryRow] = []
+        for group in groups {
+            result.append(.dateHeader(group.title))
+            for commit in group.commits {
+                let isExpanded = state.expandedCommitHash == commit.hash
+                result.append(.commit(commit, isExpanded: isExpanded))
+                if isExpanded {
+                    result.append(.commitDetails(commit))
+                    if let files = state.commitFilesByHash[commit.hash] {
+                        if files.isEmpty {
+                            result.append(.commitFilesEmpty(commit.hash))
+                        } else {
+                            for file in files {
+                                result.append(.commitFile(commit, file))
+                            }
+                        }
+                    } else if state.loadingCommitFilesHash == commit.hash {
+                        result.append(.commitFilesLoading(commit.hash))
+                    }
+                    result.append(.commitActions(commit))
+                }
+            }
+        }
+
+        if state.hasMore {
+            result.append(.loadMore(isLoading: state.isLoading))
+        }
+
+        return result
+    }
+}
+
+public struct GitHistoryViewState: Equatable, Sendable {
+    public var commits: [GitCommitSummary]
+    public var isLoading: Bool
+    public var hasMore: Bool
+    public var fileFilterPath: String?
+    public var expandedCommitHash: String?
+    public var commitFilesByHash: [String: [GitCommitFileChange]]
+    public var loadingCommitFilesHash: String?
+    public var errorMessage: String?
+
+    public init(
+        commits: [GitCommitSummary] = [],
+        isLoading: Bool = false,
+        hasMore: Bool = false,
+        fileFilterPath: String? = nil,
+        expandedCommitHash: String? = nil,
+        commitFilesByHash: [String: [GitCommitFileChange]] = [:],
+        loadingCommitFilesHash: String? = nil,
+        errorMessage: String? = nil
+    ) {
+        self.commits = commits
+        self.isLoading = isLoading
+        self.hasMore = hasMore
+        self.fileFilterPath = fileFilterPath
+        self.expandedCommitHash = expandedCommitHash
+        self.commitFilesByHash = commitFilesByHash
+        self.loadingCommitFilesHash = loadingCommitFilesHash
+        self.errorMessage = errorMessage
+    }
+}
+
+public enum HistoryRow: Equatable, Sendable {
+    case dateHeader(String)
+    case commit(GitCommitSummary, isExpanded: Bool)
+    case commitDetails(GitCommitSummary)
+    case commitFilesLoading(String)
+    case commitFilesEmpty(String)
+    case commitFile(GitCommitSummary, GitCommitFileChange)
+    case commitActions(GitCommitSummary)
+    case loadMore(isLoading: Bool)
 }
 
 public enum GitPanelFormatting {

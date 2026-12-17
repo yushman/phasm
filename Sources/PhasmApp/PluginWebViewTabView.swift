@@ -16,7 +16,7 @@ final class PluginWebViewTabView: NSView, WKNavigationDelegate, WKUIDelegate, Ph
     private let processRunner = PluginProcessRunner()
     private let userContentController = WKUserContentController()
     private let webView: WKWebView
-    private let allowedDevOrigin: AllowedOrigin?
+    private let allowedDevOrigin: PluginAllowedOrigin?
 
     private var workspaceRoot: URL?
     private var isTornDown = false
@@ -24,46 +24,11 @@ final class PluginWebViewTabView: NSView, WKNavigationDelegate, WKUIDelegate, Ph
     private var hasFinishedInitialNavigation = false
     private var inFlightTasks: [UUID: Task<Void, Never>] = [:]
 
-    private struct AllowedOrigin: Equatable {
-        let scheme: String
-        let host: String
-        let port: Int?
-
-        init?(urlString: String?) {
-            guard let urlString,
-                  let url = URL(string: urlString),
-                  let scheme = url.scheme?.lowercased(),
-                  scheme == "http" || scheme == "https",
-                  let host = Self.normalizedHost(from: url),
-                  host == "localhost" || host == "127.0.0.1" || host == "::1" else {
-                return nil
-            }
-            self.scheme = scheme
-            self.host = host
-            self.port = url.port
-        }
-
-        func matches(_ url: URL) -> Bool {
-            guard let urlScheme = url.scheme?.lowercased(),
-                  let urlHost = Self.normalizedHost(from: url) else {
-                return false
-            }
-            return urlScheme == scheme && urlHost == host && url.port == port
-        }
-
-        private static func normalizedHost(from url: URL) -> String? {
-            guard let raw = url.host?.lowercased(), !raw.isEmpty else {
-                return nil
-            }
-            return raw.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
-        }
-    }
-
     init(tabID: UUID, pluginView: PluginView, workspaceRoot: URL?) {
         self.tabID = tabID
         self.pluginView = pluginView
         self.workspaceRoot = workspaceRoot?.standardizedFileURL
-        self.allowedDevOrigin = AllowedOrigin(urlString: pluginView.devURL)
+        self.allowedDevOrigin = PluginAllowedOrigin(urlString: pluginView.devURL)
 
         let configuration = WKWebViewConfiguration()
         configuration.userContentController = userContentController
@@ -422,12 +387,11 @@ final class PluginWebViewTabView: NSView, WKNavigationDelegate, WKUIDelegate, Ph
     }
 
     private func resolvePathURL(_ rawPath: String) -> URL {
-        let expanded = (rawPath as NSString).expandingTildeInPath
-        if expanded.hasPrefix("/") {
-            return URL(fileURLWithPath: expanded).standardizedFileURL
-        }
-        let base = workspaceRoot ?? pluginView.pluginDirectory
-        return base.appendingPathComponent(expanded).standardizedFileURL
+        PluginPathResolver.resolvePathURL(
+            rawPath,
+            workspaceRoot: workspaceRoot,
+            pluginDirectory: pluginView.pluginDirectory
+        )
     }
 
     // MARK: - Theme & Context Payloads

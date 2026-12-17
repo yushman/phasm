@@ -285,7 +285,7 @@ final class ProjectTreeViewController: NSViewController {
                 entries.map { ($0.path, $0) },
                 uniquingKeysWith: { first, _ in first }
             )
-            let newDirectoryStatusByRelativePath = computeDirectoryStatuses(from: entries)
+            let newDirectoryStatusByRelativePath = GitFileTreeBuilder.computeDirectoryStatuses(from: entries)
             if statusByRelativePath != newStatusByRelativePath
                 || directoryStatusByRelativePath != newDirectoryStatusByRelativePath
             {
@@ -496,7 +496,7 @@ final class ProjectTreeViewController: NSViewController {
         expandTask?.cancel()
         expandTask = Task { @MainActor [weak self] in
             let scannedByURL = await Task.detached(priority: .userInitiated) {
-                Self.scanSubtreeChildren(
+                FileTreeOperations.scanSubtreeChildren(
                     for: seedURLs,
                     ignoredNames: ignored,
                     maxDepth: 8,
@@ -609,33 +609,6 @@ final class ProjectTreeViewController: NSViewController {
             if parent == cursor { break }
             cursor = parent
         }
-        return result
-    }
-
-    private nonisolated static func scanSubtreeChildren(
-        for directoryURLs: [URL],
-        ignoredNames: Set<String>,
-        maxDepth: Int,
-        maxExpanded: Int
-    ) -> [URL: [FileTreeNode]] {
-        var result: [URL: [FileTreeNode]] = [:]
-        var expandedCount = 0
-
-        func visit(_ urls: [URL], depth: Int) {
-            guard depth < maxDepth else { return }
-            for url in urls {
-                guard !Task.isCancelled, expandedCount < maxExpanded else { return }
-                let children = FileTreeScanner.scanDirectory(at: url, ignoredNames: ignoredNames)
-                result[url] = children
-                expandedCount += 1
-                let childDirs = children.filter(\.isDirectory).map(\.url)
-                if !childDirs.isEmpty {
-                    visit(childDirs, depth: depth + 1)
-                }
-            }
-        }
-
-        visit(directoryURLs, depth: 0)
         return result
     }
 
@@ -1156,7 +1129,7 @@ final class ProjectTreeViewController: NSViewController {
 
         reloadTask = Task { @MainActor [weak self] in
             let scanned = await Task.detached(priority: .userInitiated) {
-                Self.scanTree(at: rootURL, ignoredNames: ignored, expandedURLs: expandedSnapshot)
+                FileTreeOperations.scanTree(at: rootURL, ignoredNames: ignored, expandedURLs: expandedSnapshot)
             }.value
             guard let self, !Task.isCancelled, self.treeGeneration == generation else { return }
             self.isReloadingTree = true
@@ -1167,24 +1140,6 @@ final class ProjectTreeViewController: NSViewController {
                 self.restoreExpansion(for: self.rootNodes, expandedURLs: expandedSnapshot)
             }
         }
-    }
-
-    private nonisolated static func scanTree(
-        at directoryURL: URL,
-        ignoredNames: Set<String>,
-        expandedURLs: Set<URL>
-    ) -> [FileTreeNode] {
-        var nodes = FileTreeScanner.scanDirectory(at: directoryURL, ignoredNames: ignoredNames)
-        guard !expandedURLs.isEmpty else { return nodes }
-        for index in nodes.indices where nodes[index].isDirectory && expandedURLs.contains(nodes[index].url) {
-            if Task.isCancelled { break }
-            nodes[index].children = scanTree(
-                at: nodes[index].url,
-                ignoredNames: ignoredNames,
-                expandedURLs: expandedURLs
-            )
-        }
-        return nodes
     }
 
     private func loadChildrenAsyncIfNeeded(for node: ProjectOutlineNode) {
@@ -1232,37 +1187,6 @@ final class ProjectTreeViewController: NSViewController {
         let prefix = rootPath.hasSuffix("/") ? rootPath : rootPath + "/"
         guard itemPath.hasPrefix(prefix) else { return nil }
         return String(itemPath.dropFirst(prefix.count))
-    }
-
-    private func computeDirectoryStatuses(from entries: [GitStatusEntry]) -> [String: GitFileChangeKind] {
-        var result: [String: GitFileChangeKind] = [:]
-        for entry in entries {
-            guard let kind = entry.unstagedStatus ?? entry.stagedStatus else { continue }
-            let parts = entry.path.split(separator: "/", omittingEmptySubsequences: true)
-            guard parts.count > 1 else { continue }
-            var current = ""
-            for part in parts.dropLast() {
-                current = current.isEmpty ? String(part) : "\(current)/\(part)"
-                if let existing = result[current] {
-                    if statusPriority(kind) > statusPriority(existing) {
-                        result[current] = kind
-                    }
-                } else {
-                    result[current] = kind
-                }
-            }
-        }
-        return result
-    }
-
-    private func statusPriority(_ kind: GitFileChangeKind) -> Int {
-        switch kind {
-        case .unmerged: return 5
-        case .modified, .typeChanged: return 4
-        case .deleted: return 3
-        case .renamed, .copied: return 2
-        case .added, .untracked: return 1
-        }
     }
 
     private func gitBadge(for node: ProjectOutlineNode) -> (text: String, color: NSColor)? {

@@ -1,16 +1,6 @@
 import AppKit
 import PhasmCore
 
-enum QuickOpenMode: Sendable {
-    case projectFiles
-    case recentAndAgent
-}
-
-private struct QuickOpenItem: Sendable {
-    let entry: ProjectFileEntry
-    let isAgentTouched: Bool
-}
-
 @MainActor
 final class QuickOpenPanelController: NSWindowController, NSWindowDelegate, NSTextFieldDelegate, NSTableViewDataSource, NSTableViewDelegate, PhasmThemeRefreshable {
     var onSelectFile: ((URL) -> Void)?
@@ -77,20 +67,10 @@ final class QuickOpenPanelController: NSWindowController, NSWindowDelegate, NSTe
         self.allProjectEntries = entries
         self.agentTouchedPaths = agentTouchedPaths
 
-        let resolvedRootPrefix: String? = self.rootURL.map { root in
-            let resolvedRoot = root.resolvingSymlinksInPath().path
-            return resolvedRoot.hasSuffix("/") ? resolvedRoot : resolvedRoot + "/"
-        }
-        self.recentEntries = recentAndAgentFiles.map { item in
-            let resolved = item.url.standardizedFileURL.resolvingSymlinksInPath().path
-            let relPath = Self.displayRelativePath(
-                for: item.url,
-                resolvedPath: resolved,
-                resolvedRootPrefix: resolvedRootPrefix
-            )
-            let entry = ProjectFileEntry(url: item.url, relativePath: relPath, resolvedPath: resolved)
-            return QuickOpenItem(entry: entry, isAgentTouched: item.isAgentTouched)
-        }
+        self.recentEntries = QuickOpenEngine.makeRecentItems(
+            from: recentAndAgentFiles,
+            rootURL: self.rootURL
+        )
 
         switch mode {
         case .projectFiles:
@@ -308,33 +288,14 @@ final class QuickOpenPanelController: NSWindowController, NSWindowDelegate, NSTe
 
         filterTask = Task { [weak self] in
             let items: [QuickOpenItem] = await Task.detached(priority: .userInitiated) {
-                switch currentMode {
-                case .projectFiles:
-                    let ranked = FuzzyMatcher.filterAndRank(query: query, entries: projectEntries, limit: 100)
-                    if touchedPaths.isEmpty {
-                        return ranked.map { QuickOpenItem(entry: $0, isAgentTouched: false) }
-                    } else {
-                        return ranked.map { entry in
-                            QuickOpenItem(entry: entry, isAgentTouched: touchedPaths.contains(entry.resolvedPath))
-                        }
-                    }
-
-                case .recentAndAgent:
-                    if query.isEmpty {
-                        return recent
-                    } else {
-                        let scored = recent.compactMap { item -> (item: QuickOpenItem, score: Int)? in
-                            guard let s = FuzzyMatcher.score(query: query, entry: item.entry) else { return nil }
-                            return (item, s)
-                        }
-                        return scored
-                            .sorted { lhs, rhs in
-                                if lhs.score != rhs.score { return lhs.score > rhs.score }
-                                return lhs.item.entry.fileName.count < rhs.item.entry.fileName.count
-                            }
-                            .map(\.item)
-                    }
-                }
+                QuickOpenEngine.filterItems(
+                    mode: currentMode,
+                    query: query,
+                    projectEntries: projectEntries,
+                    recentEntries: recent,
+                    agentTouchedPaths: touchedPaths,
+                    limit: 100
+                )
             }.value
 
             guard let self, !Task.isCancelled, self.filterGeneration == generation else { return }
@@ -374,13 +335,6 @@ final class QuickOpenPanelController: NSWindowController, NSWindowDelegate, NSTe
         let url = displayedItems[row].entry.url
         closePanel()
         onSelectFile?(url)
-    }
-
-    private static func displayRelativePath(for url: URL, resolvedPath: String, resolvedRootPrefix: String?) -> String {
-        if let resolvedRootPrefix, resolvedPath.hasPrefix(resolvedRootPrefix) {
-            return String(resolvedPath.dropFirst(resolvedRootPrefix.count))
-        }
-        return url.standardizedFileURL.path
     }
 }
 

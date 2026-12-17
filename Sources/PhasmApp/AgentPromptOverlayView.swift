@@ -505,18 +505,6 @@ final class AgentPromptOverlayView: NSView, PhasmThemeRefreshable, NSTextViewDel
     private static let preferredUpperHeight: CGFloat = 300
     private static let preferredSessionsContentHeight: CGFloat = 420
 
-    private static let timeFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "HH:mm"
-        return formatter
-    }()
-
-    private static let shortDateFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "MMM d"
-        return formatter
-    }()
-
     private let bodyStack = NSStackView()
 
     // Header (no traffic lights, no Active badge)
@@ -872,7 +860,7 @@ final class AgentPromptOverlayView: NSView, PhasmThemeRefreshable, NSTextViewDel
         let entries = AgentTimelineEntry.build(
             from: messages,
             agentKind: session.agentKind,
-            assistantName: Self.assistantDisplayName(for: session.agentKind)
+            assistantName: AgentTimelineHelpers.assistantDisplayName(for: session.agentKind)
         )
         let hasQuery = !detailSearchField.stringValue
             .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1893,7 +1881,7 @@ final class AgentPromptOverlayView: NSView, PhasmThemeRefreshable, NSTextViewDel
                 let entries = AgentTimelineEntry.build(
                     from: activeThreadMessages,
                     agentKind: currentContext?.agentKind,
-                    assistantName: Self.assistantDisplayName(for: currentContext?.agentKind)
+                    assistantName: AgentTimelineHelpers.assistantDisplayName(for: currentContext?.agentKind)
                 )
                 let effectiveSessionID = activeThreadSessionID ?? externalID ?? ""
                 composeTimelineView.setEntries(
@@ -1923,7 +1911,7 @@ final class AgentPromptOverlayView: NSView, PhasmThemeRefreshable, NSTextViewDel
             let count = activeThreadMessages.count
             trailingParts.append(count == 1 ? "1 message" : "\(count) messages")
             if let lastDate = activeThreadMessages.last?.timestamp {
-                trailingParts.append(Self.timeFormatter.string(from: lastDate))
+                trailingParts.append(AgentTimelineHelpers.formatTime(lastDate))
             }
         } else if let count = matchedSession?.messageCount, count > 0 {
             trailingParts.append(count == 1 ? "1 message" : "\(count) messages")
@@ -2048,18 +2036,7 @@ final class AgentPromptOverlayView: NSView, PhasmThemeRefreshable, NSTextViewDel
     // MARK: - Sessions Tab
 
     private func filteredSessions() -> [AgentDiscoveredSession] {
-        let query = sessionsSearchField.stringValue
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .lowercased()
-        guard !query.isEmpty else { return allSessions }
-        return allSessions.filter { session in
-            if session.title.lowercased().contains(query) { return true }
-            if session.id.lowercased().contains(query) { return true }
-            if let preview = session.lastMessagePreview?.lowercased(), preview.contains(query) { return true }
-            if let branch = session.gitBranch?.lowercased(), branch.contains(query) { return true }
-            if let cwd = session.workingDirectory?.lowercased(), cwd.contains(query) { return true }
-            return false
-        }
+        AgentTimelineHelpers.filterSessions(allSessions, query: sessionsSearchField.stringValue)
     }
 
     private func rebuildSessionRows() {
@@ -2092,18 +2069,7 @@ final class AgentPromptOverlayView: NSView, PhasmThemeRefreshable, NSTextViewDel
         sessionsScrollView.isHidden = false
 
         let currentExternalID = currentContext?.externalSessionID
-        let now = Date()
-        let calendar = Calendar.current
-
-        var groups: [(label: String, sessions: [AgentDiscoveredSession])] = []
-        for session in visibleSessions {
-            let label = AgentTimelineJournalView.formatDateGroup(session.updatedAt, now: now, calendar: calendar)
-            if let lastIndex = groups.indices.last, groups[lastIndex].label == label {
-                groups[lastIndex].sessions.append(session)
-            } else {
-                groups.append((label: label, sessions: [session]))
-            }
-        }
+        let groups = AgentTimelineHelpers.groupSessionsByDate(visibleSessions)
 
         for (groupIdx, group) in groups.enumerated() {
             let header = SessionDateGroupHeaderView(title: group.label, isFirst: groupIdx == 0)
@@ -2118,7 +2084,7 @@ final class AgentPromptOverlayView: NSView, PhasmThemeRefreshable, NSTextViewDel
                     } else {
                         nil
                     }
-                let timestampText = Self.formatSessionTimeOnly(session.updatedAt)
+                let timestampText = AgentTimelineHelpers.formatSessionTimeOnly(session.updatedAt)
                 let showDivider = rowIdx < group.sessions.count - 1
                 let row = FlatSessionRowView(
                     session: session,
@@ -2181,44 +2147,11 @@ final class AgentPromptOverlayView: NSView, PhasmThemeRefreshable, NSTextViewDel
         if let messages = session.messageCount, messages > 0 {
             trailingParts.append(messages == 1 ? "1 message" : "\(messages) messages")
         }
-        let timeStr = Self.formatSessionRowTimestamp(session.updatedAt, now: Date(), calendar: Calendar.current)
+        let timeStr = AgentTimelineHelpers.formatSessionRowTimestamp(session.updatedAt)
         if !timeStr.isEmpty {
             trailingParts.append(timeStr)
         }
         detailSubtitleMeta.configure(branch: session.gitBranch, trailingParts: trailingParts)
-    }
-
-    private static func formatSessionTimeOnly(_ date: Date) -> String {
-        guard date > .distantPast else { return "" }
-        return timeFormatter.string(from: date)
-    }
-
-    private static func formatSessionRowTimestamp(_ date: Date, now: Date, calendar: Calendar) -> String {
-        guard date > .distantPast else { return "" }
-        if calendar.isDate(date, inSameDayAs: now) {
-            return timeFormatter.string(from: date)
-        }
-        if let yesterday = calendar.date(byAdding: .day, value: -1, to: now),
-            calendar.isDate(date, inSameDayAs: yesterday)
-        {
-            return "Yesterday"
-        }
-        return shortDateFormatter.string(from: date)
-    }
-
-    private static func assistantDisplayName(for kind: AgentResumeKind?) -> String {
-        switch kind {
-        case .claude:
-            return "Claude"
-        case .codex:
-            return "Codex"
-        case .agy:
-            return "Agy"
-        case .opencode:
-            return "OpenCode"
-        case nil:
-            return "Assistant"
-        }
     }
 
     // MARK: - Context & Attachments
@@ -2543,37 +2476,13 @@ final class AgentPromptOverlayView: NSView, PhasmThemeRefreshable, NSTextViewDel
     private func currentMentionToken() -> (range: NSRange, query: String)? {
         let sel = textView.selectedRange()
         guard sel.length == 0 else { return nil }
-        let nsText = textView.string as NSString
-        guard sel.location <= nsText.length else { return nil }
-
-        var scan = sel.location
-        while scan > 0 {
-            let prevRange = nsText.rangeOfComposedCharacterSequence(at: scan - 1)
-            let ch = nsText.substring(with: prevRange)
-            if ch.rangeOfCharacter(from: .whitespacesAndNewlines) != nil {
-                return nil
-            }
-            if ch == "@" {
-                let isBoundary: Bool
-                if prevRange.location == 0 {
-                    isBoundary = true
-                } else {
-                    let beforeAt = nsText.rangeOfComposedCharacterSequence(at: prevRange.location - 1)
-                    let beforeStr = nsText.substring(with: beforeAt)
-                    isBoundary = beforeStr.rangeOfCharacter(from: .whitespacesAndNewlines) != nil
-                }
-                guard isBoundary else { return nil }
-                let tokenRange = NSRange(location: prevRange.location, length: sel.location - prevRange.location)
-                let queryRange = NSRange(
-                    location: prevRange.location + prevRange.length,
-                    length: sel.location - (prevRange.location + prevRange.length)
-                )
-                let query = nsText.substring(with: queryRange)
-                return (tokenRange, query)
-            }
-            scan = prevRange.location
+        guard let token = AgentTimelineHelpers.currentMentionToken(
+            in: textView.string,
+            cursorLocation: sel.location
+        ) else {
+            return nil
         }
-        return nil
+        return (token.range, token.query)
     }
 
     private func preloadProjectFilesIfNeeded() {

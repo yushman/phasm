@@ -789,3 +789,150 @@ public enum GhosttyThemeParser {
         return value
     }
 }
+
+public enum ColorField: CaseIterable, Hashable, Sendable {
+    case background
+    case elevatedBackground
+    case foreground
+    case secondaryForeground
+    case tertiaryForeground
+    case accent
+    case selectionBackground
+    case cursor
+    case keyword
+    case string
+    case comment
+    case number
+    case type
+    case function
+    case property
+    case constant
+    case punctuation
+
+    public static let uiFields: [ColorField] = [
+        .background, .elevatedBackground, .foreground, .secondaryForeground,
+        .tertiaryForeground, .accent, .selectionBackground, .cursor,
+    ]
+
+    public static let syntaxFields: [ColorField] = [
+        .keyword, .string, .comment, .number,
+        .type, .function, .property, .constant, .punctuation,
+    ]
+
+    public var label: String {
+        switch self {
+        case .background: return "Background"
+        case .elevatedBackground: return "Elevated"
+        case .foreground: return "Foreground"
+        case .secondaryForeground: return "Secondary"
+        case .tertiaryForeground: return "Tertiary"
+        case .accent: return "Accent"
+        case .selectionBackground: return "Selection"
+        case .cursor: return "Cursor"
+        case .keyword: return "Keyword"
+        case .string: return "String"
+        case .comment: return "Comment"
+        case .number: return "Number"
+        case .type: return "Type"
+        case .function: return "Function"
+        case .property: return "Property"
+        case .constant: return "Constant"
+        case .punctuation: return "Punctuation"
+        }
+    }
+
+    public func value(in palette: PhasmColorPalette) -> String {
+        switch self {
+        case .background: return palette.background
+        case .elevatedBackground: return palette.elevatedBackground
+        case .foreground: return palette.foreground
+        case .secondaryForeground: return palette.secondaryForeground
+        case .tertiaryForeground: return palette.tertiaryForeground
+        case .accent: return palette.accent
+        case .selectionBackground: return palette.selectionBackground
+        case .cursor: return palette.cursor
+        case .keyword: return palette.keyword
+        case .string: return palette.string
+        case .comment: return palette.comment
+        case .number: return palette.number
+        case .type: return palette.type
+        case .function: return palette.function
+        case .property: return palette.property
+        case .constant: return palette.constant
+        case .punctuation: return palette.punctuation
+        }
+    }
+}
+
+public enum PhasmThemeDraftValidator {
+    public static func sanitizedThemeName(_ raw: String) -> String {
+        raw.split(whereSeparator: \.isNewline)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    public static func resolveThemeID(
+        name: String,
+        initialName: String,
+        existingCustomID: String?
+    ) -> String {
+        if let existingCustomID,
+           name.caseInsensitiveCompare(initialName) == .orderedSame {
+            return existingCustomID
+        }
+        var slug = AgentPreset.makeID(from: name)
+        if slug.isEmpty {
+            slug = "custom"
+        }
+        let reserved: Set<String> = ["system", "dark", "light", "ghostty"]
+        if reserved.contains(slug) {
+            slug = "\(slug)-custom"
+        }
+        return slug
+    }
+
+    public static func buildPalette(
+        rawName: String,
+        initialName: String,
+        existingCustomID: String?,
+        hexValues: [ColorField: String],
+        invalidFields: Set<ColorField>
+    ) -> PhasmColorPalette? {
+        let trimmedName = sanitizedThemeName(rawName)
+        guard !trimmedName.isEmpty, invalidFields.isEmpty else { return nil }
+
+        let resolvedID = resolveThemeID(
+            name: trimmedName,
+            initialName: initialName,
+            existingCustomID: existingCustomID
+        )
+
+        let bgHex = hexValues[.background] ?? "#141416"
+        let appearance = PhasmColorPalette.inferredAppearance(forBackgroundHex: bgHex)
+
+        return PhasmColorPalette(
+            id: resolvedID,
+            name: trimmedName,
+            appearance: appearance,
+            background: bgHex,
+            elevatedBackground: hexValues[.elevatedBackground] ?? bgHex,
+            foreground: hexValues[.foreground] ?? "#f2f2f5",
+            secondaryForeground: hexValues[.secondaryForeground] ?? "#8e9098",
+            tertiaryForeground: hexValues[.tertiaryForeground] ?? "#5e6068",
+            accent: hexValues[.accent] ?? "#4e8ef7",
+            selectionBackground: hexValues[.selectionBackground] ?? "#243655",
+            cursor: hexValues[.cursor] ?? "#f2f2f5",
+            keyword: hexValues[.keyword] ?? "#e06c75",
+            string: hexValues[.string] ?? "#e5c07b",
+            comment: hexValues[.comment] ?? "#676f7d",
+            number: hexValues[.number] ?? "#c678dd",
+            type: hexValues[.type] ?? "#56b6c2",
+            function: hexValues[.function] ?? "#98c379",
+            property: hexValues[.property] ?? "#61afef",
+            constant: hexValues[.constant] ?? "#c678dd",
+            punctuation: hexValues[.punctuation] ?? "#abb2bf"
+        )
+    }
+}

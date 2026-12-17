@@ -491,3 +491,63 @@ public struct CookbookIndex: Sendable, Equatable {
             .capitalized
     }
 }
+
+public enum CookbookResourceLocator {
+    public static func resolveDirectoryURL(
+        bundle: Bundle = .main,
+        fileManager: FileManager = .default
+    ) -> URL? {
+        if let bundledURL = bundle.resourceURL?.appendingPathComponent("Cookbook", isDirectory: true),
+           containsMarkdownFiles(at: bundledURL, fileManager: fileManager)
+        {
+            return bundledURL
+        }
+
+        var searchBases: [URL] = []
+        if let executableDir = bundle.executableURL?.deletingLastPathComponent() {
+            searchBases.append(executableDir)
+        }
+        searchBases.append(bundle.bundleURL)
+        searchBases.append(URL(fileURLWithPath: fileManager.currentDirectoryPath, isDirectory: true))
+
+        var visited: Set<String> = []
+        for base in searchBases {
+            var current = base.standardizedFileURL
+            for _ in 0..<7 {
+                let candidate = current.appendingPathComponent("docs/cookbook", isDirectory: true)
+                let key = candidate.path
+                if visited.insert(key).inserted, containsMarkdownFiles(at: candidate, fileManager: fileManager) {
+                    return candidate
+                }
+                let parent = current.deletingLastPathComponent()
+                if parent.path == current.path {
+                    break
+                }
+                current = parent
+            }
+        }
+
+        return nil
+    }
+
+    public static func loadBundledIndex(
+        bundle: Bundle = .main,
+        fileManager: FileManager = .default
+    ) -> CookbookIndex {
+        guard let dirURL = resolveDirectoryURL(bundle: bundle, fileManager: fileManager) else {
+            return .empty
+        }
+        return CookbookIndex.load(from: dirURL)
+    }
+
+    public static func containsMarkdownFiles(at url: URL, fileManager: FileManager = .default) -> Bool {
+        var isDir: ObjCBool = false
+        guard fileManager.fileExists(atPath: url.path, isDirectory: &isDir), isDir.boolValue else {
+            return false
+        }
+        guard let items = try? fileManager.contentsOfDirectory(atPath: url.path) else {
+            return false
+        }
+        return items.contains { $0.lowercased().hasSuffix(".md") }
+    }
+}

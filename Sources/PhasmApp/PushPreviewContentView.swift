@@ -1,70 +1,6 @@
 import AppKit
 import PhasmCore
 
-enum PushPreviewSelection: Equatable, Hashable {
-    case allCommits
-    case commit(hash: String)
-
-    func diffCacheKey(for path: String) -> String {
-        switch self {
-        case .allCommits:
-            return "all:\(path)"
-        case .commit(let hash):
-            return "\(hash):\(path)"
-        }
-    }
-}
-
-struct PushPreviewViewState: Equatable {
-    var isLoading: Bool = true
-    var isPushing: Bool = false
-    var errorMessage: String?
-    var preview: GitPushPreview?
-    var selection: PushPreviewSelection = .allCommits
-    var commitFilesByHash: [String: [GitCommitFileChange]] = [:]
-    var loadingCommitFilesHashes: Set<String> = []
-    var selectedFilePath: String?
-    var diffCache: [String: CachedDiffEntry] = [:]
-
-    var activeFiles: [GitCommitFileChange] {
-        guard let preview else { return [] }
-        switch selection {
-        case .allCommits:
-            return preview.aggregateFiles
-        case .commit(let hash):
-            return commitFilesByHash[hash] ?? []
-        }
-    }
-
-    var isLoadingActiveFiles: Bool {
-        if case .commit(let hash) = selection {
-            return loadingCommitFilesHashes.contains(hash)
-        }
-        return false
-    }
-
-    var canPush: Bool {
-        guard !isLoading, !isPushing, let preview else { return false }
-        return !preview.hasUpstream || !preview.commits.isEmpty
-    }
-
-    var canForcePush: Bool {
-        !isLoading && !isPushing && preview != nil
-    }
-
-    static func == (lhs: PushPreviewViewState, rhs: PushPreviewViewState) -> Bool {
-        lhs.isLoading == rhs.isLoading
-            && lhs.isPushing == rhs.isPushing
-            && lhs.errorMessage == rhs.errorMessage
-            && lhs.preview == rhs.preview
-            && lhs.selection == rhs.selection
-            && lhs.commitFilesByHash == rhs.commitFilesByHash
-            && lhs.loadingCommitFilesHashes == rhs.loadingCommitFilesHashes
-            && lhs.selectedFilePath == rhs.selectedFilePath
-            && lhs.diffCache.count == rhs.diffCache.count
-    }
-}
-
 @MainActor
 final class PushPreviewContentView: NSView, PhasmThemeRefreshable {
     var onRefresh: (() -> Void)?
@@ -156,11 +92,6 @@ final class PushPreviewContentView: NSView, PhasmThemeRefreshable {
     private var preferredTerminalTabID: UUID?
     private var isSyncingSelection = false
     private var hasAppliedInitialSplitPositions = false
-
-    private enum CommitRowItem: Equatable {
-        case allCommits(commitCount: Int, fileCount: Int)
-        case commit(GitCommitSummary)
-    }
 
     private var commitRowItems: [CommitRowItem] = []
     private var fileRowItems: [GitCommitFileChange] = []
