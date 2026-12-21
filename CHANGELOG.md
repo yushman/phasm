@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.4.41] - 2026-12-21
+
+### Fixed
+- **Swift Exclusivity Crash on Workspace & Coordinator Transitions**: eliminated simultaneous-access (`swift_beginAccess` / `SIGABRT`) crashes introduced by `v0.4.40` coordinator extractions when opening/closing workspaces, switching projects, handling watched/file-tree changes, replaying focus history, sending review comments, saving dirty tabs, or navigating/comparing diffs.
+
 ## [0.4.40] - 2026-12-18
 
 ### Changed
