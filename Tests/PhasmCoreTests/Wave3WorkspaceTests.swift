@@ -2,6 +2,38 @@ import Foundation
 import Testing
 @testable import PhasmCore
 
+@MainActor
+private final class WorkspaceExclusivityHarness: WorkspaceLifecycleStateStore {
+    var currentProject: PhasmProject
+    var appState: AppWorkspaceState
+    var configs: [UUID: PhasmConfig]
+    var sectionHeightRatios: [SidebarSection: Double]
+    var focusHistory = FocusHistory()
+    var globalConfig: PhasmConfig
+
+    init(
+        appState: AppWorkspaceState = AppWorkspaceState(workspaces: [], activeWorkspaceID: nil),
+        configs: [UUID: PhasmConfig] = [:],
+        sectionHeightRatios: [SidebarSection: Double] = [:],
+        globalConfig: PhasmConfig = PhasmConfig()
+    ) {
+        self.appState = appState
+        self.configs = configs
+        self.sectionHeightRatios = sectionHeightRatios
+        self.globalConfig = globalConfig
+        self.currentProject = PhasmProject.snapshot(
+            name: "Test Project",
+            appState: appState,
+            sectionHeightRatios: sectionHeightRatios
+        )
+    }
+
+    var activeConfig: PhasmConfig {
+        guard let wsID = appState.activeWorkspaceID else { return globalConfig }
+        return configs[wsID] ?? globalConfig
+    }
+}
+
 @Suite("Wave 3 Workspace, File Tree & Main-Area Tests")
 struct Wave3WorkspaceTests {
     private func makeTempDirectory() throws -> URL {
@@ -269,62 +301,140 @@ struct Wave3WorkspaceTests {
         #expect(parsed == [existingFile.standardizedFileURL, root.standardizedFileURL])
 
         let coordinator = WorkspaceLifecycleCoordinator()
+        let harness = WorkspaceExclusivityHarness()
         var startedWatchers: [UUID] = []
         var stoppedWatchers: [UUID] = []
         var cleanedTabIDs: [UUID] = []
         var syncCount = 0
+        var observedThemes: [PhasmTheme] = []
+        var observedProjectNames: [String] = []
+        var didMutateInPrepareTerminals = false
 
-        coordinator.callbacks.startWatcherIfNeeded = { id, _ in startedWatchers.append(id) }
-        coordinator.callbacks.stopWatcher = { id in stoppedWatchers.append(id) }
-        coordinator.callbacks.cleanupTabs = { ids in cleanedTabIDs.append(contentsOf: ids) }
-        coordinator.callbacks.syncUI = { syncCount += 1 }
+        coordinator.callbacks.applyTheme = { theme in
+            _ = harness.activeConfig
+            observedThemes.append(theme)
+        }
+        coordinator.callbacks.startWatcherIfNeeded = { id, _ in
+            _ = harness.appState.workspaces.count
+            startedWatchers.append(id)
+        }
+        coordinator.callbacks.refreshGitState = { _, _ in
+            _ = harness.appState.workspaces.count
+        }
+        coordinator.callbacks.onAgentControlConfigChanged = {
+            _ = harness.configs.count
+        }
+        coordinator.callbacks.onProjectIdentityChanged = {
+            observedProjectNames.append(harness.currentProject.name)
+        }
+        coordinator.callbacks.prepareRestoredTerminals = {
+            if let firstID = harness.appState.workspaces.first?.id {
+                harness.appState.updateWorkspace(id: firstID) { ws in
+                    ws.tabLimit = 42
+                }
+                didMutateInPrepareTerminals = true
+            }
+        }
+        coordinator.callbacks.applySectionHeightRatios = { _ in
+            _ = harness.sectionHeightRatios
+        }
+        coordinator.callbacks.applyConfiguredSidebarWidth = {
+            _ = harness.appState.sidebarWidth
+        }
+        coordinator.callbacks.startWatchersAndRefreshWorkspaces = {
+            _ = harness.appState.workspaces.count
+        }
+        coordinator.callbacks.refreshProjectTrees = { _ in
+            _ = harness.appState.activeWorkspaceID
+        }
+        coordinator.callbacks.refreshOpenDiffTabs = { _ in
+            _ = harness.appState.activeWorkspaceID
+        }
+        coordinator.callbacks.stopWatcher = { id in
+            _ = harness.appState.workspaces.count
+            stoppedWatchers.append(id)
+        }
+        coordinator.callbacks.cleanupTabs = { ids in
+            _ = harness.appState.workspaces.count
+            cleanedTabIDs.append(contentsOf: ids)
+        }
+        coordinator.callbacks.syncUI = {
+            _ = harness.activeConfig
+            _ = harness.currentProject.name
+            syncCount += 1
+        }
+        coordinator.callbacks.onPostProjectLoad = { _ in
+            _ = harness.appState.activeWorkspaceID
+        }
 
-        var appState = AppWorkspaceState(workspaces: [], activeWorkspaceID: nil)
-        var configs: [UUID: PhasmConfig] = [:]
         var reloadedTargets: [UUID] = []
 
         let ws = coordinator.openOrSelectWorkspace(
             root,
             openDefaultTreeIfEmpty: true,
-            appState: &appState,
-            configs: &configs,
-            globalConfig: PhasmConfig(),
-            reloadConfigs: { targets in reloadedTargets.append(contentsOf: targets.map(\.id)) }
+            state: harness,
+            globalConfig: harness.globalConfig,
+            reloadConfigs: { targets in
+                _ = harness.activeConfig
+                reloadedTargets.append(contentsOf: targets.map(\.id))
+            }
         )
 
-        #expect(appState.activeWorkspaceID == ws.id)
+        #expect(harness.appState.activeWorkspaceID == ws.id)
         #expect(startedWatchers == [ws.id])
         #expect(reloadedTargets == [ws.id])
+        #expect(observedThemes.count == 1)
         #expect(ws.mainPaneRoot.allTabGroups.flatMap { $0.tabs }.count == 1)
 
         var openedFileTabID: UUID?
-        appState.updateActiveWorkspace { ctx in
+        harness.appState.updateActiveWorkspace { ctx in
             let tab = ctx.openFile(existingFile)
             openedFileTabID = tab.id
         }
 
+        coordinator.handleWatchedChanges([existingFile], in: ws.id, includeWorktrees: false, state: harness)
+
         let renamedFile = root.appendingPathComponent("renamed.swift")
-        coordinator.handleFileTreeRenamedItem(from: existingFile, to: renamedFile, appState: &appState)
+        coordinator.handleFileTreeRenamedItem(from: existingFile, to: renamedFile, state: harness)
         if let tabID = openedFileTabID {
-            #expect(appState.activeWorkspace?.mainPaneRoot.tab(withID: tabID)?.fileURL == renamedFile.standardizedFileURL)
+            #expect(harness.appState.activeWorkspace?.mainPaneRoot.tab(withID: tabID)?.fileURL == renamedFile.standardizedFileURL)
         }
 
-        coordinator.handleFileTreeDeletedItems(at: [renamedFile], appState: &appState)
+        coordinator.handleFileTreeDeletedItems(at: [renamedFile], state: harness)
         if let tabID = openedFileTabID {
             #expect(cleanedTabIDs.contains(tabID))
-            #expect(appState.activeWorkspace?.mainPaneRoot.tab(withID: tabID) == nil)
+            #expect(harness.appState.activeWorkspace?.mainPaneRoot.tab(withID: tabID) == nil)
         }
+
+        coordinator.saveCurrentProjectNow(force: true, state: harness)
+
+        let nextProject = PhasmProject.snapshot(
+            name: "Reloaded Project",
+            appState: harness.appState,
+            sectionHeightRatios: [.workspaces: 0.4, .git: 0.6]
+        )
+        coordinator.applyLoadedProject(
+            nextProject,
+            globalConfig: harness.globalConfig,
+            state: harness,
+            reloadConfigs: { targets in
+                _ = harness.activeConfig
+                reloadedTargets.append(contentsOf: targets.map(\.id))
+            }
+        )
+        #expect(didMutateInPrepareTerminals)
+        #expect(observedProjectNames == ["Reloaded Project"])
+        #expect(harness.appState.workspaces.first?.tabLimit == 42)
 
         coordinator.closeWorkspaceWithoutConfirmation(
             id: ws.id,
-            appState: &appState,
-            configs: &configs,
-            globalConfig: PhasmConfig()
+            state: harness,
+            globalConfig: harness.globalConfig
         )
-        #expect(appState.workspaces.isEmpty)
+        #expect(harness.appState.workspaces.isEmpty)
         #expect(stoppedWatchers == [ws.id])
-        #expect(configs[ws.id] == nil)
-        #expect(syncCount >= 3)
+        #expect(harness.configs[ws.id] == nil)
+        #expect(syncCount >= 4)
     }
 
     @Test("DocumentSaveCoordinator dirty tab planning and saving")
@@ -340,9 +450,11 @@ struct Wave3WorkspaceTests {
         let fileTab = workspace.openFile(fileURL)
         workspace.markTabDirty(id: fileTab.id, isDirty: true)
         let terminalTab = workspace.openTerminal(TerminalSession(title: "zsh", workingDirectory: root))
-        var appState = AppWorkspaceState(workspaces: [workspace], activeWorkspaceID: workspace.id)
+        let harness = WorkspaceExclusivityHarness(
+            appState: AppWorkspaceState(workspaces: [workspace], activeWorkspaceID: workspace.id)
+        )
 
-        let dirty = DocumentSaveCoordinator.dirtyFileTabs(in: appState)
+        let dirty = DocumentSaveCoordinator.dirtyFileTabs(in: harness.appState)
         #expect(dirty == [DirtyFileTab(workspaceID: workspace.id, tabID: fileTab.id, fileURL: fileURL.standardizedFileURL)])
 
         let allTabs = workspace.mainPaneRoot.allTabGroups.flatMap(\.tabs)
@@ -353,21 +465,24 @@ struct Wave3WorkspaceTests {
         #expect(terminalTab.id != fileTab.id)
 
         let coordinator = DocumentSaveCoordinator()
-        var syncCalls = 0
-        var capturedError: Error?
-        let saved = coordinator.saveDirtyTabs(
+        try coordinator.saveDirtyTabs(
             dirty,
-            appState: &appState,
-            textProvider: { id in id == fileTab.id ? "updated content" : nil },
-            onSyncUI: { syncCalls += 1 },
-            onError: { capturedError = $0 }
+            appState: &harness.appState,
+            textProvider: { id in id == fileTab.id ? "updated content" : nil }
         )
-
-        #expect(saved)
-        #expect(capturedError == nil)
-        #expect(syncCalls == 1)
         #expect(try String(contentsOf: fileURL, encoding: .utf8) == "updated content")
-        #expect(appState.activeWorkspace?.mainPaneRoot.tab(withID: fileTab.id)?.isDirty == false)
+        #expect(harness.appState.activeWorkspace?.mainPaneRoot.tab(withID: fileTab.id)?.isDirty == false)
+
+        let missingURL = root.appendingPathComponent("missing-dir/doc.txt")
+        let failingDirty = [DirtyFileTab(workspaceID: workspace.id, tabID: fileTab.id, fileURL: missingURL)]
+        #expect(throws: (any Error).self) {
+            try coordinator.saveDirtyTabs(
+                failingDirty,
+                appState: &harness.appState,
+                textProvider: { _ in "will fail" }
+            )
+        }
+        _ = harness.activeConfig
     }
 
     @Test("FocusAndReferenceCoordinator focus history, reference routing, and notifications")
@@ -379,40 +494,64 @@ struct Wave3WorkspaceTests {
         let fileURL = root.appendingPathComponent("main.swift")
         var workspace = WorkspaceContext(rootURL: root)
         let fileTab = workspace.openFile(fileURL)
-        let session = TerminalSession(title: "zsh", workingDirectory: root)
+        var session = TerminalSession(title: "zsh", workingDirectory: root)
+        session.activity = .bell
         let termTab = workspace.openTerminal(session)
-        var appState = AppWorkspaceState(workspaces: [workspace], activeWorkspaceID: workspace.id)
+        let harness = WorkspaceExclusivityHarness(
+            appState: AppWorkspaceState(workspaces: [workspace], activeWorkspaceID: workspace.id)
+        )
 
         let coordinator = FocusAndReferenceCoordinator()
-        var history = FocusHistory()
 
         coordinator.recordCurrentFocusIfNeeded(
             hasFinishedInit: true,
-            appState: appState,
-            focusHistory: &history,
+            appState: harness.appState,
+            focusHistory: &harness.focusHistory,
             activeLeafIDProvider: { _ in session.id }
         )
-        #expect(history.current?.tabID == termTab.id)
-        #expect(history.current?.terminalLeafID == session.id)
+        #expect(harness.focusHistory.current?.tabID == termTab.id)
+        #expect(harness.focusHistory.current?.terminalLeafID == session.id)
 
         let fileEntry = FocusHistoryEntry(workspaceID: workspace.id, tabID: fileTab.id, terminalLeafID: nil)
-        var clearedBells: [UUID] = []
+        var replayFlagsDuringCallbacks: [Bool] = []
         let outcome = coordinator.applyFocusHistoryEntry(
             fileEntry,
-            appState: &appState,
-            focusHistory: &history,
-            clearTerminalBell: { clearedBells.append($0) },
-            applyActiveTheme: {},
-            syncUI: {},
+            mutateAppState: { body in body(&harness.appState) },
+            mutateFocusHistory: { body in body(&harness.focusHistory) },
+            applyActiveTheme: {
+                _ = harness.activeConfig
+                replayFlagsDuringCallbacks.append(coordinator.isReplayingFocusHistory)
+            },
+            syncUI: {
+                _ = harness.appState.activeWorkspace?.activeTab?.id
+                replayFlagsDuringCallbacks.append(coordinator.isReplayingFocusHistory)
+            },
             activeLeafIDProvider: { _ in nil }
         )
         #expect(outcome == .focusedEditor(tabID: fileTab.id))
-        #expect(appState.activeWorkspace?.activeTab?.id == fileTab.id)
-        #expect(clearedBells.isEmpty)
+        #expect(replayFlagsDuringCallbacks == [true, true])
+        #expect(!coordinator.isReplayingFocusHistory)
+        #expect(harness.appState.activeWorkspace?.activeTab?.id == fileTab.id)
+
+        let termEntry = FocusHistoryEntry(workspaceID: workspace.id, tabID: termTab.id, terminalLeafID: nil)
+        let termOutcome = coordinator.applyFocusHistoryEntry(
+            termEntry,
+            mutateAppState: { body in body(&harness.appState) },
+            mutateFocusHistory: { body in body(&harness.focusHistory) },
+            applyActiveTheme: { _ = harness.activeConfig },
+            syncUI: { _ = harness.appState.activeWorkspace?.activeTab?.id },
+            activeLeafIDProvider: { _ in session.id }
+        )
+        #expect(termOutcome == .focusedTerminal(tabID: termTab.id, leafID: session.id))
+        if case .terminal(let updatedSession) = harness.appState.activeWorkspace?.mainPaneRoot.tab(withID: termTab.id)?.kind {
+            #expect(updatedSession.activity == .idle)
+        } else {
+            Issue.record("Expected terminal tab after focus history replay")
+        }
 
         var pasted: [(String, UUID, UUID)] = []
         let selResult = coordinator.sendSelectionToAgent(
-            in: appState.activeWorkspace,
+            in: harness.appState.activeWorkspace,
             selectionReference: "@main.swift:1-3",
             pasteText: { text, tabID, wsID in
                 pasted.append((text, tabID, wsID))
@@ -422,7 +561,7 @@ struct Wave3WorkspaceTests {
         #expect(selResult == .sent(text: "@main.swift:1-3", tabID: termTab.id, workspaceID: workspace.id))
 
         let commitResult = coordinator.sendCommitToAgent(
-            in: appState.activeWorkspace,
+            in: harness.appState.activeWorkspace,
             shortHash: "abc1234",
             subject: "fix bug",
             fileURL: fileURL,
@@ -440,7 +579,7 @@ struct Wave3WorkspaceTests {
             Issue.record("Expected commit reference to be sent")
         }
 
-        appState.updateActiveWorkspace { ctx in
+        harness.appState.updateActiveWorkspace { ctx in
             ctx.addReviewComment(
                 InlineReviewComment(
                     fileURL: fileURL,
@@ -453,11 +592,17 @@ struct Wave3WorkspaceTests {
             )
         }
         let reviewResult = coordinator.sendReviewCommentsToTerminal(
-            in: &appState,
+            in: harness.appState.activeWorkspace,
             targetTabID: nil,
             pasteText: { text, tabID, wsID in
+                harness.appState.focusTerminal(tabID: tabID, in: wsID)
                 pasted.append((text, tabID, wsID))
                 return true
+            },
+            clearComments: { wsID in
+                harness.appState.updateWorkspace(id: wsID) { ctx in
+                    ctx.clearReviewComments()
+                }
             }
         )
         if case .sent(let prompt, let tabID, _) = reviewResult {
@@ -466,7 +611,7 @@ struct Wave3WorkspaceTests {
         } else {
             Issue.record("Expected review comments to be sent")
         }
-        #expect(appState.activeWorkspace?.reviewComments.isEmpty == true)
+        #expect(harness.appState.activeWorkspace?.reviewComments.isEmpty == true)
 
         let bus = NotificationEventBus(pinImportantNotifications: false)
         let notif = AppNotification(

@@ -129,7 +129,6 @@ public final class GitDiffCoordinator {
             afterTreeSHA: snapshot.afterTreeSHA,
             path: file.path
         )
-        onStateDidChange()
         loadDiff(
             for: openedTab,
             in: workspace.id,
@@ -146,7 +145,6 @@ public final class GitDiffCoordinator {
         in workspace: inout WorkspaceContext
     ) -> MainTabItem {
         let createdTab = workspace.openCompareFiles(left: left, right: right)
-        onStateDidChange()
         loadDiff(
             for: createdTab,
             in: workspace.id,
@@ -156,35 +154,37 @@ public final class GitDiffCoordinator {
         return createdTab
     }
 
+    @discardableResult
     public func swapCompareFiles(
         tabID: UUID,
         in workspaces: inout [WorkspaceContext]
-    ) {
+    ) -> Bool {
         guard let wsIndex = workspaces.firstIndex(where: { $0.mainPaneRoot.tab(withID: tabID) != nil }) else {
-            return
+            return false
         }
         let workspaceID = workspaces[wsIndex].id
         let rootURL = workspaces[wsIndex].rootURL
         guard let updatedTab = workspaces[wsIndex].swapCompareFiles(tabID: tabID) else {
-            return
+            return false
         }
         diffCache.removeValue(forKey: tabID)
-        onStateDidChange()
         loadDiff(for: updatedTab, in: workspaceID, rootURL: rootURL, turnSnapshot: nil)
+        return true
     }
 
+    @discardableResult
     public func navigateDiffFile(
         tabID: UUID,
         delta: Int,
         in workspaces: inout [WorkspaceContext],
         statusProvider: (UUID) -> GitRepositoryStatus?,
         turnSnapshotProvider: (UUID) -> GitTurnSnapshot?
-    ) {
+    ) -> Bool {
         guard let wsIndex = workspaces.firstIndex(where: { $0.mainPaneRoot.tab(withID: tabID) != nil }) else {
-            return
+            return false
         }
         let workspace = workspaces[wsIndex]
-        guard let tab = workspace.mainPaneRoot.tab(withID: tabID) else { return }
+        guard let tab = workspace.mainPaneRoot.tab(withID: tabID) else { return false }
 
         switch tab.kind {
         case .diff(let staged):
@@ -195,7 +195,7 @@ public final class GitDiffCoordinator {
                       staged: staged,
                       delta: delta
                   )
-            else { return }
+            else { return false }
 
             let targetURL = workspace.rootURL.appendingPathComponent(targetEntry.path).standardizedFileURL
             let targetResolvedPath = targetURL.resolvingSymlinksInPath().path
@@ -210,7 +210,6 @@ public final class GitDiffCoordinator {
                }) {
                 workspaces[wsIndex].activeGroupID = group.id
                 workspaces[wsIndex].mainPaneRoot.selectTab(id: existing.id, in: group.id)
-                onStateDidChange()
                 if diffCache[existing.id] == nil {
                     loadDiff(
                         for: existing,
@@ -219,7 +218,7 @@ public final class GitDiffCoordinator {
                         turnSnapshot: turnSnapshotProvider(workspace.id)
                     )
                 }
-                return
+                return true
             }
 
             var updatedTab: MainTabItem?
@@ -229,7 +228,6 @@ public final class GitDiffCoordinator {
                 updatedTab = item
             }
             diffCache.removeValue(forKey: tabID)
-            onStateDidChange()
             if let updatedTab {
                 loadDiff(
                     for: updatedTab,
@@ -238,13 +236,14 @@ public final class GitDiffCoordinator {
                     turnSnapshot: turnSnapshotProvider(workspace.id)
                 )
             }
+            return true
 
         case .turnDiff(let baselineTreeSHA, let afterTreeSHA, let path):
             guard let snapshot = turnSnapshotProvider(workspace.id),
                   snapshot.baselineTreeSHA == baselineTreeSHA,
                   snapshot.afterTreeSHA == afterTreeSHA,
                   let targetFile = snapshot.adjacentFile(for: path, delta: delta)
-            else { return }
+            else { return false }
 
             let targetURL = workspace.rootURL.appendingPathComponent(targetFile.path).standardizedFileURL
             let targetKind: MainTabKind = .turnDiff(
@@ -261,7 +260,6 @@ public final class GitDiffCoordinator {
                }) {
                 workspaces[wsIndex].activeGroupID = group.id
                 workspaces[wsIndex].mainPaneRoot.selectTab(id: existing.id, in: group.id)
-                onStateDidChange()
                 if diffCache[existing.id] == nil {
                     loadDiff(
                         for: existing,
@@ -270,7 +268,7 @@ public final class GitDiffCoordinator {
                         turnSnapshot: snapshot
                     )
                 }
-                return
+                return true
             }
 
             var updatedTab: MainTabItem?
@@ -281,7 +279,6 @@ public final class GitDiffCoordinator {
                 updatedTab = item
             }
             diffCache.removeValue(forKey: tabID)
-            onStateDidChange()
             if let updatedTab {
                 loadDiff(
                     for: updatedTab,
@@ -290,9 +287,10 @@ public final class GitDiffCoordinator {
                     turnSnapshot: snapshot
                 )
             }
+            return true
 
         case .compareFiles, .commitDiff, .pushPreview, .file, .projectTree, .terminal, .pluginView:
-            return
+            return false
         }
     }
 

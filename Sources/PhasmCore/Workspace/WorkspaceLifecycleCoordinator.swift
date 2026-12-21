@@ -1,6 +1,14 @@
 import Foundation
 
 @MainActor
+public protocol WorkspaceLifecycleStateStore: AnyObject {
+    var currentProject: PhasmProject { get set }
+    var appState: AppWorkspaceState { get set }
+    var configs: [UUID: PhasmConfig] { get set }
+    var sectionHeightRatios: [SidebarSection: Double] { get set }
+}
+
+@MainActor
 public final class WorkspaceLifecycleCoordinator {
     public struct Callbacks {
         public var applyTheme: ((PhasmTheme) -> Void)?
@@ -71,63 +79,61 @@ public final class WorkspaceLifecycleCoordinator {
         _ url: URL,
         openDefaultTreeIfEmpty: Bool,
         parentWorkspaceID: UUID? = nil,
-        appState: inout AppWorkspaceState,
-        configs: inout [UUID: PhasmConfig],
+        state: any WorkspaceLifecycleStateStore,
         globalConfig: PhasmConfig,
         reloadConfigs: ([(id: UUID, rootURL: URL)]) -> Void
     ) -> WorkspaceContext {
         let normalized = url.standardizedFileURL
-        let context = appState.addOrSelectWorkspace(
+        let context = state.appState.addOrSelectWorkspace(
             rootURL: normalized,
             parentWorkspaceID: parentWorkspaceID
         )
-        let immediateConfig = configs[context.id] ?? globalConfig
-        configs[context.id] = immediateConfig
-        appState.updateWorkspace(id: context.id) { ws in
+        let immediateConfig = state.configs[context.id] ?? globalConfig
+        state.configs[context.id] = immediateConfig
+        state.appState.updateWorkspace(id: context.id) { ws in
             ws.tabLimit = immediateConfig.tabLimit
-        }
-
-        if context.id == appState.activeWorkspaceID {
-            callbacks.applyTheme?(immediateConfig.theme)
         }
 
         if openDefaultTreeIfEmpty {
             let hasAnyTabs = context.mainPaneRoot.allTabGroups.contains { !$0.tabs.isEmpty }
             if !hasAnyTabs {
-                appState.updateWorkspace(id: context.id) { ws in
+                state.appState.updateWorkspace(id: context.id) { ws in
                     _ = ws.openProjectTree()
                 }
             }
+        }
+
+        if context.id == state.appState.activeWorkspaceID {
+            callbacks.applyTheme?(immediateConfig.theme)
         }
 
         callbacks.startWatcherIfNeeded?(context.id, context.rootURL)
         callbacks.refreshGitState?(context.id, false)
         reloadConfigs([(context.id, context.rootURL)])
         callbacks.onAgentControlConfigChanged?()
-        return appState.workspaces.first(where: { $0.id == context.id }) ?? context
+        return state.appState.workspaces.first(where: { $0.id == context.id }) ?? context
     }
 
     public func closeWorkspaceWithoutConfirmation(
         id workspaceID: UUID,
-        appState: inout AppWorkspaceState,
-        configs: inout [UUID: PhasmConfig],
+        state: any WorkspaceLifecycleStateStore,
         globalConfig: PhasmConfig
     ) {
         callbacks.cancelWorkspaceCoordinators?(workspaceID)
         callbacks.stopWatcher?(workspaceID)
 
-        if let workspace = appState.workspaces.first(where: { $0.id == workspaceID }) {
+        if let workspace = state.appState.workspaces.first(where: { $0.id == workspaceID }) {
             let tabIDs = workspace.mainPaneRoot.allTabGroups.flatMap(\.tabs).map(\.id)
             callbacks.cleanupTabs?(tabIDs)
         }
 
         configLoadGenerations.removeValue(forKey: workspaceID)
-        configs.removeValue(forKey: workspaceID)
-        appState.removeWorkspace(id: workspaceID)
+        state.configs.removeValue(forKey: workspaceID)
+        state.appState.removeWorkspace(id: workspaceID)
 
         let activeTheme: PhasmTheme
-        if let activeID = appState.activeWorkspaceID {
-            activeTheme = (configs[activeID] ?? globalConfig).theme
+        if let activeID = state.appState.activeWorkspaceID {
+            activeTheme = (state.configs[activeID] ?? globalConfig).theme
         } else {
             activeTheme = globalConfig.theme
         }
@@ -139,44 +145,41 @@ public final class WorkspaceLifecycleCoordinator {
     public func applyLoadedProject(
         _ project: PhasmProject,
         globalConfig: PhasmConfig,
-        currentProject: inout PhasmProject,
-        appState: inout AppWorkspaceState,
-        configs: inout [UUID: PhasmConfig],
-        sectionHeightRatios: inout [SidebarSection: Double],
+        state: any WorkspaceLifecycleStateStore,
         reloadConfigs: ([(id: UUID, rootURL: URL)]) -> Void
     ) {
         callbacks.clearAllCoordinatorsForProjectSwitch?()
         callbacks.stopAllWatchers?()
         configLoadGenerations.removeAll()
-        configs.removeAll()
+        state.configs.removeAll()
         callbacks.tearDownUIForProjectSwitch?()
 
         let restored = project.restoreAppState(restoreTerminals: globalConfig.restoreTerminals)
-        currentProject = project
-        appState = restored.appState
-        sectionHeightRatios = restored.sectionHeightRatios
-        for index in appState.workspaces.indices {
-            let workspace = appState.workspaces[index]
-            configs[workspace.id] = globalConfig
-            appState.workspaces[index].tabLimit = globalConfig.tabLimit
+        state.currentProject = project
+        state.appState = restored.appState
+        state.sectionHeightRatios = restored.sectionHeightRatios
+        for index in state.appState.workspaces.indices {
+            let workspace = state.appState.workspaces[index]
+            state.configs[workspace.id] = globalConfig
+            state.appState.workspaces[index].tabLimit = globalConfig.tabLimit
         }
         callbacks.prepareRestoredTerminals?()
 
         let activeTheme: PhasmTheme
-        if let activeID = appState.activeWorkspaceID {
-            activeTheme = (configs[activeID] ?? globalConfig).theme
+        if let activeID = state.appState.activeWorkspaceID {
+            activeTheme = (state.configs[activeID] ?? globalConfig).theme
         } else {
             activeTheme = globalConfig.theme
         }
         callbacks.applyTheme?(activeTheme)
-        callbacks.applySectionHeightRatios?(sectionHeightRatios)
+        callbacks.applySectionHeightRatios?(state.sectionHeightRatios)
         callbacks.applyConfiguredSidebarWidth?()
         callbacks.startWatchersAndRefreshWorkspaces?()
-        reloadConfigs(appState.workspaces.map { ($0.id, $0.rootURL) })
+        reloadConfigs(state.appState.workspaces.map { ($0.id, $0.rootURL) })
         callbacks.onAgentControlConfigChanged?()
         callbacks.onProjectIdentityChanged?()
         callbacks.syncUI?()
-        callbacks.onPostProjectLoad?(appState.activeWorkspaceID)
+        callbacks.onPostProjectLoad?(state.appState.activeWorkspaceID)
     }
 
     public func reloadWorkspaceConfigsAsync(
@@ -276,11 +279,10 @@ public final class WorkspaceLifecycleCoordinator {
         _ urls: [URL],
         in workspaceID: UUID,
         includeWorktrees: Bool,
-        appState: inout AppWorkspaceState,
-        workspaceProvider: @escaping @MainActor (UUID) -> WorkspaceContext?
+        state: any WorkspaceLifecycleStateStore
     ) {
         var reloadTargets: [(tabID: UUID, url: URL)] = []
-        appState.updateWorkspace(id: workspaceID) { context in
+        state.appState.updateWorkspace(id: workspaceID) { context in
             for url in urls {
                 let action = context.applyExternalFileChange(at: url)
                 if case .autoReload(let tabID) = action {
@@ -290,7 +292,7 @@ public final class WorkspaceLifecycleCoordinator {
         }
         if !reloadTargets.isEmpty {
             let targets = reloadTargets
-            Task { [weak self] in
+            Task { [weak self, weak state] in
                 let reloadPairs = await Task.detached(priority: .userInitiated) {
                     var loaded: [(tabID: UUID, content: String?)] = []
                     loaded.reserveCapacity(targets.count)
@@ -305,7 +307,9 @@ public final class WorkspaceLifecycleCoordinator {
                     }
                     return loaded
                 }.value
-                guard let self, let workspace = workspaceProvider(workspaceID) else { return }
+                guard let self,
+                      let workspace = state?.appState.workspaces.first(where: { $0.id == workspaceID })
+                else { return }
                 for pair in reloadPairs {
                     guard let tab = workspace.mainPaneRoot.tab(withID: pair.tabID),
                           !tab.isDirty
@@ -314,14 +318,14 @@ public final class WorkspaceLifecycleCoordinator {
                 }
             }
         }
-        if workspaceID == appState.activeWorkspaceID {
-            if let workspace = appState.workspaces.first(where: { $0.id == workspaceID }) {
+        if workspaceID == state.appState.activeWorkspaceID {
+            if let workspace = state.appState.workspaces.first(where: { $0.id == workspaceID }) {
                 callbacks.refreshProjectTrees?(workspace)
                 callbacks.refreshOpenDiffTabs?(workspace)
             }
             callbacks.syncUI?()
         } else if includeWorktrees,
-                  let workspace = appState.workspaces.first(where: { $0.id == workspaceID }) {
+                  let workspace = state.appState.workspaces.first(where: { $0.id == workspaceID }) {
             callbacks.refreshOpenDiffTabs?(workspace)
         }
         callbacks.refreshGitState?(workspaceID, includeWorktrees)
@@ -330,15 +334,15 @@ public final class WorkspaceLifecycleCoordinator {
     public func handleFileTreeRenamedItem(
         from oldURL: URL,
         to newURL: URL,
-        appState: inout AppWorkspaceState
+        state: any WorkspaceLifecycleStateStore
     ) {
-        guard let wsID = appState.activeWorkspaceID else { return }
-        appState.updateActiveWorkspace { context in
+        guard let wsID = state.appState.activeWorkspaceID else { return }
+        state.appState.updateActiveWorkspace { context in
             context.agentTracker.recordEditorSave(for: newURL)
             _ = context.handleRenamedItem(from: oldURL, to: newURL)
         }
         callbacks.syncUI?()
-        if let workspace = appState.workspaces.first(where: { $0.id == wsID }) {
+        if let workspace = state.appState.workspaces.first(where: { $0.id == wsID }) {
             callbacks.refreshProjectTrees?(workspace)
             callbacks.refreshOpenDiffTabs?(workspace)
         }
@@ -347,16 +351,16 @@ public final class WorkspaceLifecycleCoordinator {
 
     public func handleFileTreeDeletedItems(
         at urls: [URL],
-        appState: inout AppWorkspaceState
+        state: any WorkspaceLifecycleStateStore
     ) {
-        guard let wsID = appState.activeWorkspaceID else { return }
+        guard let wsID = state.appState.activeWorkspaceID else { return }
         var closedTabIDs: [UUID] = []
-        appState.updateActiveWorkspace { context in
+        state.appState.updateActiveWorkspace { context in
             closedTabIDs = context.handleDeletedItems(at: urls)
         }
         callbacks.cleanupTabs?(closedTabIDs)
         callbacks.syncUI?()
-        if let workspace = appState.workspaces.first(where: { $0.id == wsID }) {
+        if let workspace = state.appState.workspaces.first(where: { $0.id == wsID }) {
             callbacks.refreshProjectTrees?(workspace)
             callbacks.refreshOpenDiffTabs?(workspace)
         }
@@ -421,25 +425,23 @@ public final class WorkspaceLifecycleCoordinator {
 
     public func saveCurrentProjectNow(
         force: Bool,
-        currentProject: inout PhasmProject,
-        appState: AppWorkspaceState,
-        sectionHeightRatios: [SidebarSection: Double]
+        state: any WorkspaceLifecycleStateStore
     ) {
         cancelPendingProjectSave()
 
         let snapshot = PhasmProject.snapshot(
-            id: currentProject.id,
-            name: currentProject.name,
-            appState: appState,
-            sectionHeightRatios: sectionHeightRatios,
+            id: state.currentProject.id,
+            name: state.currentProject.name,
+            appState: state.appState,
+            sectionHeightRatios: state.sectionHeightRatios,
             updatedAt: Date()
         )
 
-        if !force && snapshot.hasSameLayout(as: currentProject) {
+        if !force && snapshot.hasSameLayout(as: state.currentProject) {
             return
         }
 
-        currentProject = snapshot
+        state.currentProject = snapshot
         projectStore?.saveProjectAsync(snapshot)
         if var projects = cachedProjects,
            let idx = projects.firstIndex(where: { $0.id == snapshot.id }) {

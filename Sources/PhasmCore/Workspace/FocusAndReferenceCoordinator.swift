@@ -56,36 +56,41 @@ public final class FocusAndReferenceCoordinator {
     @discardableResult
     public func applyFocusHistoryEntry(
         _ entry: FocusHistoryEntry,
-        appState: inout AppWorkspaceState,
-        focusHistory: inout FocusHistory,
-        clearTerminalBell: (UUID) -> Void,
+        mutateAppState: ((inout AppWorkspaceState) -> Void) -> Void,
+        mutateFocusHistory: ((inout FocusHistory) -> Void) -> Void,
         applyActiveTheme: () -> Void,
         syncUI: () -> Void,
         activeLeafIDProvider: (UUID) -> UUID?
     ) -> FocusHistoryApplyOutcome {
-        guard let wsIndex = appState.workspaces.firstIndex(where: { $0.id == entry.workspaceID }) else {
-            return .skipped
-        }
         isReplayingFocusHistory = true
         defer { isReplayingFocusHistory = false }
 
-        appState.selectWorkspace(id: entry.workspaceID)
-        var targetTab: MainTabItem?
-        for group in appState.workspaces[wsIndex].mainPaneRoot.allTabGroups {
-            if let tab = group.tabs.first(where: { $0.id == entry.tabID }) {
-                appState.workspaces[wsIndex].mainPaneRoot.selectTab(id: entry.tabID, in: group.id)
-                appState.workspaces[wsIndex].activeGroupID = group.id
-                targetTab = tab
-                break
+        var resolvedTargetTab: MainTabItem?
+        mutateAppState { appState in
+            guard let wsIndex = appState.workspaces.firstIndex(where: { $0.id == entry.workspaceID }) else {
+                return
             }
-        }
-        guard let targetTab else { return .skipped }
+            appState.selectWorkspace(id: entry.workspaceID)
+            var foundTab: MainTabItem?
+            for group in appState.workspaces[wsIndex].mainPaneRoot.allTabGroups {
+                if let tab = group.tabs.first(where: { $0.id == entry.tabID }) {
+                    appState.workspaces[wsIndex].mainPaneRoot.selectTab(id: entry.tabID, in: group.id)
+                    appState.workspaces[wsIndex].activeGroupID = group.id
+                    foundTab = tab
+                    break
+                }
+            }
+            guard let foundTab else { return }
 
-        if case .terminal = targetTab.kind {
-            appState.workspaces[wsIndex].recordFocusedTerminal(tabID: targetTab.id)
-            _ = appState.clearDoneAgentStatus(tabID: targetTab.id)
-            clearTerminalBell(targetTab.id)
+            if case .terminal = foundTab.kind {
+                appState.workspaces[wsIndex].recordFocusedTerminal(tabID: foundTab.id)
+                _ = appState.clearDoneAgentStatus(tabID: foundTab.id)
+                _ = TerminalSessionEventReducer.clearBell(tabID: foundTab.id, in: &appState)
+            }
+            resolvedTargetTab = foundTab
         }
+
+        guard let targetTab = resolvedTargetTab else { return .skipped }
 
         applyActiveTheme()
         syncUI()
@@ -96,13 +101,15 @@ public final class FocusAndReferenceCoordinator {
                 ?? activeLeafIDProvider(targetTab.id)
                 ?? session.splitRoot.leafSessionIDs.first
             if entry.terminalLeafID == nil, let resolvedLeafID {
-                focusHistory.replaceCurrent(
-                    FocusHistoryEntry(
-                        workspaceID: entry.workspaceID,
-                        tabID: targetTab.id,
-                        terminalLeafID: resolvedLeafID
+                mutateFocusHistory { focusHistory in
+                    focusHistory.replaceCurrent(
+                        FocusHistoryEntry(
+                            workspaceID: entry.workspaceID,
+                            tabID: targetTab.id,
+                            terminalLeafID: resolvedLeafID
+                        )
                     )
-                )
+                }
             }
             return .focusedTerminal(tabID: targetTab.id, leafID: resolvedLeafID)
         case .file:
@@ -162,11 +169,12 @@ public final class FocusAndReferenceCoordinator {
 
     @discardableResult
     public func sendReviewCommentsToTerminal(
-        in appState: inout AppWorkspaceState,
+        in workspace: WorkspaceContext?,
         targetTabID: UUID?,
-        pasteText: (String, UUID, UUID) -> Bool
+        pasteText: (String, UUID, UUID) -> Bool,
+        clearComments: (UUID) -> Void
     ) -> ReferenceSendResult {
-        guard let workspace = appState.activeWorkspace,
+        guard let workspace,
               let prompt = InlineReviewFormatter.formatReviewPrompt(comments: workspace.reviewComments) else {
             return .unavailable
         }
@@ -174,9 +182,7 @@ public final class FocusAndReferenceCoordinator {
             return .noOpenTerminal
         }
         if pasteText(prompt, resolvedTabID, workspace.id) {
-            appState.updateWorkspace(id: workspace.id) { context in
-                context.clearReviewComments()
-            }
+            clearComments(workspace.id)
             return .sent(text: prompt, tabID: resolvedTabID, workspaceID: workspace.id)
         }
         return .unavailable

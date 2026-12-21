@@ -458,6 +458,7 @@ struct Wave1GitCoordinatorsTests {
             """
 
         var resolvedStagedUpdate: Bool?
+        var stateDidChangeCount = 0
         let coordinator = GitDiffCoordinator(
             fetchWorkingDiff: { _, _, staged in
                 staged ? sampleDiff : ""
@@ -471,7 +472,9 @@ struct Wave1GitCoordinatorsTests {
             onResolvedStaged: { _, _, staged in
                 resolvedStagedUpdate = staged
             },
-            onStateDidChange: {}
+            onStateDidChange: {
+                stateDidChangeCount += 1
+            }
         )
 
         let status = GitRepositoryStatus(
@@ -482,7 +485,7 @@ struct Wave1GitCoordinatorsTests {
             ]
         )
 
-        coordinator.navigateDiffFile(
+        let didNavigate = coordinator.navigateDiffFile(
             tabID: diffTab.id,
             delta: 1,
             in: &workspaces,
@@ -490,9 +493,100 @@ struct Wave1GitCoordinatorsTests {
             turnSnapshotProvider: { _ in nil }
         )
 
+        #expect(didNavigate)
+        #expect(stateDidChangeCount == 0)
         #expect(workspaces[0].mainPaneRoot.tab(withID: diffTab.id)?.fileURL?.lastPathComponent == "b.swift")
         #expect(await waitUntil { coordinator.cachedEntry(for: diffTab.id)?.diff != nil })
+        #expect(stateDidChangeCount == 1)
         #expect(resolvedStagedUpdate == true)
+    }
+
+    @Test("GitDiffCoordinator inout methods avoid synchronous onStateDidChange callbacks")
+    @MainActor
+    func gitDiffCoordinatorExclusivity() async {
+        @MainActor
+        final class Harness {
+            var workspaces: [WorkspaceContext]
+            var syncCount = 0
+
+            init(workspaces: [WorkspaceContext]) {
+                self.workspaces = workspaces
+            }
+        }
+
+        let root = URL(fileURLWithPath: "/tmp/phasm-diff-excl", isDirectory: true)
+        let left = root.appendingPathComponent("left.swift")
+        let right = root.appendingPathComponent("right.swift")
+        let workspace = WorkspaceContext(rootURL: root)
+        let harness = Harness(workspaces: [workspace])
+
+        let sampleDiff = """
+            diff --git a/a.swift b/a.swift
+            --- a/a.swift
+            +++ b/a.swift
+            @@ -1,1 +1,1 @@
+            -old
+            +new
+            """
+
+        var observedWorkspaceCount = 0
+        let coordinator = GitDiffCoordinator(
+            fetchWorkingDiff: { _, _, _ in sampleDiff },
+            checkIsUntracked: { _, _ in false },
+            fetchUntrackedDiff: { _, _ in "" },
+            fetchCompareDiff: { _, _, _ in sampleDiff },
+            fetchCommitFileDiff: { _, _, _ in sampleDiff },
+            fetchTreeFileDiff: { _, _, _, _, _ in sampleDiff },
+            isTabValid: { wsID, tabID in
+                harness.workspaces.first(where: { $0.id == wsID })?.mainPaneRoot.tab(withID: tabID) != nil
+            },
+            onResolvedStaged: { _, _, _ in },
+            onStateDidChange: {
+                observedWorkspaceCount = harness.workspaces.count
+                harness.syncCount += 1
+            }
+        )
+
+        let snapshot = GitTurnSnapshot(
+            baselineTreeSHA: "1111111",
+            afterTreeSHA: "2222222",
+            files: [
+                GitTurnDiffFile(path: "a.swift", status: .modified),
+                GitTurnDiffFile(path: "b.swift", status: .modified),
+            ]
+        )
+
+        let turnTab = coordinator.openTurnDiffFile(snapshot: snapshot, file: snapshot.files[0], in: &harness.workspaces[0])
+        #expect(harness.syncCount == 0)
+
+        let compareTab = coordinator.openCompareFiles(left: left, right: right, in: &harness.workspaces[0])
+        #expect(harness.syncCount == 0)
+
+        let swapped = coordinator.swapCompareFiles(tabID: compareTab.id, in: &harness.workspaces)
+        #expect(swapped)
+        #expect(harness.syncCount == 0)
+
+        let didNavigateTurn = coordinator.navigateDiffFile(
+            tabID: turnTab.id,
+            delta: 1,
+            in: &harness.workspaces,
+            statusProvider: { _ in nil },
+            turnSnapshotProvider: { _ in snapshot }
+        )
+        #expect(didNavigateTurn)
+        #expect(harness.syncCount == 0)
+
+        #expect(!coordinator.swapCompareFiles(tabID: UUID(), in: &harness.workspaces))
+        #expect(!coordinator.navigateDiffFile(
+            tabID: compareTab.id,
+            delta: 1,
+            in: &harness.workspaces,
+            statusProvider: { _ in nil },
+            turnSnapshotProvider: { _ in nil }
+        ))
+
+        #expect(await waitUntil { harness.syncCount >= 2 })
+        #expect(observedWorkspaceCount == 1)
     }
 
     @Test("GitWorktreeCoordinator resolves open worktree workspace ID and stale children")

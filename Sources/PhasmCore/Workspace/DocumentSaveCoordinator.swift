@@ -115,25 +115,21 @@ public final class DocumentSaveCoordinator {
     public func saveDirtyTabs(
         _ dirtyTabs: [DirtyFileTab],
         appState: inout AppWorkspaceState,
-        textProvider: (UUID) -> String?,
-        onSyncUI: () -> Void,
-        onError: (Error) -> Void
-    ) -> Bool {
+        textProvider: (UUID) -> String?
+    ) throws {
         for item in dirtyTabs {
             guard let wsIndex = appState.workspaces.firstIndex(where: { $0.id == item.workspaceID }),
                   let content = textProvider(item.tabID)
             else { continue }
 
-            do {
-                try writeTabContent(content, to: item.fileURL, tabID: item.tabID, workspaceIndex: wsIndex, appState: &appState)
-            } catch {
-                onSyncUI()
-                onError(error)
-                return false
-            }
+            try writeTabContent(
+                content,
+                to: item.fileURL,
+                tabID: item.tabID,
+                workspaceIndex: wsIndex,
+                appState: &appState
+            )
         }
-        onSyncUI()
-        return true
     }
 
     public func writeTabContentAsync(

@@ -2007,7 +2007,7 @@ final class PhasmAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidat
 }
 
 @MainActor
-final class MainWindowController: NSWindowController, NSWindowDelegate, ControlRequestWindowTarget {
+final class MainWindowController: NSWindowController, NSWindowDelegate, ControlRequestWindowTarget, WorkspaceLifecycleStateStore {
     let windowID: UUID
     var isTerminating = false
 
@@ -2031,10 +2031,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, ControlR
 
     private let projectStore: PhasmProjectStore
     private let controlSocketPathProvider: (() -> String?)?
-    private var currentProject: PhasmProject
-    private var appState: AppWorkspaceState
+    var currentProject: PhasmProject
+    var appState: AppWorkspaceState
     private var groupTabs: Bool = (UserDefaults.standard.object(forKey: MainWindowController.groupTabsDefaultsKey) as? Bool) ?? true
-    private var sectionHeightRatios: [SidebarSection: Double]
+    var sectionHeightRatios: [SidebarSection: Double]
     private var globalConfig: PhasmConfig
     private let gitService: GitService
     private var quickOpenIndexTask: Task<Void, Never>?
@@ -2180,7 +2180,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, ControlR
     private var gitBlameGeneration: UInt64 = 0
     private var activeBlamePopover: GitBlamePopoverController?
     private let gitHistoryPageSize = 100
-    private var configs: [UUID: PhasmConfig] = [:]
+    var configs: [UUID: PhasmConfig] = [:]
     private let workspaceLifecycleCoordinator: WorkspaceLifecycleCoordinator
     private let documentSaveCoordinator = DocumentSaveCoordinator()
     private let focusAndReferenceCoordinator = FocusAndReferenceCoordinator()
@@ -2847,10 +2847,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, ControlR
     private func applyFocusHistoryEntry(_ entry: FocusHistoryEntry) {
         let outcome = focusAndReferenceCoordinator.applyFocusHistoryEntry(
             entry,
-            appState: &appState,
-            focusHistory: &focusHistory,
-            clearTerminalBell: { [weak self] tabID in
-                self?.clearTerminalBell(tabID: tabID, syncAfter: false)
+            mutateAppState: { body in
+                body(&appState)
+            },
+            mutateFocusHistory: { body in
+                body(&focusHistory)
             },
             applyActiveTheme: { [weak self] in
                 guard let self else { return }
@@ -2889,19 +2890,21 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, ControlR
 
     private func saveDirtyTabs(_ dirtyTabs: [(workspaceID: UUID, tabID: UUID, fileURL: URL)]) -> Bool {
         let items = dirtyTabs.map { DirtyFileTab(workspaceID: $0.workspaceID, tabID: $0.tabID, fileURL: $0.fileURL) }
-        return documentSaveCoordinator.saveDirtyTabs(
-            items,
-            appState: &appState,
-            textProvider: { [weak self] tabID in
-                self?.mainAreaController.currentText(for: tabID)
-            },
-            onSyncUI: { [weak self] in
-                self?.syncUI()
-            },
-            onError: { [weak self] error in
-                self?.showErrorAlert(error)
-            }
-        )
+        do {
+            try documentSaveCoordinator.saveDirtyTabs(
+                items,
+                appState: &appState,
+                textProvider: { [weak self] tabID in
+                    self?.mainAreaController.currentText(for: tabID)
+                }
+            )
+            syncUI()
+            return true
+        } catch {
+            syncUI()
+            showErrorAlert(error)
+            return false
+        }
     }
 
     private func writeTabContent(_ content: String, to fileURL: URL, tabID: UUID, workspaceIndex: Int) throws {
@@ -3916,10 +3919,15 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, ControlR
 
     private func sendReviewCommentsToTerminal(targetTabID: UUID?) {
         let result = focusAndReferenceCoordinator.sendReviewCommentsToTerminal(
-            in: &appState,
+            in: appState.activeWorkspace,
             targetTabID: targetTabID,
             pasteText: { prompt, tabID, wsID in
                 self.pasteTextToTerminal(prompt, tabID: tabID, in: wsID)
+            },
+            clearComments: { [weak self] workspaceID in
+                self?.appState.updateWorkspace(id: workspaceID) { context in
+                    context.clearReviewComments()
+                }
             }
         )
         switch result {
@@ -4052,8 +4060,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, ControlR
             url,
             openDefaultTreeIfEmpty: openDefaultTreeIfEmpty,
             parentWorkspaceID: parentWorkspaceID,
-            appState: &appState,
-            configs: &configs,
+            state: self,
             globalConfig: globalConfig,
             reloadConfigs: { targets in
                 self.reloadWorkspaceConfigsAsync(for: targets)
@@ -4069,8 +4076,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, ControlR
     private func closeWorkspaceWithoutConfirmation(id workspaceID: UUID) {
         workspaceLifecycleCoordinator.closeWorkspaceWithoutConfirmation(
             id: workspaceID,
-            appState: &appState,
-            configs: &configs,
+            state: self,
             globalConfig: globalConfig
         )
     }
@@ -4607,9 +4613,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, ControlR
     private func saveCurrentProjectNow(force: Bool) {
         workspaceLifecycleCoordinator.saveCurrentProjectNow(
             force: force,
-            currentProject: &currentProject,
-            appState: appState,
-            sectionHeightRatios: sectionHeightRatios
+            state: self
         )
     }
 
@@ -4624,10 +4628,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, ControlR
         workspaceLifecycleCoordinator.applyLoadedProject(
             project,
             globalConfig: globalConfig,
-            currentProject: &currentProject,
-            appState: &appState,
-            configs: &configs,
-            sectionHeightRatios: &sectionHeightRatios,
+            state: self,
             reloadConfigs: { targets in
                 self.reloadWorkspaceConfigsAsync(for: targets)
             }
@@ -4754,10 +4755,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, ControlR
             urls,
             in: workspaceID,
             includeWorktrees: includeWorktrees,
-            appState: &appState,
-            workspaceProvider: { [weak self] id in
-                self?.appState.workspaces.first(where: { $0.id == id })
-            }
+            state: self
         )
     }
 
@@ -6261,13 +6259,18 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, ControlR
     }
 
     private func openTurnDiffFile(snapshot: GitTurnSnapshot, file: GitTurnDiffFile) {
+        var opened = false
         appState.updateActiveWorkspace { context in
             _ = gitDiffCoordinator.openTurnDiffFile(snapshot: snapshot, file: file, in: &context)
+            opened = true
+        }
+        if opened {
+            syncUI()
         }
     }
 
     private func navigateDiffFile(tabID: UUID, delta: Int) {
-        gitDiffCoordinator.navigateDiffFile(
+        let didNavigate = gitDiffCoordinator.navigateDiffFile(
             tabID: tabID,
             delta: delta,
             in: &appState.workspaces,
@@ -6278,16 +6281,26 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, ControlR
                 self?.turnDiffCoordinator.lastNonEmptySnapshot(for: workspaceID)
             }
         )
+        if didNavigate {
+            syncUI()
+        }
     }
 
     private func openCompareFiles(left: URL, right: URL) {
+        var opened = false
         appState.updateActiveWorkspace { context in
             _ = gitDiffCoordinator.openCompareFiles(left: left, right: right, in: &context)
+            opened = true
+        }
+        if opened {
+            syncUI()
         }
     }
 
     private func swapCompareFiles(tabID: UUID) {
-        gitDiffCoordinator.swapCompareFiles(tabID: tabID, in: &appState.workspaces)
+        if gitDiffCoordinator.swapCompareFiles(tabID: tabID, in: &appState.workspaces) {
+            syncUI()
+        }
     }
 
     private func loadDiff(for tab: MainTabItem, in workspaceID: UUID) {
@@ -6311,11 +6324,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, ControlR
     }
 
     private func handleFileTreeRenamedItem(from oldURL: URL, to newURL: URL) {
-        workspaceLifecycleCoordinator.handleFileTreeRenamedItem(from: oldURL, to: newURL, appState: &appState)
+        workspaceLifecycleCoordinator.handleFileTreeRenamedItem(from: oldURL, to: newURL, state: self)
     }
 
     private func handleFileTreeDeletedItems(at urls: [URL]) {
-        workspaceLifecycleCoordinator.handleFileTreeDeletedItems(at: urls, appState: &appState)
+        workspaceLifecycleCoordinator.handleFileTreeDeletedItems(at: urls, state: self)
     }
 
     private func addTerminalSession(workingDirectory: URL? = nil) {
